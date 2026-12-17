@@ -7,8 +7,16 @@ import org.junit.Test
 
 class PluginThemeTokensTest {
 
-    private val lightTheme = AppThemePreset.DEFAULT.light
-    private val darkTheme = AppThemePreset.DEFAULT.dark
+    private val lightTheme = AppThemePreset.BLUE.light
+    private val darkTheme = AppThemePreset.BLUE.dark
+
+    @Test
+    fun codexDefault_usesNeutralTextFieldBorders() {
+        val light = AppThemePreset.DEFAULT.light
+        val dark = AppThemePreset.DEFAULT.dark
+        assertEquals("#E5E5E8", PluginThemeTokens.variables(light.colorScheme, light.semanticColors, 1f)["--aicode-text-field-border"])
+        assertEquals("rgba(42,42,42,0.600)", PluginThemeTokens.variables(dark.colorScheme, dark.semanticColors, 1f)["--aicode-text-field-border"])
+    }
 
     @Test
     fun lightTextFields_useAppOutlineAndFocusedSurface() {
