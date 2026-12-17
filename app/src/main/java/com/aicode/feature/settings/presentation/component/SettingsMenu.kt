@@ -5,7 +5,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import compose.icons.feathericons.ArrowLeft
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +49,6 @@ import compose.icons.feathericons.Cpu
 import compose.icons.feathericons.FileText
 import compose.icons.feathericons.Globe
 import compose.icons.feathericons.HardDrive
-import compose.icons.feathericons.Heart
 import compose.icons.feathericons.Image
 import compose.icons.feathericons.Info
 import compose.icons.feathericons.Lock
@@ -62,6 +73,9 @@ import com.aicode.feature.terminal.data.repository.TerminalSettings
 @Composable
 internal fun SettingsMenu(
     scrollState: ScrollState,
+    onBack: (() -> Unit)?,
+    containerName: String?,
+    proxyLabel: String,
     themeMode: AppThemeMode,
     themePresetId: String?,
     appThemePackName: String?,
@@ -81,35 +95,61 @@ internal fun SettingsMenu(
 ) {
     val pluginLanguageTag = currentLanguageTag()
     var query by rememberSaveable { mutableStateOf("") }
-    Column(Modifier.fillMaxSize()) {
-        ModelSearchField(
-            query = query,
-            onQueryChange = { query = it },
-            placeholder = stringResource(R.string.settings_title),
-            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-            trailing = {
-                if (query.isNotEmpty()) {
-                    androidx.compose.material3.IconButton(onClick = { query = "" }) {
-                        androidx.compose.material3.Icon(FeatherIcons.X, stringResource(R.string.chat_search_clear))
+    val focus = LocalFocusManager.current
+    fun resetSearch() {
+        query = ""
+        focus.clearFocus()
+    }
+    BackHandler(enabled = onBack != null && query.isNotEmpty()) { resetSearch() }
+    CompositionLocalProvider(LocalSettingsHome provides true) {
+        Column(Modifier.fillMaxSize().imePadding()) {
+            Row(
+                Modifier.padding(start = if (onBack == null) Spacing.lg else Spacing.xs, end = Spacing.lg)
+                    .padding(vertical = Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = { if (query.isEmpty()) onBack() else resetSearch() }) {
+                        Icon(FeatherIcons.ArrowLeft, stringResource(R.string.common_back))
                     }
                 }
+                ModelSearchField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = stringResource(R.string.cx_home_search),
+                    trailing = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(FeatherIcons.X, stringResource(R.string.chat_search_clear))
+                            }
+                        }
+                    }
+                )
             }
-        )
-        if (query.isNotBlank()) {
-            SettingsMenuResults(query.trim(), pluginPages, pluginLanguageTag, onOpenPluginPage, onOpen,
-                onOpenTerminalSettingsSheet, onOpenBackgroundSheet, onOpenLanguageSheet, onOpenManual, onRerunOnboarding)
-            return@Column
+            if (query.isNotBlank()) {
+                key(query.trim()) {
+                    SettingsMenuResults(query.trim(), pluginPages, pluginLanguageTag,
+                        { focus.clearFocus(); onOpenPluginPage(it) }, { focus.clearFocus(); onOpen(it) },
+                        { focus.clearFocus(); onOpenTerminalSettingsSheet() },
+                        { focus.clearFocus(); onOpenBackgroundSheet() },
+                        { focus.clearFocus(); onOpenLanguageSheet() },
+                        { focus.clearFocus(); onOpenManual() }, { focus.clearFocus(); onRerunOnboarding() })
+                }
+            } else {
+                SettingsMenuBody(scrollState, containerName, proxyLabel, themeMode, themePresetId, appThemePackName,
+                    dynamicColorEnabled, terminalSettings, currentLanguageDisplayName, backgroundImagePath, backgroundAlpha,
+                    onOpenTerminalSettingsSheet, onOpenBackgroundSheet, onOpenLanguageSheet, onOpenManual,
+                    onRerunOnboarding, pluginPages, onOpenPluginPage, onOpen, pluginLanguageTag)
+            }
         }
-        SettingsMenuBody(scrollState, themeMode, themePresetId, appThemePackName, dynamicColorEnabled,
-            terminalSettings, currentLanguageDisplayName, backgroundImagePath, backgroundAlpha,
-            onOpenTerminalSettingsSheet, onOpenBackgroundSheet, onOpenLanguageSheet, onOpenManual,
-            onRerunOnboarding, pluginPages, onOpenPluginPage, onOpen, pluginLanguageTag)
     }
 }
 
 @Composable
 private fun SettingsMenuBody(
     scrollState: ScrollState,
+    containerName: String?,
+    proxyLabel: String,
     themeMode: AppThemeMode,
     themePresetId: String?,
     appThemePackName: String?,
@@ -133,19 +173,12 @@ private fun SettingsMenuBody(
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(horizontal = Spacing.lg)
-            .padding(top = Spacing.lg, bottom = Spacing.xl)
+            .padding(bottom = Spacing.xl)
     ) {
         CodexOverview(onOpen = { onOpen(SettingsSection.AgentEngine) })
         // ── 通用设置 ──
         SettingsGroupHeader(text = stringResource(R.string.settings_category_general))
         SettingsGroup {
-            SettingsRow(
-                icon = FeatherIcons.Sliders,
-                iconKey = "settings.general",
-                title = stringResource(SettingsSection.General.titleRes),
-                onClick = { onOpen(SettingsSection.General) }
-            )
-            SettingsDivider()
             SettingsRow(
                 icon = FeatherIcons.Moon,
                 iconKey = "settings.appearance",
@@ -157,27 +190,12 @@ private fun SettingsMenuBody(
                     } else {
                         appThemePackName ?: stringResource(AppThemePreset.findById(themePresetId).nameRes)
                     }
-                    Text(
-                        text = "${stringResource(themeMode.labelRes)} · $colorLabel",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.semanticColors.subtleText
-                    )
+                    HomeValue("${stringResource(themeMode.labelRes)} · $colorLabel")
                 }
             )
             SettingsDivider()
-            SettingsRow(
-                icon = FeatherIcons.Terminal,
-                iconKey = "settings.terminal",
-                title = stringResource(R.string.terminal_settings_title),
-                onClick = onOpenTerminalSettingsSheet,
-                trailing = {
-                    Text(
-                        text = terminalSettings.packThemeName ?: stringResource(terminalSettings.theme.nameRes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.semanticColors.subtleText
-                    )
-                }
-            )
+            SettingsRow(FeatherIcons.Globe, stringResource(R.string.settings_language), onOpenLanguageSheet,
+                trailing = { HomeValue(currentLanguageDisplayName) }, iconKey = "settings.language")
             SettingsDivider()
             SettingsRow(
                 icon = FeatherIcons.Image,
@@ -194,46 +212,21 @@ private fun SettingsMenuBody(
                 }
             )
             SettingsDivider()
-            SettingsRow(
-                icon = FeatherIcons.Globe,
-                iconKey = "settings.language",
-                title = stringResource(R.string.settings_language),
-                onClick = onOpenLanguageSheet,
-                trailing = {
-                    Text(
-                        text = currentLanguageDisplayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.semanticColors.subtleText
-                    )
-                }
-            )
+            SettingsRow(FeatherIcons.Sliders, stringResource(SettingsSection.General.titleRes),
+                { onOpen(SettingsSection.General) }, iconKey = "settings.general")
             PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_GENERAL, pluginLanguageTag, onOpenPluginPage)
-        }
-
-        // ── AI 配置 ──
-        SettingsGroupHeader(text = stringResource(R.string.settings_category_ai))
-        SettingsGroup {
-            SettingsRow(
-                icon = FeatherIcons.Package,
-                iconKey = "settings.plugins",
-                title = stringResource(SettingsSection.Plugins.titleRes),
-                onClick = { onOpen(SettingsSection.Plugins) },
-                trailing = {
-                    McpPill(
-                        text = stringResource(R.string.common_beta),
-                        textColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        backgroundColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
-                    )
-                }
-            )
-            PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_AI, pluginLanguageTag, onOpenPluginPage)
         }
 
         // ── 运行环境 ──
         SettingsGroupHeader(text = stringResource(R.string.settings_category_environment))
         SettingsGroup {
+            SettingsRow(FeatherIcons.Terminal, stringResource(R.string.terminal_settings_title), onOpenTerminalSettingsSheet,
+                trailing = { HomeValue(terminalSettings.packThemeName ?: stringResource(terminalSettings.theme.nameRes)) },
+                iconKey = "settings.terminal")
+            SettingsDivider()
             SettingsRow(
-                icon = FeatherIcons.HardDrive,
+                icon = FeatherIcons.Box,
+                trailing = { if (!containerName.isNullOrBlank()) HomeValue(containerName) },
                 iconKey = "settings.container",
                 title = stringResource(SettingsSection.Container.titleRes),
                 onClick = { onOpen(SettingsSection.Container) }
@@ -242,6 +235,7 @@ private fun SettingsMenuBody(
             SettingsRow(
                 icon = FeatherIcons.Globe,
                 iconKey = "settings.proxy",
+                trailing = { HomeValue(proxyLabel) },
                 title = stringResource(SettingsSection.Proxy.titleRes),
                 onClick = { onOpen(SettingsSection.Proxy) }
             )
@@ -253,6 +247,14 @@ private fun SettingsMenuBody(
                 onClick = { onOpen(SettingsSection.RemoteServers) }
             )
             PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_ENVIRONMENT, pluginLanguageTag, onOpenPluginPage)
+        }
+
+        SettingsGroupHeader(text = stringResource(R.string.settings_category_ai))
+        SettingsGroup {
+            SettingsRow(FeatherIcons.Package, stringResource(SettingsSection.Plugins.titleRes),
+                { onOpen(SettingsSection.Plugins) }, iconKey = "settings.plugins",
+                trailing = { HomeValue(stringResource(R.string.common_beta)) })
+            PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_AI, pluginLanguageTag, onOpenPluginPage)
         }
 
         // ── 权限与后台 ──
@@ -332,13 +334,6 @@ private fun SettingsMenuBody(
             )
             SettingsDivider()
             SettingsRow(
-                icon = FeatherIcons.Heart,
-                iconKey = "settings.sponsor",
-                title = stringResource(SettingsSection.Sponsor.titleRes),
-                onClick = { onOpen(SettingsSection.Sponsor) }
-            )
-            SettingsDivider()
-            SettingsRow(
                 icon = FeatherIcons.Info,
                 iconKey = "settings.about",
                 title = stringResource(SettingsSection.About.titleRes),
@@ -348,6 +343,12 @@ private fun SettingsMenuBody(
         }
     }
 
+}
+
+@Composable
+private fun HomeValue(value: String) {
+    Text(value, modifier = Modifier.widthIn(max = 140.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.semanticColors.subtleText)
 }
 
 /** 插件槽位入口行：按槽位追加到对应分组末尾。 */

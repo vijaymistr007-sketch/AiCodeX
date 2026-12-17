@@ -50,11 +50,12 @@ class CodexProviderViewModel @Inject constructor(
         model: String,
         apiKey: String,
         streamIdleSeconds: Int?,
+        headers: Map<String, String>? = null,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _busy.value = true
-            runCatching { store.save(id, name, baseUrl, model, apiKey, streamIdleSeconds) }
+            runCatching { store.save(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers) }
                 .onSuccess {
                     _message.value = context.getString(R.string.codex_provider_saved)
                     onSuccess()
@@ -115,21 +116,53 @@ class CodexProviderViewModel @Inject constructor(
     val elapsedMs = _elapsedMs.asStateFlow()
     private var queryJob: Job? = null
 
-    fun queryModels(baseUrl: String, apiKey: String) {
+    private val _testing = MutableStateFlow(false)
+    val testing = _testing.asStateFlow()
+    private val _testResult = MutableStateFlow<String?>(null)
+    val testResult = _testResult.asStateFlow()
+    private var testJob: Job? = null
+
+    suspend fun headerNames(id: String) = store.headerNames(id)
+
+    fun testModel(baseUrl: String, apiKey: String, model: String, headers: Map<String, String>?, format: String, id: String?) {
+        if (_testing.value || _querying.value) return
+        _testing.value = true
+        _testResult.value = null
+        testJob = viewModelScope.launch {
+            val result = runCatching {
+                val (key, fields) = store.requestCredentials(id, baseUrl, apiKey, headers)
+                CodexProviderQuery.testModel(baseUrl.trim().trimEnd('/'), key, model.trim(), fields, format)
+            }
+            coroutineContext.ensureActive()
+            _testResult.value = result.fold(
+                { context.getString(R.string.cx_probe_ok, model.trim(), it) },
+                { error ->
+                    val code = error.message?.let { Regex("HTTP [0-9]{3}").matchEntire(it)?.value }.orEmpty()
+                    context.getString(R.string.cx_probe_error, code).trim()
+                }
+            )
+            _testing.value = false
+        }
+    }
+
+    fun queryModels(baseUrl: String, apiKey: String, id: String? = null, headers: Map<String, String>? = null) {
         if (_querying.value) return
         clearQuery()
         if (!validCodexUrl(baseUrl)) {
             _queryError.value = context.getString(R.string.cxedit_query_hint)
             return
         }
-        if (apiKey.isBlank()) {
+        if (id == null && apiKey.isBlank()) {
             _queryError.value = context.getString(R.string.codex_provider_key_required)
             return
         }
         _querying.value = true
         queryJob = viewModelScope.launch {
             val start = System.nanoTime()
-            val result = runCatching { CodexProviderQuery.listModels(baseUrl.trim().trimEnd('/'), apiKey.trim()) }
+            val result = runCatching {
+                val (key, fields) = store.requestCredentials(id, baseUrl, apiKey, headers)
+                CodexProviderQuery.listModels(baseUrl.trim().trimEnd('/'), key, fields)
+            }
             coroutineContext.ensureActive()
             val elapsed = (System.nanoTime() - start) / 1_000_000L
             result.onSuccess { list ->
@@ -146,6 +179,10 @@ class CodexProviderViewModel @Inject constructor(
     }
 
     fun clearQuery() {
+        testJob?.cancel()
+        testJob = null
+        _testing.value = false
+        _testResult.value = null
         queryJob?.cancel()
         queryJob = null
         _elapsedMs.value = null

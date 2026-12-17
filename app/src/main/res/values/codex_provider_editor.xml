@@ -1,0 +1,19 @@
+<resources>
+    <string name="cxfull_connection">连接选项</string>
+    <string name="cxfull_format">上游格式</string>
+    <string name="cxfull_cli">Codex CLI 对话需要支持 Responses 的网关。其他格式仅供诊断，不能保存。</string>
+    <string name="cxfull_diagnostic">仅供诊断。请在配置中选择 Responses 后保存。</string>
+    <string name="cxfull_headers">自定义请求头</string>
+    <string name="cxfull_replace">未修改时保留原值。增删会全量替换，请重新输入保留项的值。删除全部或更换地址会清空原请求头。</string>
+    <string name="cxfull_add">＋ 添加请求头</string>
+    <string name="cxfull_key">请求头名称</string>
+    <string name="cxfull_value">请求头值</string>
+    <string name="cxfull_invalid">请填写有效且不重复的名称和非空值。</string>
+    <string name="cxfull_restore">恢复已保存的请求头</string>
+    <string name="cxfull_test">测试模型</string>
+    <string name="cxfull_testing">正在测试模型…</string>
+    <string name="cxfull_fee">测试会向指定模型发送真实请求，可能产生费用。</string>
+    <string name="cxfull_list">模型列表</string>
+    <string name="cxfull_fetch">获取模型列表</string>
+    <string name="cxfull_hint">请先检查地址、密钥和请求头。也可以直接填写模型 ID。</string>
+</resources>

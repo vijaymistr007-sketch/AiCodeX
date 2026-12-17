@@ -1,5 +1,8 @@
 package com.aicode.feature.agent.presentation.component
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,13 +42,14 @@ internal fun ChatModelSwitch(
     val display = model.ifBlank { active?.model.orEmpty() }.ifBlank { follow }
     var open by rememberSaveable(enabled) { mutableStateOf(false) }
     Row(
-        Modifier.clickable(enabled = enabled) { open = true }.padding(Spacing.sm),
+        Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .clickable(enabled = enabled) { open = true }.padding(horizontal = Spacing.md, vertical = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("$display · ${active?.name ?: fallback}", Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("  $strength ▾", style = MaterialTheme.typography.labelSmall, maxLines = 1,
-            color = MaterialTheme.colorScheme.primary)
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (!open || !enabled) return
     var draft by rememberSaveable(model) { mutableStateOf(model) }

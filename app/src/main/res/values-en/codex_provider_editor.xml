@@ -1,0 +1,19 @@
+<resources>
+    <string name="cxfull_connection">Connection options</string>
+    <string name="cxfull_format">Upstream format</string>
+    <string name="cxfull_cli">Codex CLI conversations require a Responses-compatible gateway. Other formats are for diagnostics only and cannot be saved.</string>
+    <string name="cxfull_diagnostic">Diagnostics only. Select Responses in Configuration to save.</string>
+    <string name="cxfull_headers">Custom headers</string>
+    <string name="cxfull_replace">Unchanged headers are preserved. Adding or removing a header replaces the entire set. Re-enter values for all headers you keep. Removing all headers or changing the URL clears saved headers.</string>
+    <string name="cxfull_add">+ Add header</string>
+    <string name="cxfull_key">Header name</string>
+    <string name="cxfull_value">Header value</string>
+    <string name="cxfull_invalid">Enter valid, unique names and non-empty values.</string>
+    <string name="cxfull_restore">Restore saved headers</string>
+    <string name="cxfull_test">Test model</string>
+    <string name="cxfull_testing">Testing model…</string>
+    <string name="cxfull_fee">Testing sends a real request to this model and may incur charges.</string>
+    <string name="cxfull_list">Model list</string>
+    <string name="cxfull_fetch">Fetch model list</string>
+    <string name="cxfull_hint">Check the URL, API key and headers first. You can also enter a model ID manually.</string>
+</resources>

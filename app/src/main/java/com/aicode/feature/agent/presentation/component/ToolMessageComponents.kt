@@ -48,6 +48,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -135,6 +138,26 @@ private val ToolSectionMaxHeight = 240.dp
 /** 工具窗口底部渐隐遮罩高度（仅当内容还可继续下滚时显示）。 */
 private val ToolSectionFadeHeight = 24.dp
 
+@Composable
+private fun Modifier.executionRail(running: Boolean, failed: Boolean): Modifier {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    val node = when {
+        failed -> MaterialTheme.colorScheme.error
+        running -> MaterialTheme.semanticColors.success
+        else -> MaterialTheme.colorScheme.outline
+    }
+    return drawBehind {
+        val inset = Spacing.sm.toPx()
+        val x = if (layoutDirection == LayoutDirection.Ltr) inset else size.width - inset
+        val center = Offset(x, 28.dp.toPx())
+        val gap = Spacing.md.toPx()
+        drawLine(line, Offset(x, 0f), Offset(x, center.y - gap), ChatStyle.hairline.toPx())
+        drawLine(line, Offset(x, center.y + gap), Offset(x, size.height), ChatStyle.hairline.toPx())
+        if (running) drawCircle(node, inset, center, style = Stroke(2.dp.toPx()))
+        else drawCircle(node, Spacing.xs.toPx(), center)
+    }.padding(start = Spacing.xxl)
+}
+
 /**
  * 工具消息（DSH 扁平行）：一行「工具图标 + 工具名 + 路径 + 增删统计 + 箭头」，行上方一条
  * 1px 细线做分隔，不再套描边卡片；点击展开查看「指令 / 结果」，或对 editFile / writeFile
@@ -217,11 +240,11 @@ internal fun ToolMessageBody(
         argumentMetadata?.path
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth().executionRail(running, message.isError)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = ChatStyle.toolRowMinHeight)
+                .heightIn(min = 56.dp)
                 .then(
                     if (expandable) Modifier.clickable {
                         onExpandedChange?.invoke(!effectiveExpanded)
@@ -232,10 +255,7 @@ internal fun ToolMessageBody(
         ) {
             ToolStatusIcon(running = running, isError = message.isError, toolName = message.toolName)
             Spacer(Modifier.width(Spacing.sm))
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(Modifier.weight(1f).padding(vertical = Spacing.sm)) {
                 if (!filePath.isNullOrBlank()) {
                     Text(
                         text = toolLabel,
@@ -245,12 +265,12 @@ internal fun ToolMessageBody(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.width(Spacing.xs))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                     // 路径段（可省略）+ 文件名段（永远完整，优先级最高）：等宽字，与代码卡头部一致
                     val monoLabel = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = FontFamily.Monospace
                     )
-                    val pathDir = filePath.substringBeforeLast('/')
+                    val pathDir = filePath.substringBeforeLast('/', "")
                     if (pathDir.isNotEmpty()) {
                         Text(
                             text = pathDir + "/",
@@ -265,8 +285,10 @@ internal fun ToolMessageBody(
                         text = filePath.substringAfterLast('/'),
                         color = MaterialTheme.colorScheme.onSurface,
                         style = monoLabel,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    }
                 } else {
                     Text(
                         text = toolLabel,
@@ -277,7 +299,6 @@ internal fun ToolMessageBody(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (!argHint.isNullOrBlank()) {
-                        Spacer(Modifier.width(Spacing.sm))
                         Text(
                             text = argHint,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -285,11 +306,15 @@ internal fun ToolMessageBody(
                                 fontFamily = FontFamily.Monospace
                             ),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+            }
+            if (!running && !message.isError) {
+                Icon(FeatherIcons.Check, null, Modifier.size(ChatStyle.rowIconSize),
+                    tint = MaterialTheme.semanticColors.success)
+                Spacer(Modifier.width(Spacing.xs))
             }
             if (running) {
                 // 运行中的这条：行尾用统一的涟漪场景文案说明「正在做什么」。工具名与参数在开始执行前
@@ -394,7 +419,7 @@ internal fun ToolMessageBody(
                     Spacer(Modifier.height(Spacing.xs))
                     WebSearchResultCard(result = webSearchData)
                 } else if (edit != null && details != null) {
-                    // 差异卡：头部给路径与「复制」，页脚给增删统计（DSH 那块白底描边卡）
+                    // 路径和复制入口与所有差异片段共用。
                     Spacer(Modifier.height(Spacing.xs))
                     ChatCodeCard(
                         title = edit.path.ifBlank { null },
@@ -731,6 +756,7 @@ internal fun AgentUIMessage.isToolRunning(liveOutput: String?): Boolean =
 @Composable
 internal fun ToolCallGroupHeader(
     count: Int,
+    failed: Boolean,
     running: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
@@ -739,7 +765,8 @@ internal fun ToolCallGroupHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = ChatStyle.toolRowMinHeight)
+            .executionRail(running, failed)
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(ChatStyle.panelCorner))
             .clickable(
                 // 无障碍：点这一行会展开还是收起，读屏能念出来（展开状态本身由 count 文本表达）

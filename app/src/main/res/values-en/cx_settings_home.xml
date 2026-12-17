@@ -1,0 +1,4 @@
+<resources>
+    <string name="cx_home_search">Search settings</string>
+    <string name="cx_home_hint">Configure your environment and preferences</string>
+</resources>

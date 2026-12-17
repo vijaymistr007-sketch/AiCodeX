@@ -1,0 +1,8 @@
+<resources>
+    <string name="codex_builtin_title">内置 Codex CLI</string>
+    <string name="codex_builtin_missing">暂不可用，请检查容器状态</string>
+    <string name="codex_builtin_repair">离线修复</string>
+    <string name="codex_builtin_hint">从安装包恢复内置 CLI，保留手动安装的版本。</string>
+    <string name="codex_builtin_success">内置 CLI 已恢复并通过版本检测。</string>
+    <string name="codex_builtin_error">修复失败，请检查容器是否已初始化及安装包是否完整。</string>
+</resources>

@@ -1,0 +1,4 @@
+<resources>
+    <string name="cx_probe_ok">%1$s responded · %2$d ms</string>
+    <string name="cx_probe_error">Model test failed. Check the URL, key, protocol and model access. %1$s</string>
+</resources>

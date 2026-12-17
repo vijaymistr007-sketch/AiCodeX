@@ -5,8 +5,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import compose.icons.feathericons.ChevronDown
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
@@ -22,7 +28,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -30,7 +35,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import compose.icons.feathericons.ArrowLeft
+import compose.icons.feathericons.ChevronRight
+import compose.icons.feathericons.Link
+import compose.icons.feathericons.PlayCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -175,7 +190,7 @@ fun CodexProviderSection(
     }
 
     if (showEditor) {
-        CodexProviderEditorSheet(
+        CodexProviderEditor(
             provider = currentEditing,
             busy = busy,
             models = models,
@@ -183,10 +198,14 @@ fun CodexProviderSection(
             queryError = queryError,
             elapsedMs = viewModel.elapsedMs.collectAsStateWithLifecycle().value,
             message = message,
+            testing = viewModel.testing.collectAsStateWithLifecycle().value,
+            testResult = viewModel.testResult.collectAsStateWithLifecycle().value,
+            headerNames = viewModel::headerNames,
+            onTest = viewModel::testModel,
             onQuery = viewModel::queryModels,
             clearQuery = viewModel::clearQuery,
-            onSave = { name, baseUrl, model, apiKey, seconds, onSaved ->
-                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, seconds, onSaved)
+            onSave = { name, baseUrl, model, apiKey, seconds, headers, onSaved ->
+                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, seconds, headers, onSaved)
             },
             onImportKeys = { text ->
                 currentEditing?.let { viewModel.importKeys(it.id, text) }
@@ -198,6 +217,7 @@ fun CodexProviderSection(
                 currentEditing?.let { viewModel.deleteKey(it.id, keyId) }
             },
             onDeleteProvider = {
+                viewModel.clearQuery()
                 deletingProvider = currentEditing
                 showEditor = false
             },
@@ -232,7 +252,7 @@ fun CodexProviderSection(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CodexProviderEditorSheet(
+private fun CodexProviderEditor(
     provider: CodexProvider?,
     busy: Boolean,
     models: List<String>,
@@ -240,9 +260,13 @@ private fun CodexProviderEditorSheet(
     queryError: String?,
     elapsedMs: Long?,
     message: String?,
-    onQuery: (String, String) -> Unit,
+    testing: Boolean,
+    testResult: String?,
+    headerNames: suspend (String) -> List<String>,
+    onTest: (String, String, String, Map<String, String>?, String, String?) -> Unit,
+    onQuery: (String, String, String?, Map<String, String>?) -> Unit,
     clearQuery: () -> Unit,
-    onSave: (String, String, String, String, Int?, () -> Unit) -> Unit,
+    onSave: (String, String, String, String, Int?, Map<String, String>?, () -> Unit) -> Unit,
     onImportKeys: (String) -> Unit,
     onSelectKey: (String) -> Unit,
     onDeleteKey: (String) -> Unit,
@@ -267,48 +291,136 @@ private fun CodexProviderEditorSheet(
     val badUrl = !validCodexUrl(baseUrl)
     val badKey = ((provider == null || changed) && apiKey.isBlank()) || apiKey.trim().any { it.isISOControl() }
     val badModel = !codexModelId.matches(model.trim())
-    val canQuery = !badUrl && !badKey && apiKey.isNotBlank()
+    val id = provider?.id.takeUnless { changed }
+    var savedNames by remember { mutableStateOf(emptyList<String>()) }
+    var namesReady by remember { mutableStateOf(provider == null) }
+    LaunchedEffect(provider?.id) {
+        provider?.let { savedNames = headerNames(it.id) }
+        namesReady = true
+    }
+    val rows = remember { mutableStateListOf<Pair<String, String>>() }
+    var replacing by remember { mutableStateOf(false) }
+    val headers = if (changed || replacing) rows.associate { it.first.trim() to it.second } else null
+    val badHeaders = rows.any { (key, value) ->
+        !headerToken.matches(key.trim()) || value.isBlank() || value.any { it !in ' '..'~' }
+    } || rows.distinctBy { it.first.trim().lowercase() }.size != rows.size
+    val canQuery = !badUrl && !badKey && !badHeaders &&
+        (apiKey.isNotBlank() || (!changed && provider?.keys?.isNotEmpty() == true))
+    var format by remember { mutableStateOf("responses") }
+    var choosing by remember { mutableStateOf(false) }
+    var testedModel by remember { mutableStateOf<String?>(null) }
+    val formats = mapOf("responses" to "OpenAI Responses", "chat" to "OpenAI Chat Completions",
+        "anthropic" to "Anthropic Messages", "gemini" to "Google Gemini")
+    var headersOpen by remember { mutableStateOf(false) }
     val configScroll = rememberScrollState()
     val modelScroll = rememberScrollState()
 
-    AdaptiveModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.semanticColors.cardSurface
-    ) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false
+    )) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
-            Text(
-                text = stringResource(
-                    if (provider == null) R.string.codex_provider_add_title
-                    else R.string.codex_provider_edit_title
-                ),
-                style = MaterialTheme.typography.titleMedium
-            )
             val focus = LocalFocusManager.current
-            TabRow(selectedTabIndex = if (modelTab) 1 else 0, containerColor = MaterialTheme.semanticColors.cardSurface) {
-                listOf(R.string.cxedit_config, R.string.cxedit_models).forEachIndexed { index, label ->
-                    Tab(
-                        selected = modelTab == (index == 1),
-                        onClick = {
-                            focus.clearFocus()
-                            visible = false
-                            modelTab = index == 1
-                        },
-                        text = { Text(stringResource(label)) }
-                    )
+            val accent = MaterialTheme.semanticColors.success
+            val testModel: @Composable () -> Unit = {
+                EditorHint(R.string.cxfull_fee)
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(Radius.md),
+                    enabled = canQuery && !badModel && !testing && !querying && !busy,
+                    onClick = {
+                        focus.clearFocus()
+                        visible = false
+                        testedModel = model.trim()
+                        onTest(baseUrl, apiKey, model.trim(), headers, format, id)
+                    }
+                ) {
+                    Icon(FeatherIcons.PlayCircle, null, Modifier.size(18.dp))
+                    Text(stringResource(if (testing) R.string.cxfull_testing else R.string.cxfull_test),
+                        Modifier.padding(start = Spacing.sm))
+                }
+                if (!testing && testedModel == model.trim()) {
+                    testResult?.let { Text(it, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(FeatherIcons.ArrowLeft, stringResource(R.string.common_cancel))
+                    }
+                }
+                Text(stringResource(if (provider == null) R.string.codex_provider_add_title
+                    else R.string.codex_provider_edit_title), Modifier.weight(2f),
+                    textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    TextButton(enabled = !busy && format == "responses", onClick = {
+                        focus.clearFocus()
+                        visible = false
+                        attempted = true
+                        when {
+                            badName || badUrl || badKey || badTimeout || badHeaders -> {
+                                modelTab = false
+                                if (badHeaders) headersOpen = true
+                            }
+                            badModel -> modelTab = true
+                            else -> onSave(name, baseUrl, model, apiKey, seconds, headers, onDismiss)
+                        }
+                    }) {
+                        Text(stringResource(R.string.common_save),
+                            color = if (!busy && format == "responses") accent else MaterialTheme.semanticColors.subtleText)
+                    }
+                }
+            }
+            Surface(shape = RoundedCornerShape(Radius.mdLarge), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Row(Modifier.fillMaxWidth().selectableGroup().padding(Spacing.xs)) {
+                    listOf(R.string.cxedit_config, R.string.cxedit_models).forEachIndexed { index, label ->
+                        val selected = modelTab == (index == 1)
+                        Surface(Modifier.weight(1f), shape = RoundedCornerShape(Radius.md),
+                            color = if (selected) MaterialTheme.semanticColors.cardSurface
+                                else MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Text(stringResource(label), Modifier.selectable(selected, role = Role.Tab) {
+                                focus.clearFocus()
+                                visible = false
+                                modelTab = index == 1
+                            }.padding(Spacing.sm), textAlign = TextAlign.Center,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.semanticColors.subtleText,
+                                style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+            if (choosing) {
+                AdaptiveModalBottomSheet(onDismissRequest = { choosing = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                    alwaysBottom = true,
+                    containerColor = MaterialTheme.semanticColors.cardSurface) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(Spacing.lg)) {
+                        Text(stringResource(R.string.cxfull_format), style = MaterialTheme.typography.titleMedium)
+                        EditorHint(R.string.cxfull_cli)
+                        formats.forEach { (code, title) ->
+                            Row(Modifier.fillMaxWidth().clickable {
+                                if (format != code) {
+                                    format = code
+                                    testedModel = null
+                                }
+                                choosing = false
+                            }.padding(vertical = Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
+                                Text(title, Modifier.weight(1f))
+                                if (format == code) Icon(FeatherIcons.Check, null)
+                            }
+                        }
+                    }
                 }
             }
             Column(
-                Modifier.weight(1f, fill = false).verticalScroll(if (modelTab) modelScroll else configScroll),
+                Modifier.weight(1f).verticalScroll(if (modelTab) modelScroll else configScroll),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm)
             ) {
             if (modelTab) {
+            EditorGroup(R.string.cxedit_models) {
             AppTextField(
                 value = model,
                 isError = attempted && badModel,
@@ -317,12 +429,15 @@ private fun CodexProviderEditorSheet(
                 placeholder = stringResource(R.string.codex_provider_model_hint)
             )
             if (attempted && badModel) CodexFieldError(R.string.cxedit_invalid_model)
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Text(formats.getValue(format), style = MaterialTheme.typography.labelLarge)
+            testModel()
+            }
+            EditorGroup(R.string.cxfull_list) {
                 AgentActionButton(
                     text = if (querying) stringResource(R.string.codex_provider_querying)
-                    else stringResource(R.string.cxcheck_action),
-                    onClick = { onQuery(baseUrl, apiKey) },
-                    enabled = !querying && canQuery
+                    else stringResource(R.string.cxfull_fetch),
+                    onClick = { focus.clearFocus(); onQuery(baseUrl, apiKey, id, headers) },
+                    enabled = !querying && !testing && canQuery && !busy
                 )
                 Text(
                     stringResource(R.string.cxcheck_scope),
@@ -331,12 +446,11 @@ private fun CodexProviderEditorSheet(
                 )
                 if (!canQuery) {
                     Text(
-                        text = stringResource(R.string.cxedit_query_hint),
+                        text = stringResource(R.string.cxfull_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.semanticColors.subtleText
                     )
                 }
-            }
             if (querying) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
             }
@@ -409,16 +523,18 @@ private fun CodexProviderEditorSheet(
                 }
                 }
             }
+            }
             } else {
-            Text(stringResource(R.string.cxedit_basic), style = MaterialTheme.typography.labelLarge)
+            ProviderLabel(R.string.codex_provider_name)
             AppTextField(
                 value = name,
                 onValueChange = { name = it },
                 isError = attempted && badName,
-                label = stringResource(R.string.codex_provider_name),
+                trailingIcon = { if (!badName) Icon(FeatherIcons.Check, null, tint = accent) },
                 placeholder = stringResource(R.string.codex_provider_name_hint)
             )
             if (attempted && badName) CodexFieldError(R.string.cxedit_invalid_name)
+            ProviderLabel(R.string.codex_provider_keys)
             AppTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it; clearQuery() },
@@ -430,7 +546,6 @@ private fun CodexProviderEditorSheet(
                             stringResource(if (visible) R.string.cxedit_hide else R.string.cxedit_show))
                     }
                 },
-                label = stringResource(R.string.codex_provider_keys),
                 placeholder = stringResource(
                     if (provider == null || changed) R.string.codex_provider_single_key
                     else R.string.codex_provider_keep_hint
@@ -438,28 +553,23 @@ private fun CodexProviderEditorSheet(
                 visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation()
             )
             if (attempted && badKey) CodexFieldError(R.string.cxedit_invalid_key)
+            ProviderLabel(R.string.cxedit_url)
             AppTextField(
                 value = baseUrl,
-                onValueChange = { baseUrl = it; clearQuery() },
+                onValueChange = {
+                    if (baseUrl.trim().trimEnd('/') != it.trim().trimEnd('/')) {
+                        rows.clear()
+                        replacing = provider != null
+                    }
+                    baseUrl = it
+                    clearQuery()
+                },
                 isError = attempted && badUrl,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                label = stringResource(R.string.cxedit_url),
+                trailingIcon = { Icon(FeatherIcons.Link, null, Modifier.size(18.dp)) },
                 placeholder = stringResource(R.string.codex_provider_url_hint)
             )
             if (attempted && badUrl) CodexFieldError(R.string.cxedit_invalid_url)
-            Text("Codex CLI  ·  OpenAI Responses API", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            AppTextField(
-                value = timeout,
-                onValueChange = { timeout = it },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                label = stringResource(R.string.cxprovider_idle),
-                placeholder = stringResource(R.string.cxprovider_default),
-                isError = badTimeout
-            )
-            if (badTimeout) CodexFieldError(R.string.cxprovider_invalid)
-            Text(stringResource(R.string.cxprovider_scope), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.semanticColors.subtleText)
             if (changed || provider == null) {
                 Text(
                     text = stringResource(if (changed) R.string.cxedit_reset else R.string.cxedit_multi),
@@ -467,8 +577,75 @@ private fun CodexProviderEditorSheet(
                     color = MaterialTheme.semanticColors.subtleText
                 )
             }
+            ProviderLabel(R.string.cxfull_headers)
+            val headerSummary = if (changed || replacing) rows.map { it.first } else savedNames
+            ProviderChoice(headerSummary.joinToString { "$it: ••••••" }.ifBlank {
+                stringResource(R.string.cxfull_add)
+            }, headersOpen) {
+                focus.clearFocus()
+                visible = false
+                headersOpen = !headersOpen
+            }
+            if (headersOpen) {
+                EditorHint(R.string.cxfull_replace)
+                if (!changed && !replacing) {
+                    savedNames.forEachIndexed { index, key ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("$key  ••••••", Modifier.weight(1f))
+                            TextButton(onClick = {
+                                replacing = true
+                                savedNames.forEachIndexed { i, name -> if (i != index) rows.add(name to "") }
+                                clearQuery()
+                            }) { Text(stringResource(R.string.common_delete)) }
+                        }
+                    }
+                }
+                rows.forEachIndexed { index, (key, value) ->
+                    SettingsDivider()
+                    AppTextField(value = key, label = stringResource(R.string.cxfull_key),
+                        onValueChange = { rows[index] = it to value; clearQuery() })
+                    AppTextField(value = value, label = stringResource(R.string.cxfull_value),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(),
+                        onValueChange = { rows[index] = key to it; clearQuery() })
+                    TextButton(onClick = { rows.removeAt(index); clearQuery() }) {
+                        Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                if (badHeaders) CodexFieldError(R.string.cxfull_invalid)
+                TextButton(enabled = namesReady || changed, onClick = {
+                    if (!replacing && !changed) savedNames.forEach { rows.add(it to "") }
+                    replacing = true
+                    rows.add("" to "")
+                    clearQuery()
+                }) { Text(stringResource(R.string.cxfull_add)) }
+                if (replacing && !changed && provider != null) {
+                    TextButton(onClick = { replacing = false; rows.clear(); clearQuery() }) {
+                        Text(stringResource(R.string.cxfull_restore))
+                    }
+                }
+            }
+            if (!headersOpen && badHeaders) CodexFieldError(R.string.cxfull_invalid)
+            ProviderLabel(R.string.cxfull_format)
+            ProviderChoice(formats.getValue(format), true) {
+                focus.clearFocus()
+                visible = false
+                choosing = true
+            }
+            ProviderLabel(R.string.cxprovider_idle)
+            AppTextField(
+                value = timeout,
+                onValueChange = { timeout = it },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                placeholder = stringResource(R.string.cxprovider_default),
+                isError = badTimeout
+            )
+            if (badTimeout) CodexFieldError(R.string.cxprovider_invalid)
+            EditorHint(R.string.cxprovider_scope)
+            testModel()
             if (provider != null && !changed) {
-                SettingsDivider()
+                SettingsGroup {
+                Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 Text(
                     text = stringResource(R.string.codex_keys_title),
                     style = MaterialTheme.typography.labelLarge,
@@ -498,11 +675,11 @@ private fun CodexProviderEditorSheet(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             } else {
-                                TextButton(onClick = { onSelectKey(key.id) }) {
+                                TextButton(onClick = { clearQuery(); onSelectKey(key.id) }) {
                                     Text(stringResource(R.string.codex_keys_switch))
                                 }
                             }
-                            TextButton(enabled = provider.keys.size > 1, onClick = { onDeleteKey(key.id) }) {
+                            TextButton(enabled = provider.keys.size > 1, onClick = { clearQuery(); onDeleteKey(key.id) }) {
                                 Text(
                                     text = stringResource(R.string.codex_keys_delete),
                                     color = MaterialTheme.colorScheme.error
@@ -526,12 +703,15 @@ private fun CodexProviderEditorSheet(
                     text = stringResource(R.string.codex_keys_import),
                     onClick = {
                         if (importText.isNotBlank()) {
+                            clearQuery()
                             onImportKeys(importText)
                             importText = ""
                         }
                     },
                     enabled = importText.isNotBlank()
                 )
+                }
+                }
             }
             if (provider != null) {
                 TextButton(onClick = onDeleteProvider, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
@@ -547,27 +727,48 @@ private fun CodexProviderEditorSheet(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            Button(
-                onClick = {
-                    focus.clearFocus()
-                    visible = false
-                    attempted = true
-                    when {
-                        badName || badUrl || badKey || badTimeout -> modelTab = false
-                        badModel -> modelTab = true
-                        else -> onSave(name, baseUrl, model, apiKey, seconds, onDismiss)
-                    }
-                },
-                shape = RoundedCornerShape(Radius.mdLarge),
-                enabled = !busy,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-            ) {
-                Text(stringResource(R.string.codex_provider_save_use))
-            }
+            if (format != "responses") CodexFieldError(R.string.cxfull_diagnostic)
+        }
         }
     }
+}
+
+private val headerToken = Regex("[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+
+@Composable
+private fun ProviderLabel(label: Int) {
+    Text(stringResource(label), Modifier.padding(top = Spacing.sm),
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun ProviderChoice(value: String, down: Boolean, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(Radius.mdLarge),
+        color = MaterialTheme.semanticColors.cardSurface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(value, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(if (down) FeatherIcons.ChevronDown else FeatherIcons.ChevronRight, null,
+                Modifier.size(18.dp), tint = MaterialTheme.semanticColors.subtleText)
+        }
+    }
+}
+
+@Composable
+private fun EditorGroup(title: Int, content: @Composable ColumnScope.() -> Unit) {
+    SettingsGroup {
+        Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun EditorHint(label: Int) {
+    Text(stringResource(label), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.semanticColors.subtleText)
 }
 
 @Composable

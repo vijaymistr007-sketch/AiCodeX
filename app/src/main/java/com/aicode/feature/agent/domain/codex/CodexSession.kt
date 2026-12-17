@@ -49,6 +49,7 @@ class CodexSession(
         client.request(
             CodexMethods.INITIALIZE,
             buildJsonObject {
+                put("capabilities", buildJsonObject { put("experimentalApi", true) })
                 put(
                     "clientInfo",
                     buildJsonObject {
@@ -64,6 +65,7 @@ class CodexSession(
             model?.let { put("model", it) }
             put("approvalPolicy", approvalPolicy)
             put("sandbox", sandboxMode)
+            put("dynamicTools", client.dynamicTools.specs)
         }
         val result = client.request(CodexMethods.THREAD_START, params)
         val id = (result["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
@@ -172,6 +174,14 @@ class CodexSession(
         )
     }
 
+    fun respondBrowser(requestId: String, success: Boolean, text: String, imageDataUrl: String?) {
+        client.respondTool(requestId, CodexBrowserTool.result(success, text, imageDataUrl))
+    }
+
+    fun respondPlugin(requestId: String, success: Boolean, text: String, imageDataUrl: String?) {
+        client.respondTool(requestId, CodexBrowserTool.result(success, text, imageDataUrl))
+    }
+
     /** 只保留本线程的事件。 */
     fun events(): Flow<CodexEvent> = client.events.filter { event ->
         when (event) {
@@ -187,6 +197,8 @@ class CodexSession(
             is CodexEvent.TurnFailed -> event.threadId == threadId ||
                 (event.threadId.isEmpty() && event.turnId.isEmpty())
             is CodexEvent.Notice -> true
+            is CodexEvent.BrowserCall -> event.threadId == threadId
+            is CodexEvent.PluginCall -> event.threadId == threadId
             is CodexEvent.ApprovalRequested -> true
             is CodexEvent.LoginCompleted -> false
             is CodexEvent.AccountUpdated -> false

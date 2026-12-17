@@ -20,7 +20,7 @@ data class ProviderPreset(
     val models: List<String> = emptyList(),
     /** 是否推荐/置顶 */
     val isRecommended: Boolean = false,
-    /** 徽标/标签文案（如「推荐」、「赞助」） */
+    /** 徽标/标签文案（如「推荐」） */
     val badge: String? = null,
     /** 供应商官网或推广注册链接 */
     val websiteUrl: String? = null,

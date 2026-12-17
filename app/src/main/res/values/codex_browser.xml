@@ -1,0 +1,11 @@
+<resources>
+    <string name="codex_web_run">允许本次浏览器操作？请拒绝任何涉及凭据的请求</string>
+    <string name="codex_web_manual">请打开内置浏览器手动操作，完成后点允许。不要在聊天中输入凭据。</string>
+    <string name="codex_web_send">允许将本次结果发送给 Codex？请先检查聊天预览，含敏感信息请拒绝。</string>
+    <string name="codex_web_preview">%1$s · 本地预览，尚未发送\n%2$s</string>
+    <string name="codex_web_done">操作已完成</string>
+    <string name="codex_web_image">当前网页截图</string>
+    <string name="codex_web_sent">%1$s · 结果已发送给 Codex</string>
+    <string name="codex_web_denied">用户拒绝，未发送网页数据。</string>
+    <string name="codex_web_failed">浏览器请求无效、页面受限或操作失败。请检查工作区与页面，敏感操作请使用 handoff。</string>
+</resources>

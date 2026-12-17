@@ -1,0 +1,5 @@
+<resources>
+    <string name="release_download_source">Update source</string>
+    <string name="release_download_direct">GitHub Releases (direct)</string>
+    <string name="release_download_failed_hint">Check your connection and retry, or open this GitHub release in your browser.</string>
+</resources>

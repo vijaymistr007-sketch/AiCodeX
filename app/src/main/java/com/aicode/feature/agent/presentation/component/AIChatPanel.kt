@@ -1036,6 +1036,7 @@ fun AIChatPanel(
             group != null -> {
                 ToolCallGroupHeader(
                     count = group.size,
+                    failed = group.any { it.isError },
                     running = group.any { it.id in runningToolIds || it.isToolRunning(null) },
                     expanded = item.groupExpanded,
                     onToggle = {
@@ -1360,8 +1361,6 @@ fun AIChatPanel(
                 enterToSend = settingsViewModel?.enterToSend?.collectAsStateWithLifecycle()?.value ?: false,
                 onStop = { viewModel.stopAgent() },
                 isBusy = isBusy,
-                currentMode = currentMode,
-                onToggleMode = { viewModel.setSessionMode(it) },
                 currentGoal = currentGoal,
                 pendingAttachments = pendingAttachments,
                 onRemoveAttachment = ::removePendingAttachment,

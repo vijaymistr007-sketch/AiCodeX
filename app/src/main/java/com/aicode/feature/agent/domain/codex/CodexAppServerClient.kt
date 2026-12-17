@@ -40,11 +40,11 @@ import java.util.concurrent.atomic.AtomicLong
 class CodexAppServerClient(
     private val engine: LinuxContainerEngine,
     private val projectPath: String?,
-    private val program: String = "codex",
     private val programArgs: List<String> = listOf("app-server", "--listen", "stdio://"),
     private val extraEnv: Map<String, String> = emptyMap(),
     private val runtimeProfile: ContainerProfile = ContainerProfile.BUILTIN_ALPINE,
-    private val json: Json = DEFAULT_JSON
+    private val json: Json = DEFAULT_JSON,
+    pluginTools: List<JsonObject> = emptyList()
 ) {
 
     private companion object {
@@ -74,6 +74,8 @@ class CodexAppServerClient(
 
     /** 服务端请求（审批）的应答：id → 待完成的响应体。 */
     private val serverRequests = ConcurrentHashMap<Long, CompletableDeferred<JsonObject>>()
+    internal val dynamicTools = CodexDynamicTools(pluginTools)
+    private val toolRequests = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
 
     internal val usageLedger = CodexUsageLedger()
     private val _events = MutableSharedFlow<CodexEvent>(extraBufferCapacity = 256)
@@ -91,7 +93,8 @@ class CodexAppServerClient(
     suspend fun start() = startMutex.withLock {
         if (started) return@withLock
         if (closed) throw CodexException(message = "Codex 客户端已关闭")
-        FileLogger.i(TAG, "启动 codex app-server: $program ${programArgs.joinToString(" ")}")
+        val program = engine.prepareCodex()
+        FileLogger.i(TAG, "启动 codex app-server: $program")
         val p = try {
             engine.startStdioProcess(program, programArgs, projectPath, extraEnv, runtimeProfile)
         } catch (e: Exception) {
@@ -175,7 +178,34 @@ class CodexAppServerClient(
         }
     }
 
-    /** 逐行读 stdout：响应按 id 路由到 pending；通知发到 events；服务端请求转成审批事件。 */
+    internal fun respondTool(requestId: String, result: JsonObject) {
+        toolRequests[requestId]?.complete(result)
+    }
+
+    private suspend fun handleToolCall(id: JsonPrimitive, params: JsonObject?) {
+        val call = params?.let { dynamicTools.parse(id.content, it) }
+        val deferred = CompletableDeferred<JsonObject>()
+        val result = when {
+            call == null -> CodexBrowserTool.result(false, "Unsupported tool or invalid tool arguments")
+            toolRequests.putIfAbsent(id.content, deferred) != null -> CodexBrowserTool.result(false, "Duplicate request id")
+            else -> try {
+                withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+                    _events.emit(call)
+                    deferred.await()
+                } ?: CodexBrowserTool.result(false, "Tool request timed out")
+            } finally {
+                toolRequests.remove(id.content, deferred)
+            }
+        }
+        runCatching {
+            writeLine(buildJsonObject {
+                put("id", id)
+                put("result", result)
+            }.toString())
+        }.onFailure { FileLogger.w(TAG, "浏览器工具应答失败: ${it.message}") }
+    }
+
+    /** 逐行读 stdout，分别路由响应、工具调用、审批与通知。 */
     private fun readLoop(p: Process) {
         val reader = p.inputStream.bufferedReader()
         try {
@@ -187,7 +217,8 @@ class CodexAppServerClient(
                     FileLogger.i(TAG, "跳过非 JSON 行: $line")
                     continue
                 }
-                val id = (obj["id"] as? JsonPrimitive)?.content?.toLongOrNull()
+                val rpcId = obj["id"] as? JsonPrimitive
+                val id = rpcId?.content?.toLongOrNull()
                 val method = (obj["method"] as? JsonPrimitive)?.content
 
                 when {
@@ -201,6 +232,11 @@ class CodexAppServerClient(
                             FileLogger.w(TAG, "收到无匹配请求的响应 id=$id")
                         } else {
                             deferred.complete(resp ?: CodexRpcResponse(id = id))
+                        }
+                    }
+                    method == CodexMethods.TOOL_CALL -> {
+                        if (rpcId != null && (rpcId.isString || id != null)) {
+                            scope.launch { handleToolCall(rpcId, obj["params"] as? JsonObject) }
                         }
                     }
                     // 服务端请求：有 id、有 method

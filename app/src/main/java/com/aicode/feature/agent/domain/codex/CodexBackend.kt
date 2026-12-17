@@ -49,7 +49,8 @@ class CodexBackend(
     private var session: CodexSession? = null
     private data class SessionConfig(
         val project: String?, val cwd: String?, val model: String?, val effort: String?,
-        val approval: String, val sandbox: String, val revision: String?, val sessionId: String?
+        val approval: String, val sandbox: String, val revision: String?, val sessionId: String?,
+        val pluginTools: List<JsonObject>
     )
 
     data class CompactTarget(val sessionId: String, val threadId: String) {
@@ -66,26 +67,28 @@ class CodexBackend(
     private var clientRevision: String? = null
 
     /** 在容器里探测 codex 是否可用。 */
-    suspend fun detect(projectPath: String? = null): Detection {
+    suspend fun detect(projectPath: String? = null): Detection = probe(projectPath, force = false)
+
+    private suspend fun probe(projectPath: String?, force: Boolean): Detection {
         val result = runCatching {
             engine.selectedProfile()
             engine.runCommandSyncWithExit(
-                command = "command -v codex >/dev/null 2>&1 && codex --version 2>/dev/null || echo __MISSING__",
+                command = "'${engine.prepareCodex(force)}' --version",
                 projectPath = projectPath,
                 timeoutMs = 30_000L
             )
         }.getOrElse { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
             val d = Detection(installed = false, error = e.message)
             _detection.value = d
             return d
         }
         val out = result.output.trim()
-        val d = if (result.exitCode == null) {
-            Detection(false, error = out.ifBlank { "容器未就绪或检测超时" })
-        } else if (result.exitCode != 0 || out.contains("__MISSING__") || out.isEmpty()) {
-            Detection(installed = false, error = "容器里没有 codex，请先在终端执行 npm i -g @openai/codex")
+        val version = out.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("codex-cli ") }
+        val d = if (result.exitCode != 0 || version == null) {
+            Detection(false, error = out.takeLast(500).ifBlank { "Codex version check failed" })
         } else {
-            Detection(installed = true, version = out.lineSequence().firstOrNull { it.isNotBlank() }?.trim())
+            Detection(installed = true, version = version)
         }
         _detection.value = d
         FileLogger.i(TAG, "codex 检测: installed=${d.installed} version=${d.version} error=${d.error}")
@@ -100,13 +103,14 @@ class CodexBackend(
         effort: String? = null,
         approvalPolicy: String = "on-request",
         sandboxMode: String = "workspace-write",
-        sessionId: String? = null
+        sessionId: String? = null,
+        pluginTools: List<JsonObject> = emptyList()
     ): CodexSession {
         return clientMutex.withLock {
             val profile = runtimeProfile ?: engine.selectedProfile()
             val launch = providerStore?.launchConfig()
             val config = SessionConfig(projectPath, cwd, model ?: launch?.model, effort,
-                approvalPolicy, sandboxMode, launch?.revision, sessionId)
+                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList())
             session?.let {
                 if (sessionConfig == config && client?.runningIn(profile) == true) return@withLock it
             }
@@ -116,7 +120,8 @@ class CodexBackend(
                 projectPath = projectPath,
                 programArgs = (launch?.args.orEmpty()) + listOf("app-server", "--listen", "stdio://"),
                 extraEnv = launch?.env.orEmpty(),
-                runtimeProfile = profile
+                runtimeProfile = profile,
+                pluginTools = config.pluginTools
             )
             val s = CodexSession(created, cwd = cwd, model = model ?: launch?.model,
                 effort = effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode)
@@ -172,22 +177,7 @@ class CodexBackend(
         }
     }
 
-    /** 在容器里安装 Codex CLI（缺 npm 时先装 nodejs/npm，再 npm i -g @openai/codex）。 */
-    suspend fun install(projectPath: String? = null): Detection {
-        val result = runCatching {
-            engine.selectedProfile()
-            engine.runCommandSyncWithExit(
-                command = "command -v npm >/dev/null 2>&1 || (command -v apk >/dev/null 2>&1 && apk add --no-cache nodejs npm) || (command -v apt-get >/dev/null 2>&1 && apt-get update && apt-get install -y nodejs npm); npm i -g @openai/codex",
-                projectPath = projectPath,
-                timeoutMs = 600_000L
-            )
-        }.getOrNull()
-        val d = detect(projectPath)
-        if (!d.installed && result != null) {
-            return d.copy(error = result.output.trim().takeLast(500).ifBlank { d.error })
-        }
-        return d
-    }
+    suspend fun install(projectPath: String? = null): Detection = probe(projectPath, force = true)
 
     /** 读取当前登录账号（account/read）。 */
     suspend fun accountRead(refreshToken: Boolean = false): JsonObject? {

@@ -160,7 +160,6 @@
     <string name="settings_shizuku_hint_denied">点击申请 Shizuku 授权</string>
     <string name="settings_shizuku_hint_ready">已获授权，AI 可通过 adb shell 执行命令</string>
     <string name="settings_backup">备份与还原</string>
-    <string name="settings_sponsor">赞助</string>
     <string name="settings_about">关于</string>
     <string name="settings_language">语言</string>
     <string name="settings_token_stats_title">Token 统计</string>
@@ -721,18 +720,6 @@
     <string name="about_update_mirror_default">恢复默认</string>
     <string name="about_update_download_install">下载并安装</string>
 
-    <!-- Sponsor -->
-    <string name="sponsor_methods_header">赞助方式</string>
-    <string name="sponsor_users_header">赞助用户</string>
-    <string name="sponsor_method_afdian">爱发电</string>
-    <string name="sponsor_method_wechat">微信赞助</string>
-    <string name="sponsor_refresh">刷新赞助名单</string>
-    <string name="sponsor_refresh_failed">刷新失败：%1$s</string>
-    <string name="sponsor_refresh_failed_short">刷新失败，请稍后重试</string>
-    <string name="sponsor_users_empty_title">暂无赞助用户</string>
-    <string name="sponsor_users_empty_hint">名单会定期从仓库同步，点击下方可手动刷新</string>
-    <string name="sponsor_qr_load_failed">二维码加载失败，请稍后重试</string>
-    <string name="sponsor_open_link">打开链接</string>
 
     <!-- Star Prompt -->
     <string name="star_prompt_title">喜欢 AiCode 吗？</string>
@@ -2753,7 +2740,7 @@
     <string name="settings_agent_engine_active">使用中</string>
     <string name="settings_agent_engine_auto_approve">自动审批</string>
     <string name="settings_agent_engine_auto_approve_desc">Codex 请求执行命令 / 修改文件时自动允许，关闭后弹窗确认</string>
-    <string name="settings_agent_engine_note">Codex 引擎需要容器里已安装 codex（npm i -g @openai/codex）并完成登录。</string>
+    <string name="settings_agent_engine_note">Codex CLI 已内置。请登录账号或配置供应商。</string>
     <string name="settings_codex_prompt">Codex 提示词</string>
     <string name="settings_codex_prompt_hint">写入 ~/.codex/AGENTS.md，Codex 每个线程都会带上</string>
     <string name="settings_codex_prompt_note">Codex 的全局指令；项目根目录的 AGENTS.md 优先于它。</string>
@@ -2880,7 +2867,7 @@
     <string name="codex_login_installed">已安装</string>
     <string name="codex_login_missing">未安装</string>
     <string name="codex_login_install">安装 Codex CLI</string>
-    <string name="codex_login_install_hint">在容器中执行 npm i -g @openai/codex</string>
+    <string name="codex_login_install_hint">从安装包离线恢复内置 Codex CLI</string>
     <string name="codex_login_install_success">Codex CLI 已安装</string>
     <string name="codex_login_install_failed">安装失败：%1$s</string>
     <string name="codex_login_quota_title">账号额度</string>

@@ -60,10 +60,10 @@ object CodexMethods {
     const val ACCOUNT_UPDATED = "account/updated"
 
     // 服务端 → 客户端请求（需要客户端应答）
+    const val TOOL_CALL = "item/tool/call"
     const val COMMAND_EXEC_APPROVAL = "item/commandExecution/requestApproval"
     const val FILE_CHANGE_APPROVAL = "item/fileChange/requestApproval"
     const val PERMISSIONS_APPROVAL = "item/permissions/requestApproval"
-    const val TOOL_CALL_APPROVAL = "item/tool/call"
 }
 
 /** 客户端 → 服务端请求（无 jsonrpc 字段）。 */
@@ -185,6 +185,12 @@ sealed interface CodexEvent {
 
     /** 非致命错误 / 警告。 */
     data class Notice(val message: String) : CodexEvent
+
+    data class BrowserCall(val threadId: String, val requestId: String, val arguments: JsonObject) : CodexEvent
+
+    data class PluginCall(
+        val threadId: String, val requestId: String, val name: String, val arguments: JsonObject
+    ) : CodexEvent
 
     /** 服务端请求审批（命令执行 / 文件修改 / 权限）。 */
     data class ApprovalRequested(val request: CodexServerRequest) : CodexEvent

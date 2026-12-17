@@ -124,11 +124,17 @@ internal fun SettingsGroupHeader(text: String) {
 }
 
 /** 白色/深色分组圆角卡片容器：内部按行排布，行间用 [SettingsDivider] 分隔。 */
+internal val LocalSettingsHome = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
 internal fun SettingsGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (LocalSettingsHome.current) {
+        Column(modifier.fillMaxWidth(), content = content)
+        return
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(Radius.lg),
@@ -181,18 +187,21 @@ internal fun SettingsRow(
     modifier: Modifier = Modifier,
     iconKey: String? = null
 ) {
+    val home = LocalSettingsHome.current
     val baseModifier = modifier
         .fillMaxWidth()
         .let { if (onClick != null && enabled) it.clickable { onClick() } else it }
         .heightIn(min = 52.dp)
-        .padding(horizontal = Spacing.lg, vertical = Spacing.md)
+        .padding(horizontal = if (home) Spacing.xs else Spacing.lg, vertical = Spacing.md)
     Row(
         modifier = baseModifier.alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
             val tint = MaterialTheme.colorScheme.onSurfaceVariant
-            val iconModifier = Modifier.size(18.dp)
+            val iconModifier = if (home) Modifier.size(36.dp)
+                .background(MaterialTheme.semanticColors.capsuleSurface, RoundedCornerShape(Radius.sm))
+                .padding(Spacing.sm) else Modifier.size(18.dp)
             if (iconKey != null) {
                 ThemeIcon(
                     key = iconKey,
@@ -215,7 +224,7 @@ internal fun SettingsRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Normal,
+                fontWeight = if (home) FontWeight.Medium else FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (subtitle != null) {
@@ -244,7 +253,7 @@ internal fun SettingsRow(
 @Composable
 internal fun SettingsDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(horizontal = Spacing.lg),
+        modifier = Modifier.padding(horizontal = if (LocalSettingsHome.current) Spacing.xs else Spacing.lg),
         thickness = 0.5.dp,
         color = MaterialTheme.semanticColors.subtleBorder
     )

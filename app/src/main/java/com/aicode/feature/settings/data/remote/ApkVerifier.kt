@@ -19,7 +19,7 @@ sealed interface ApkVerifyResult {
     /** 不是可解析的安装包（下载到 HTML 错误页、文件被截断等）。 */
     data object NotAnApk : ApkVerifyResult
 
-    /** 包名不符：镜像返回了别的应用的包。 */
+    /** 安装包与当前应用包名不符。 */
     data class PackageMismatch(val actual: String) : ApkVerifyResult
 
     /** 签名证书与已装 App 不一致（改包、F-Droid 版、本地无 keystore 的包等）。 */
@@ -32,7 +32,7 @@ sealed interface ApkVerifyResult {
 /**
  * 更新包自检：**包名 → 签名 → 版本** 三项都过才允许交给系统安装器。
  *
- * 签名一致是安全锚：更新包可能来自第三方镜像，sha256 摘要只证明「传输过程中没被改」，
+ * 签名一致是安全锚：sha256 摘要只证明「传输过程中没被改」，
  * 而签名一致才证明「这就是同一个开发者签的包」。签名不符时一律拒绝安装，引导用户改用
  * 浏览器手动下载——这同时覆盖了 F-Droid 版、beta/debug 变体、本地无 keystore 的 release 包。
  */

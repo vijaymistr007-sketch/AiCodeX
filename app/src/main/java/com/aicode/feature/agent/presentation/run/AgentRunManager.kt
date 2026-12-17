@@ -184,6 +184,8 @@ class AgentRunManager @Inject constructor(
     private val agentEngineSettings: AgentEngineSettingsRepository,
     private val codexBackend: CodexBackend,
     private val codexApprovalManager: CodexApprovalManager,
+    private val codexBrowser: dagger.Lazy<CodexBrowserExecutor>,
+    private val codexPlugins: dagger.Lazy<CodexPluginBridge>,
     private val llmCallRecordDao: LlmCallRecordDao,
     @ApplicationContext private val context: Context
 ) {
@@ -1030,7 +1032,22 @@ class AgentRunManager @Inject constructor(
                 setAgentState(sessionId, AgentUIState.Streaming)
                 val session = sessionUseCase.getSessionById(sessionId)
                 val cwd = projectRoot.ifBlank { session?.workspacePath.orEmpty() }
+                val browserToken = session?.takeIf { it.workspacePath == cwd }?.let { resolveRunContext(it) }
+                    ?.takeIf { it.workspacePath == cwd }?.browserToken
+                val artifactWorkspace = workspaceRepository.activeWorkspace()?.takeIf {
+                    it.available && it.backendId == ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID &&
+                        it.path == cwd && session != null && session.workspacePath == cwd &&
+                        (session.workspaceRef == it.ref || (session.backendInstanceId == null && session.workspaceId == null))
+                }
+                val pluginTools = try {
+                    codexPlugins.get().tools()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
                 val codex = codexBackend.open(
+                    pluginTools = pluginTools,
                     sessionId = sessionId,
                     projectPath = cwd.ifBlank { null },
                     cwd = cwd.ifBlank { null },
@@ -1281,6 +1298,14 @@ class AgentRunManager @Inject constructor(
                             is CodexEvent.Notice -> {
                                 FileLogger.w(TAG, "Codex notice: ${ev.message}")
                             }
+                            is CodexEvent.PluginCall -> if (ev.threadId == codex.threadId) {
+                                codexPlugins.get().handle(sessionId, ev, codex)
+                                persistedToolMessage = true
+                            }
+                            is CodexEvent.BrowserCall -> if (ev.threadId == codex.threadId) {
+                                codexBrowser.get().handle(sessionId, browserToken, codex, ev)
+                                persistedToolMessage = true
+                            }
                             is CodexEvent.ApprovalRequested -> {
                                 val req = ev.request
                                 val auto = agentEngineSettings.autoApprove()
@@ -1334,7 +1359,12 @@ class AgentRunManager @Inject constructor(
                                     MessageRole.ASSISTANT,
                                     content,
                                     id = assistantId,
-                                    reasoning = reasoningText.ifBlank { null }
+                                    reasoning = reasoningText.ifBlank { null },
+                                    attachments = if (end is CodexEvent.TurnCompleted && end.status == "completed" &&
+                                        artifactWorkspace != null && artifactWorkspace == workspaceRepository.activeWorkspace()
+                                    ) {
+                                        withContext(Dispatchers.IO) { codexArtifacts(content, cwd) }
+                                    } else emptyList()
                                 )
                                 updateStreamingAssistant(sessionId, assistantId) {
                                     it.copy(content = content, reasoning = reasoningText, settled = true, persisted = true)

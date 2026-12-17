@@ -1,0 +1,8 @@
+<resources>
+    <string name="codex_builtin_title">Built-in Codex CLI</string>
+    <string name="codex_builtin_missing">Unavailable. Check the container status.</string>
+    <string name="codex_builtin_repair">Repair offline</string>
+    <string name="codex_builtin_hint">Restore the built-in CLI from the app package. Manually installed versions stay intact.</string>
+    <string name="codex_builtin_success">Built-in CLI restored and version verified.</string>
+    <string name="codex_builtin_error">Repair failed. Check container initialization and app package integrity.</string>
+</resources>

@@ -79,7 +79,7 @@ fun gitCommitCount(): Int = try {
 
 // AI 内置文档（~/.aicode/docs）的源在仓库根的 docs-site/docs：同一份 Markdown 既构建 VitePress
 // 文档站，也在这里复制进 assets/docs 打进 APK，保证「站上看到的」与「AI 读到的」永远一致。
-// 用纯 Gradle Copy 实现，APK 构建不依赖 Node —— CI 与 F-Droid 只装 JDK+Gradle 即可。
+// 文档同步使用 Gradle Sync，不依赖 Node。
 val aiDocsGeneratedDir = layout.buildDirectory.dir("generated/aiDocs")
 val syncAiDocs = tasks.register<Sync>("syncAiDocs") {
     description = "把 docs-site/docs 下的用户文档复制进 assets/docs，供 AI 在容器内查阅"
@@ -90,6 +90,26 @@ val syncAiDocs = tasks.register<Sync>("syncAiDocs") {
     }
     into(layout.buildDirectory.dir("generated/aiDocs/docs"))
 }
+
+fun codexAssets(abi: String, suffix: String, solo: String): Provider<Directory> {
+    val assetsDir = layout.buildDirectory.dir("generated/codex/$abi/assets")
+    val script = rootProject.file("scripts/prepare-codex.py")
+    val prepare = tasks.register<Exec>("prepareCodex$suffix") {
+        inputs.file(script)
+        inputs.property("abi", abi)
+        outputs.dir(assetsDir)
+        commandLine("python3", script, abi, assetsDir.get().asFile)
+    }
+    tasks.configureEach {
+        if (name.endsWith("Assets") && (name.startsWith("mergeUniversal") || name.startsWith("merge$solo"))) {
+            dependsOn(prepare)
+        }
+    }
+    return prepare.flatMap { assetsDir }
+}
+
+val armCodex = codexAssets("arm64-v8a", "Arm64", "Armsolo")
+val x86Codex = codexAssets("x86_64", "X86_64", "X86solo")
 
 android {
     namespace = "com.aicode"
@@ -165,6 +185,9 @@ android {
     // 客户机二进制不由内核 execve，而是 proot 的 loader 用 mmap(PROT_EXEC) 映射进内存，
     // 不受 W^X 约束。故命名必须是 lib*.so（libproot-loader32.so 实为 32 位 ELF，同样有效）。
     sourceSets {
+        getByName("universal") { assets.srcDirs(armCodex, x86Codex) }
+        getByName("armsolo") { assets.srcDir(armCodex) }
+        getByName("x86solo") { assets.srcDir(x86Codex) }
         getByName("universal") { assets.srcDir("src/_armAssets") }
         getByName("universal") { assets.srcDir("src/_x86Assets") }
         getByName("armsolo") { assets.srcDir("src/_armAssets") }

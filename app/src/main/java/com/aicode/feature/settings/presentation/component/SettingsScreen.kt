@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -173,7 +172,6 @@ internal enum class SettingsSection(@param:StringRes val titleRes: Int) {
     SessionDetail(R.string.settings_session_detail),
     Storage(R.string.settings_storage),
     Backup(R.string.settings_backup),
-    Sponsor(R.string.settings_sponsor),
     About(R.string.settings_about)
 }
 
@@ -260,7 +258,6 @@ fun SettingsScreen(
     val remoteConnections by viewModel.remoteConnections.collectAsStateWithLifecycle()
     val updateCheckEnabled by viewModel.updateCheckEnabled.collectAsStateWithLifecycle()
     val updateCheckChannel by viewModel.updateCheckChannel.collectAsStateWithLifecycle()
-    val updateCheckMirror by viewModel.updateCheckMirror.collectAsStateWithLifecycle()
     val containerAnnouncementText by viewModel.containerAnnouncementText.collectAsStateWithLifecycle()
     val containerAnnouncementOutdated by viewModel.containerAnnouncementOutdated.collectAsStateWithLifecycle()
     val imageCatalog by viewModel.imageCatalog.collectAsStateWithLifecycle()
@@ -507,6 +504,9 @@ fun SettingsScreen(
     val menuBody: @Composable () -> Unit = {
         SettingsMenu(
             scrollState = menuScrollState,
+            onBack = if (expanded) null else ({ if (!appearanceBusy) onNavigateBack() }),
+            containerName = containerProfiles.firstOrNull { it.id == activeProfileId }?.name,
+            proxyLabel = if (proxyConfig.enabled) proxyTypeLabel(proxyConfig.type) else stringResource(R.string.common_disabled),
             themeMode = themeMode,
             themePresetId = themePresetId,
             appThemePackName = appThemePackName,
@@ -636,9 +636,6 @@ fun SettingsScreen(
             // 它的构造即触发一次全盘统计，不能提到 SettingsScreen 顶层（那样每次进设置页都会扫盘）。
             val storageViewModel: com.aicode.feature.settings.presentation.StorageViewModel? =
                 if (current == SettingsSection.Storage) androidx.hilt.navigation.compose.hiltViewModel() else null
-            val sponsorViewModel: com.aicode.feature.settings.presentation.SponsorViewModel? =
-                if (current == SettingsSection.Sponsor) androidx.hilt.navigation.compose.hiltViewModel() else null
-            val sponsorState = sponsorViewModel?.uiState?.collectAsStateWithLifecycle()?.value
             val sessionManagementViewModel: com.aicode.feature.settings.presentation.SessionManagementViewModel? =
                 if (current == SettingsSection.SessionManagement || current == SettingsSection.SessionDetail) {
                     androidx.hilt.navigation.compose.hiltViewModel()
@@ -648,6 +645,7 @@ fun SettingsScreen(
             Scaffold(
         containerColor = settingsPageBackground(),
         topBar = {
+            if (current != SettingsSection.Menu || expanded) {
             TopAppBar(
                 title = {
                     Text(
@@ -710,23 +708,6 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        SettingsSection.Sponsor -> {
-                            IconButton(
-                                onClick = { sponsorViewModel?.refresh() },
-                                enabled = sponsorState?.isRefreshing != true
-                            ) {
-                                if (sponsorState?.isRefreshing == true) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Icon(
-                                        FeatherIcons.RefreshCw,
-                                        contentDescription = stringResource(R.string.sponsor_refresh),
-                                        tint = MaterialTheme.colorScheme.onBackground,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
                         SettingsSection.SessionManagement -> {
                             SelectionToggleAction(
                                 selectionFor(SettingsSection.SessionManagement),
@@ -738,6 +719,7 @@ fun SettingsScreen(
                 }
             )
             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            }
         }
     ) { padding ->
         Box(
@@ -1035,14 +1017,11 @@ fun SettingsScreen(
                         onInstall = { pluginsViewModel.installDevProject(project) }
                     )
                 }
-                SettingsSection.Sponsor -> sponsorViewModel?.let { SponsorSectionHost(viewModel = it) }
                 SettingsSection.About -> AboutSection(
                     updateCheckEnabled = updateCheckEnabled,
                     updateCheckChannel = updateCheckChannel,
-                    updateCheckMirror = updateCheckMirror,
                     onToggleUpdateCheck = { viewModel.setUpdateCheckEnabled(it) },
                     onSelectChannel = { viewModel.setUpdateCheckChannel(it) },
-                    onSelectMirror = { viewModel.setUpdateCheckMirror(it) },
                     onCheckUpdate = { viewModel.checkUpdate(manual = true) },
                     onShowStarPrompt = onShowStarPrompt
                 )

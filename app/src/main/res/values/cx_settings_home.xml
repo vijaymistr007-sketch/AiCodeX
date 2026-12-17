@@ -1,0 +1,4 @@
+<resources>
+    <string name="cx_home_search">搜索设置</string>
+    <string name="cx_home_hint">配置你的开发环境与偏好</string>
+</resources>

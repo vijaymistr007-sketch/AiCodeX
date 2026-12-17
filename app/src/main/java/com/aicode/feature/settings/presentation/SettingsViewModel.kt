@@ -151,8 +151,7 @@ sealed interface UpdateCheckUiState {
     data class DownloadFailed(
         val previous: NewVersion,
         val message: String,
-        /** 换镜像只影响下载来源；自检判定同版本/更旧时换镜像无用，不展示该提示。 */
-        val showMirrorHint: Boolean = true
+        val showDownloadHint: Boolean = false
     ) : UpdateCheckUiState
 
     data class Error(val message: String) : UpdateCheckUiState
@@ -296,9 +295,6 @@ class SettingsViewModel @Inject constructor(
 
     private val _updateCheckChannel = MutableStateFlow(updateCheckSettingsRepository.channel)
     val updateCheckChannel: StateFlow<UpdateChannel> = _updateCheckChannel.asStateFlow()
-
-    private val _updateCheckMirror = MutableStateFlow(updateCheckSettingsRepository.downloadMirror)
-    val updateCheckMirror: StateFlow<String> = _updateCheckMirror.asStateFlow()
 
     /** 更新包下载协程；重试前先顶掉上一个，避免两路并发写同一状态。 */
     private var apkDownloadJob: Job? = null
@@ -849,7 +845,7 @@ class SettingsViewModel @Inject constructor(
      * 下载并安装（更新弹窗主按钮）。
      *
      * 按当前状态分派：已就绪 → 直接拉起安装器（用户可能刚授完权回来）；检测到新版本 → 下载；
-     * 下载失败 → 用保留的版本信息重试。下载走「镜像 → 直连」两跳，下完先做包名/签名/versionCode
+     * 下载失败 → 用保留的版本信息重试。直连 GitHub Releases，下完先做包名/签名/versionCode
      * 自检，全过才交给系统安装器。
      */
     fun downloadAndInstall() {
@@ -883,7 +879,6 @@ class SettingsViewModel @Inject constructor(
             )
             val result = apkDownloader.download(
                 url = asset.url,
-                mirror = updateCheckSettingsRepository.downloadMirror,
                 fileName = "aicode-${target.latestTag}.apk",
                 expectedSize = asset.size,
                 expectedSha256 = asset.sha256
@@ -910,15 +905,15 @@ class SettingsViewModel @Inject constructor(
                     } else {
                         _updateCheckState.value = UpdateCheckUiState.DownloadFailed(
                             previous = target,
-                            message = verifyFailureMessage(verify),
-                            showMirrorHint = verify !is ApkVerifyResult.NotNewer
+                            message = verifyFailureMessage(verify)
                         )
                     }
                 }
                 is ApkDownloadResult.Failure -> {
                     _updateCheckState.value = UpdateCheckUiState.DownloadFailed(
                         previous = target,
-                        message = result.message
+                        message = result.message,
+                        showDownloadHint = true
                     )
                 }
             }
@@ -978,12 +973,6 @@ class SettingsViewModel @Inject constructor(
     fun setUpdateCheckChannel(channel: UpdateChannel) {
         updateCheckSettingsRepository.channel = channel
         _updateCheckChannel.value = channel
-    }
-
-    /** 更新包下载镜像源；留空表示直连 GitHub。 */
-    fun setUpdateCheckMirror(mirror: String) {
-        updateCheckSettingsRepository.downloadMirror = mirror
-        _updateCheckMirror.value = updateCheckSettingsRepository.downloadMirror
     }
 
     private fun currentVersionName(): String = runCatching {

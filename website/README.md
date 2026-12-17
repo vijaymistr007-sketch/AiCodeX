@@ -63,7 +63,7 @@ src/
     ChatMessage.vue       # 聊天气泡
     FeaturesSection.vue   # 功能特性（数据驱动）
     DownloadSection.vue   # 快速开始
-    SponsorsSection.vue   # 赞助商（数据驱动）
+    RecommendationsSection.vue   # 推荐服务（数据驱动）
     CtaSection.vue        # 底部 CTA
     SiteFooter.vue        # 页脚
   composables/useTheme.js # 明暗主题与 localStorage

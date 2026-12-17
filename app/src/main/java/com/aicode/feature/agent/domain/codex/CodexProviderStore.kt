@@ -64,9 +64,12 @@ class CodexProviderStore internal constructor(
         @SerializedName("keys") val keys: List<Key>,
         @SerializedName("keyId") val keyId: String,
         @SerializedName("revision") val revision: String = UUID.randomUUID().toString(),
-        @SerializedName("apiKey") val legacyKey: String? = null
+        @SerializedName("apiKey") val legacyKey: String? = null,
+        @SerializedName("headers") val headers: Map<String, String>? = null
     ) {
         fun current() = keys.single { it.id == keyId }
+
+        fun withKeys(keys: List<Key>, keyId: String) = Entry(provider, keys, keyId, headers = headers)
     }
 
     private data class Snapshot(
@@ -88,7 +91,7 @@ class CodexProviderStore internal constructor(
         return state.copy(entries = state.entries.map { entry ->
             val legacy = entry.legacyKey ?: return@map entry
             val key = Key(legacy, entry.provider.id)
-            Entry(entry.provider, listOf(key), key.id, entry.revision)
+            Entry(entry.provider, listOf(key), key.id, entry.revision, headers = entry.headers)
         })
     }
 
@@ -122,7 +125,8 @@ class CodexProviderStore internal constructor(
         baseUrl: String,
         model: String,
         apiKey: String,
-        streamIdleSeconds: Int? = null
+        streamIdleSeconds: Int? = null,
+        headers: Map<String, String>? = null
     ) = update { state ->
         val old = id?.let { target ->
             requireNotNull(state.entries.find { it.provider.id == target }) { "供应商不存在" }
@@ -137,22 +141,57 @@ class CodexProviderStore internal constructor(
         val provider = CodexProvider(
             id ?: "custom_${UUID.randomUUID()}", label, url, modelId, streamIdleSeconds = streamIdleSeconds
         )
+        val stored = old?.takeIf { it.provider.baseUrl == url }
+        val resolved = validateHeaders(headers ?: stored?.headers.orEmpty())
         val entry = when {
-            old == null || old.provider.baseUrl != url -> {
+            stored == null -> {
                 require(values.isNotEmpty()) { if (old == null) "请输入 API Key" else "修改地址后请重新输入 API Key" }
                 val keys = values.map { Key(it) }
-                Entry(provider, keys, keys.first().id)
+                Entry(provider, keys, keys.first().id, headers = resolved)
             }
-            values.isEmpty() -> Entry(provider, old.keys, old.keyId)
+            values.isEmpty() -> Entry(provider, stored.keys, stored.keyId, headers = resolved)
             else -> {
                 require(values.size == 1) { "请使用导入功能添加多把 API Key" }
                 val value = values.single()
-                require(old.keys.none { it.id != old.keyId && it.value == value }) { "API Key 已存在" }
-                Entry(provider, old.keys.map { if (it.id == old.keyId) Key(value, it.id) else it }, old.keyId)
+                require(stored.keys.none { it.id != stored.keyId && it.value == value }) { "API Key 已存在" }
+                val keys = stored.keys.map { if (it.id == stored.keyId) Key(value, it.id) else it }
+                Entry(provider, keys, stored.keyId, headers = resolved)
             }
         }
         val entries = if (old == null) state.entries + entry else state.entries.map { if (it === old) entry else it }
         Snapshot(entries, provider.id)
+    }
+
+    suspend fun requestCredentials(
+        id: String?,
+        baseUrl: String,
+        apiKey: String,
+        headers: Map<String, String>?
+    ): Pair<String, Map<String, String>> = withContext(Dispatchers.IO) {
+        val url = validateUrl(baseUrl)
+        val stored = id?.let {
+            mutex.withLock { load().entries.find { it.provider.id == id && it.provider.baseUrl == url } }
+        }
+        val key = if (apiKey.isBlank()) stored?.current()?.value else parseKeys(apiKey).firstOrNull()
+        requireNotNull(key) { "请输入 API Key" }
+        key to validateHeaders(headers ?: stored?.headers.orEmpty())
+    }
+
+    suspend fun headerNames(id: String): List<String> = withContext(Dispatchers.IO) {
+        mutex.withLock { load().entries.find { it.provider.id == id }?.headers.orEmpty().keys.toList() }
+    }
+
+    private fun validateHeaders(headers: Map<String, String>): Map<String, String> {
+        val names = mutableSetOf<String>()
+        return headers.toMap().also { copy ->
+            copy.forEach { (name, value) ->
+                val lower = name.lowercase()
+                require(HEADER_NAME.matches(name) && lower !in RESERVED_HEADERS && names.add(lower)) {
+                    "Invalid or duplicate HTTP header name"
+                }
+                require(value.isNotBlank() && value.all { it in ' '..'~' }) { "Invalid HTTP header value" }
+            }
+        }
     }
 
     private fun parseKeys(text: String) = text.lines().map { it.trim() }
@@ -172,14 +211,14 @@ class CodexProviderStore internal constructor(
             val existing = entry.keys.map { it.value }.toSet()
             val added = parseKeys(text).filterNot { it in existing }.map { Key(it) }
             count = added.size
-            if (added.isEmpty()) entry else Entry(entry.provider, entry.keys + added, entry.keyId)
+            if (added.isEmpty()) entry else entry.withKeys(entry.keys + added, entry.keyId)
         }
         return count
     }
 
     suspend fun selectKey(providerId: String, keyId: String) = editKeys(providerId) { entry ->
         require(entry.keys.any { it.id == keyId }) { "API Key 不存在" }
-        if (entry.keyId == keyId) entry else Entry(entry.provider, entry.keys, keyId)
+        if (entry.keyId == keyId) entry else entry.withKeys(entry.keys, keyId)
     }
 
     suspend fun deleteKey(providerId: String, keyId: String) = editKeys(providerId) { entry ->
@@ -188,7 +227,7 @@ class CodexProviderStore internal constructor(
         require(entry.keys.size > 1) { "不能删除最后一把 API Key" }
         val keys = entry.keys.toMutableList().apply { removeAt(index) }
         val active = if (entry.keyId == keyId) keys[index % keys.size].id else entry.keyId
-        Entry(entry.provider, keys, active)
+        entry.withKeys(keys, active)
     }
 
     suspend fun select(id: String?) = update { state ->
@@ -207,6 +246,15 @@ class CodexProviderStore internal constructor(
             val entry = state.entries.single { it.provider.id == id }
             val provider = entry.provider
             val prefix = "model_providers.$id"
+            val env = mutableMapOf(ENV_KEY to entry.current().value)
+            val mappings = validateHeaders(entry.headers.orEmpty()).entries.mapIndexed { index, (name, value) ->
+                val variable = "AICODE_CODEX_HEADER_$index"
+                env[variable] = value
+                "\"$name\"=\"$variable\""
+            }
+            val headerArgs = if (mappings.isEmpty()) emptyList() else listOf(
+                "-c", "$prefix.env_http_headers={${mappings.joinToString(", ")}}"
+            )
             CodexLaunchConfig(
                 args = listOf(
                     "-c", "model_provider=\"$id\"",
@@ -214,10 +262,10 @@ class CodexProviderStore internal constructor(
                     "-c", "$prefix.base_url=${JsonPrimitive(provider.baseUrl)}",
                     "-c", "$prefix.wire_api=\"responses\"",
                     "-c", "$prefix.env_key=\"$ENV_KEY\""
-                ) + provider.streamIdleSeconds?.let { seconds ->
+                ) + headerArgs + provider.streamIdleSeconds?.let { seconds ->
                     listOf("-c", "$prefix.stream_idle_timeout_ms=${seconds * 1000L}")
                 }.orEmpty(),
-                env = mapOf(ENV_KEY to entry.current().value),
+                env = env,
                 model = provider.model,
                 revision = entry.revision
             )
@@ -244,6 +292,11 @@ class CodexProviderStore internal constructor(
     private companion object {
         const val ENV_KEY = "AICODE_CODEX_API_KEY"
         const val FILE_NAME = "codex_providers.enc"
+        val HEADER_NAME = Regex("[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+        val RESERVED_HEADERS = setOf(
+            "authorization", "proxy-authorization", "host", "content-length", "transfer-encoding",
+            "connection", "proxy-connection", "keep-alive", "te", "trailer", "upgrade", "expect"
+        )
         val MODEL = Regex("[A-Za-z0-9][A-Za-z0-9._:/+-]*")
 
         fun readEncrypted(context: Context): ByteArray? {

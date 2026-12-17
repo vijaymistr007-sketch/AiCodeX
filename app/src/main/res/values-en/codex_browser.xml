@@ -1,0 +1,11 @@
+<resources>
+    <string name="codex_web_run">Allow this browser action once? Reject requests involving credentials.</string>
+    <string name="codex_web_manual">Open the built-in browser and complete the action manually, then tap Allow. Never enter credentials in chat.</string>
+    <string name="codex_web_send">Send this result to Codex? Check the chat preview first. Decline if sensitive.</string>
+    <string name="codex_web_preview">%1$s · Local preview, not yet sent\n%2$s</string>
+    <string name="codex_web_done">Action completed</string>
+    <string name="codex_web_image">Current page screenshot</string>
+    <string name="codex_web_sent">%1$s · Result sent to Codex</string>
+    <string name="codex_web_denied">Declined. No page data sent.</string>
+    <string name="codex_web_failed">Invalid request, restricted page or browser failure. Check workspace and page. Use handoff for sensitive actions.</string>
+</resources>

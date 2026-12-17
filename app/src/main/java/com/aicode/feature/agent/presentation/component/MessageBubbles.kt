@@ -53,7 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.CornerSize
 import com.aicode.R
 import com.aicode.core.theme.Brand
 import com.aicode.core.theme.Spacing
@@ -323,7 +323,7 @@ internal fun AgentMessageItem(
             // LazyColumn 不再统一 spacedBy：末块（或非分块消息）自带与下一条 item 的间距，
             // 相邻分块之间零间距无缝衔接，整段长回复在外观上仍是连续的一整段。
             // 扁平文档流下正文之间没有气泡边框兜底，紧凑排布分清「轮次」。
-            .padding(bottom = if (isChunkFooter) Spacing.sm else 0.dp),
+            .padding(bottom = if (!isChunkFooter || message.role == MessageRole.TOOL) 0.dp else Spacing.lg),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs)
     ) {
         if (hasReasoning && isChunkHeader && reasoningVisible) {
@@ -368,7 +368,7 @@ internal fun AgentMessageItem(
                         } else if (isUser) {
                             // 用户消息：右对齐浅色药丸 + 深色文字（不再整块主题色反白）。
                             Surface(
-                                shape = RoundedCornerShape(ChatStyle.bubbleCorner),
+                                shape = RoundedCornerShape(ChatStyle.bubbleCorner).copy(bottomEnd = CornerSize(Spacing.xs)),
                                 color = chatUserBubbleColor(),
                                 modifier = Modifier.widthIn(max = maxUserBubbleWidth)
                             ) {
@@ -382,8 +382,8 @@ internal fun AgentMessageItem(
                                         Text(
                                             text = message.content,
                                             color = chatUserBubbleTextColor(),
-                                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                                            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm)
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)
                                         )
                                     }
                                 }
@@ -567,7 +567,7 @@ internal fun TurnCollapseHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = ChatStyle.toolRowMinHeight)
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(ChatStyle.panelCorner))
             .clickable(
                 onClickLabel = stringResource(
@@ -577,6 +577,13 @@ internal fun TurnCollapseHeader(
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(Modifier.size(Spacing.lg).background(
+            if (running) MaterialTheme.semanticColors.success else MaterialTheme.colorScheme.onSurface,
+            CircleShape
+        ), contentAlignment = Alignment.Center) {
+            if (!running) Icon(FeatherIcons.Check, null, Modifier.size(Spacing.md), tint = MaterialTheme.colorScheme.surface)
+        }
+        Spacer(Modifier.width(Spacing.lg))
         Text(
             text = when {
                 running -> stringResource(R.string.chat_turn_running)

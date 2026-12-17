@@ -4,6 +4,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -120,9 +121,7 @@ internal fun ChatHeader(
                 // 大屏常驻侧栏时这个按钮不再隐藏，而是切换侧栏展开 / 收起——平板用户也需要一屏纯对话。
                 if (showMenuButton) {
                     Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.semanticColors.cardSurface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        color = Color.Transparent
                     ) {
                         IconButton(
                             onClick = onOpenDrawer,
@@ -140,26 +139,28 @@ internal fun ChatHeader(
                         }
                     }
                 } else {
-                    Spacer(modifier = Modifier.width(Spacing.sm))
+                    Spacer(Modifier.width(40.dp))
                 }
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = sessionTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    BetaBuildBadge(modifier = Modifier.padding(start = Spacing.sm))
+                Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
+                    BetaBuildBadge()
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("AiCode", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("X", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.semanticColors.success)
+                    }
+                    Text(sessionTitle, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = onNewChat, modifier = Modifier.size(40.dp)) {
                     ThemeIcon(
                         key = "chat.new",
                         imageVector = FeatherIcons.Plus,
                         contentDescription = stringResource(R.string.chat_new_session),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp).border(1.dp, MaterialTheme.colorScheme.onSurface, CircleShape).padding(Spacing.xs)
                     )
                 }
                 WorkbenchMenuButton(
@@ -189,10 +190,7 @@ internal fun ChatHeader(
                     )
                 }
             }
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
+
         }
     }
 }

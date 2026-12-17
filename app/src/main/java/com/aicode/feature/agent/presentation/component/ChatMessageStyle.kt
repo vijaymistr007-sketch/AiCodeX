@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.aicode.R
+import com.aicode.core.theme.AppThemePreset
+import com.aicode.core.theme.LocalAppSemanticColors
+import androidx.compose.runtime.CompositionLocalProvider
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import compose.icons.FeatherIcons
@@ -86,13 +89,12 @@ internal object ChatStyle {
     val rowIconSize = 16.dp
 }
 
-/** 用户消息底色：浅色主题下即主题容器色（默认蓝即参考图那种淡蓝），深色下自动变深。 */
 @Composable
-internal fun chatUserBubbleColor(): Color = MaterialTheme.colorScheme.surfaceVariant
+internal fun chatUserBubbleColor(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
 
 /** 用户消息文字：压在浅药丸上的深色文字，不再用白字反白。 */
 @Composable
-internal fun chatUserBubbleTextColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant
+internal fun chatUserBubbleTextColor(): Color = MaterialTheme.colorScheme.onSurface
 
 /** 1px 细线：扁平风格里唯一的分组手段。 */
 @Composable
@@ -173,6 +175,18 @@ internal fun ChatCodeCard(
     footer: String? = null,
     content: @Composable () -> Unit
 ) {
+    val palette = AppThemePreset.CODEX.dark
+    CompositionLocalProvider(LocalAppSemanticColors provides palette.semanticColors) {
+        MaterialTheme(colorScheme = palette.colorScheme) {
+            StudioCodeCard(title, copyText, modifier, footer, content)
+        }
+    }
+}
+
+@Composable
+private fun StudioCodeCard(
+    title: String?, copyText: String?, modifier: Modifier, footer: String?, content: @Composable () -> Unit
+) {
     val shape = RoundedCornerShape(ChatStyle.cardCorner)
     Column(
         modifier
@@ -185,10 +199,15 @@ internal fun ChatCodeCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .heightIn(min = ChatStyle.codeHeaderHeight)
                     .padding(start = Spacing.sm, end = Spacing.xs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                repeat(3) {
+                    Box(Modifier.padding(end = Spacing.xs).size(Spacing.sm)
+                        .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(Radius.pill)))
+                }
                 Text(
                     text = title.orEmpty(),
                     style = MaterialTheme.typography.labelSmall.copy(

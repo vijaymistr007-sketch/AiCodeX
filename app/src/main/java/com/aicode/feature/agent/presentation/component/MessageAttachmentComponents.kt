@@ -60,7 +60,7 @@ private val AttachmentThumbSize = 44.dp
  * 一行一个才能一眼看清发的是哪几份。
  *
  * 点击语义：图片一律走内置全屏查看器（隐式依赖组合树上层提供 [LocalImageViewer]，聊天区都满足）；
- * 非图片用调用方给的 [onClick] —— 工具卡片传的是「系统 app 打开」，助手气泡不传即不可点。
+ * 本地 HTML 使用隔离预览，其余非图片用调用方给的 [onClick] —— 工具卡片传的是「系统 app 打开」，助手气泡不传即不可点。
  */
 @Composable
 internal fun MessageAttachmentList(
@@ -74,7 +74,15 @@ internal fun MessageAttachmentList(
         verticalArrangement = Arrangement.spacedBy(Spacing.xs)
     ) {
         attachments.forEach { attachment ->
-            MessageAttachmentRow(attachment = attachment, onClick = onClick)
+            if (attachment.isLocalHtml()) {
+                androidx.compose.runtime.key(attachment) {
+                    HtmlAttachment(attachment) { open ->
+                        MessageAttachmentRow(attachment, onClick = { open() }, preview = true)
+                    }
+                }
+            } else {
+                MessageAttachmentRow(attachment = attachment, onClick = onClick)
+            }
         }
     }
 }
@@ -82,7 +90,8 @@ internal fun MessageAttachmentList(
 @Composable
 private fun MessageAttachmentRow(
     attachment: AgentAttachment,
-    onClick: ((AgentAttachment) -> Unit)? = null
+    onClick: ((AgentAttachment) -> Unit)? = null,
+    preview: Boolean = false
 ) {
     val viewer = LocalImageViewer.current
     val externalOpener = LocalAttachmentOpener.current
@@ -98,7 +107,7 @@ private fun MessageAttachmentRow(
     val fallbackName = stringResource(R.string.common_file)
     val name = attachment.fileName.ifBlank { fallbackName }
     // 读屏与长按提示用：图片是「预览」，其它是「打开」，两者落到的地方不一样。
-    val actionLabel = if (attachment.isImage) {
+    val actionLabel = if (attachment.isImage || preview) {
         stringResource(R.string.chat_attachment_preview, name)
     } else {
         stringResource(R.string.chat_attachment_open, name)

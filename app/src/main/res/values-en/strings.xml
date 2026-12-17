@@ -160,7 +160,6 @@
     <string name="settings_shizuku_hint_denied">Tap to request Shizuku permission</string>
     <string name="settings_shizuku_hint_ready">Authorized — AI can run commands via adb shell</string>
     <string name="settings_backup">Backup &amp; Restore</string>
-    <string name="settings_sponsor">Sponsor</string>
     <string name="settings_about">About</string>
     <string name="settings_language">Language</string>
     <string name="settings_token_stats_title">Token Stats</string>
@@ -722,18 +721,6 @@
     <string name="about_update_mirror_default">Restore default</string>
     <string name="about_update_download_install">Download &amp; install</string>
 
-    <!-- Sponsor -->
-    <string name="sponsor_methods_header">Sponsor methods</string>
-    <string name="sponsor_users_header">Sponsors</string>
-    <string name="sponsor_method_afdian">Afdian</string>
-    <string name="sponsor_method_wechat">WeChat Sponsor</string>
-    <string name="sponsor_refresh">Refresh sponsors</string>
-    <string name="sponsor_refresh_failed">Refresh failed: %1$s</string>
-    <string name="sponsor_refresh_failed_short">Refresh failed, please try again later</string>
-    <string name="sponsor_users_empty_title">No sponsors yet</string>
-    <string name="sponsor_users_empty_hint">The list syncs from the repository periodically; tap below to refresh manually</string>
-    <string name="sponsor_qr_load_failed">Failed to load QR code, please try again later</string>
-    <string name="sponsor_open_link">Open link</string>
 
     <!-- Star Prompt -->
     <string name="star_prompt_title">Enjoying AiCode?</string>
@@ -2756,7 +2743,7 @@
     <string name="settings_agent_engine_active">Active</string>
     <string name="settings_agent_engine_auto_approve">Auto-approve</string>
     <string name="settings_agent_engine_auto_approve_desc">Allow Codex command / file-change requests automatically; turn off to confirm in a panel</string>
-    <string name="settings_agent_engine_note">The Codex engine needs codex installed in the container (npm i -g @openai/codex) and signed in.</string>
+    <string name="settings_agent_engine_note">Codex CLI is bundled. Sign in or configure a provider.</string>
     <string name="settings_codex_prompt">Codex prompt</string>
     <string name="settings_codex_prompt_hint">Written to ~/.codex/AGENTS.md, included in every Codex thread</string>
     <string name="settings_codex_prompt_note">Global Codex instructions; a project-root AGENTS.md takes precedence.</string>
@@ -2883,7 +2870,7 @@
     <string name="codex_login_installed">Installed</string>
     <string name="codex_login_missing">Not installed</string>
     <string name="codex_login_install">Install Codex CLI</string>
-    <string name="codex_login_install_hint">Runs npm i -g @openai/codex in the container</string>
+    <string name="codex_login_install_hint">Restore the bundled Codex CLI offline from the app package</string>
     <string name="codex_login_install_success">Codex CLI installed</string>
     <string name="codex_login_install_failed">Install failed: %1$s</string>
     <string name="codex_login_quota_title">Account quota</string>

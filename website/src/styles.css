@@ -1696,18 +1696,18 @@ code {
 }
 
 /* ==========================================================================
-   Sponsors & Community
+   Recommendations & Community
    ========================================================================== */
 
-.sponsors-grid {
+.recommendations-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 24px;
   max-width: 820px;
   margin: 0 auto;
 }
 
-.sponsor-card {
+.recommendation-card {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 20px;
@@ -1715,7 +1715,7 @@ code {
   box-shadow: var(--shadow-sm);
 }
 
-.sponsor-card {
+.recommendation-card {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -1723,13 +1723,13 @@ code {
   transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
 }
 
-.sponsor-card:hover {
+.recommendation-card:hover {
   transform: translateY(-3px);
   box-shadow: var(--shadow-xl);
   border-color: var(--primary-border);
 }
 
-.sponsor-card__head {
+.recommendation-card__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1737,12 +1737,12 @@ code {
   margin-bottom: 10px;
 }
 
-.sponsor-card__name {
+.recommendation-card__name {
   font-size: 17.5px;
   font-weight: 700;
 }
 
-.sponsor-card__tag {
+.recommendation-card__tag {
   font-size: 11.5px;
   font-weight: 600;
   padding: 2px 9px;
@@ -1751,13 +1751,13 @@ code {
   color: var(--primary);
 }
 
-.sponsor-card__desc {
+.recommendation-card__desc {
   font-size: 14px;
   color: var(--fg-secondary);
   line-height: 1.65;
 }
 
-.sponsor-card__link {
+.recommendation-card__link {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--primary);
@@ -1912,8 +1912,7 @@ code {
     padding: 64px 0;
   }
 
-  .features-grid,
-  .sponsors-grid {
+  .features-grid {
     grid-template-columns: 1fr;
   }
 

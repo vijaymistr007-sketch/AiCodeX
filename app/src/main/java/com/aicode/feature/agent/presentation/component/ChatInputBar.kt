@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -95,7 +96,6 @@ import com.aicode.core.theme.semanticColors
 import com.aicode.core.ui.rememberImeBottomInset
 import com.aicode.feature.onboarding.domain.OnboardingStep
 import com.aicode.feature.onboarding.presentation.onboardingTarget
-import com.aicode.feature.agent.domain.model.AgentMode
 import com.aicode.feature.agent.domain.model.GoalStatus
 import com.aicode.feature.agent.presentation.SessionGoalUi
 import com.aicode.feature.agent.domain.model.ReasoningEffort
@@ -123,8 +123,6 @@ import compose.icons.feathericons.Shield
 import kotlinx.coroutines.launch
 
 /** 输入框区域蒙版高度：盖住圆角容器，滚动内容滑入时被渐变遮罩；随键盘（IME）上移。 */
-/** Codex 风格等宽字体：用于模式标签等。 */
-private val CodexMono = FontFamily(Font(R.font.jetbrains_mono_nl))
 
 private val INPUT_BAR_MASK_HEIGHT = 110.dp
 
@@ -147,8 +145,6 @@ internal fun ChatInputBar(
     enterToSend: Boolean = false,
     onStop: () -> Unit,
     isBusy: Boolean,
-    currentMode: AgentMode,
-    onToggleMode: (AgentMode) -> Unit,
     currentGoal: SessionGoalUi? = null,
     onSetGoalPaused: (Boolean) -> Unit = {},
     onClearGoal: () -> Unit = {},
@@ -297,8 +293,8 @@ internal fun ChatInputBar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.xl))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.98f))
+                    .shadow(Spacing.sm, RoundedCornerShape(Radius.xl))
+                    .background(MaterialTheme.colorScheme.surface)
                     .border(
                         1.dp,
                         MaterialTheme.colorScheme.outlineVariant,
@@ -374,49 +370,6 @@ internal fun ChatInputBar(
                         .padding(horizontal = Spacing.xs, vertical = Spacing.xs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val colors = MaterialTheme.colorScheme
-                        val semantic = MaterialTheme.semanticColors
-                        val (modeColor, modeTextColor) = when (currentMode) {
-                            AgentMode.PLAN -> colors.primaryContainer to colors.onPrimaryContainer
-                            AgentMode.AUTO -> semantic.warningContainer to semantic.onWarningContainer
-                            AgentMode.BUILD -> semantic.successContainer to semantic.onSuccessContainer
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(Radius.sm),
-                            color = modeColor,
-                            modifier = Modifier
-                                .clickable {
-                                    val nextMode = when (currentMode) {
-                                        AgentMode.BUILD -> AgentMode.PLAN
-                                        AgentMode.PLAN -> AgentMode.AUTO
-                                        AgentMode.AUTO -> AgentMode.BUILD
-                                    }
-                                    onToggleMode(nextMode)
-                                }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = currentMode.name,
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = CodexMono,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.4.sp,
-                                        color = modeTextColor
-                                    )
-                                )
-                            }
-                        }
-                        ChatModelSwitch(enabled = !isBusy)
-                    }
                     UploadIconButton(
                         enabled = !isBusy,
                         icon = FeatherIcons.Plus,
@@ -424,14 +377,26 @@ internal fun ChatInputBar(
                         contentDescription = stringResource(R.string.chat_add_attachment),
                         onClick = { showAttachmentSheet = true }
                     )
+                    Box(Modifier.weight(1f).padding(horizontal = Spacing.sm)) {
+                        ChatModelSwitch(enabled = !isBusy)
+                    }
                     if (tokenUsage != null) {
-                        UploadIconButton(
-                            enabled = true,
-                            icon = FeatherIcons.BarChart2,
-                            iconKey = "chat.tokenUsage",
-                            contentDescription = stringResource(R.string.token_panel_open),
-                            onClick = { showTokenUsage = true }
-                        )
+                        Row(
+                            Modifier.clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                                .clickable { showTokenUsage = true }
+                                .padding(Spacing.sm),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ThemeIcon(key = "chat.tokenUsage", imageVector = FeatherIcons.BarChart2,
+                                contentDescription = stringResource(R.string.token_panel_open),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            if (!tokenEstimatePending && tokenProgress > 0f) {
+                                val prefix = if (tokenEstimated) "≈" else ""
+                                Text("$prefix${(tokenProgress.coerceIn(0f, 1f) * 100).toInt()}%",
+                                    Modifier.padding(start = Spacing.xs), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                     SendButton(canSend = canSend, hasContent = hasContent, isBusy = isBusy, tokenProgress = tokenProgress, tokenEstimated = tokenEstimated, tokenEstimatePending = tokenEstimatePending, onSend = onSend, onStop = onStop)
                 }
@@ -586,8 +551,7 @@ internal fun UploadIconButton(
 ) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.semanticColors.cardSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
         modifier = Modifier.size(36.dp)
     ) {
         IconButton(
@@ -634,7 +598,7 @@ internal fun SendButton(
     val buttonColor = when {
         showStop -> colors.error
         isBusy -> Brand.Orange
-        canSend -> colors.primary
+        canSend -> colors.onSurface
         else -> colors.onSurface.copy(alpha = 0.08f)
     }
     // 相对亮度约 0.18 时黑白前景的对比度相等，不用 App 明暗模式判断按钮图标颜色。
@@ -666,7 +630,7 @@ internal fun SendButton(
             Canvas(
                 modifier = Modifier
                     .size(44.dp)
-                    // 上下文用量只靠这圈弧表达，给读屏补上百分比。
+                    // 读屏同时区分估算值与实际用量。
                     .semantics { contentDescription = usageLabel }
             ) {
                 val stroke = 3.dp.toPx()

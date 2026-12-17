@@ -1,0 +1,4 @@
+<resources>
+    <string name="cx_probe_ok">%1$s 已响应 · %2$d 毫秒</string>
+    <string name="cx_probe_error">模型测试失败，请检查地址、密钥、协议和模型权限。%1$s</string>
+</resources>

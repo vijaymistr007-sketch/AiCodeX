@@ -10,7 +10,7 @@ export default {
       preview: "界面预览",
       features: "功能特性",
       download: "快速开始",
-      sponsors: "赞助与推荐",
+      recommendations: "推荐服务",
       docs: "在线文档",
       changelog: "更新日志"
     },
@@ -85,16 +85,9 @@ export default {
     github: "GitHub 下载",
     mirror: "文档镜像下载"
   },
-  sponsors: {
-    title: "赞助与推荐",
-    subtitle: "感谢雨云提供服务器赞助，以下同时列出推荐服务。",
+  recommendations: {
+    title: "推荐服务",
     items: {
-      rainyun: {
-        name: "雨云 RainYun",
-        tag: "服务器赞助商",
-        desc: "国产云服务商，主营云服务器与游戏云（Minecraft 等预装服务端一键开服），兼有裸金属物理机与对象存储，享新用户优惠。",
-        linkText: "访问雨云"
-      },
       qiniu: {
         name: "七牛云 AI",
         tag: "邀请推广",

@@ -157,7 +157,7 @@ class CodexAccountViewModel @Inject constructor(
         val detection = if (install) codexBackend.install() else codexBackend.detect()
         _detection.value = detection
         if (install) _message.value = context.getString(
-            if (detection.installed) R.string.codex_login_install_success else R.string.codex_account_install_error
+            if (detection.installed) R.string.codex_builtin_success else R.string.codex_builtin_error
         )
         if (detection.installed) {
             _probe.value = Probe.CHECKING
@@ -252,7 +252,7 @@ class CodexAccountViewModel @Inject constructor(
     }
 
     fun install() {
-        runAction(R.string.codex_account_install_error, refreshing = true) {
+        runAction(R.string.codex_builtin_error, refreshing = true) {
             refreshInternal(install = true)
         }
     }

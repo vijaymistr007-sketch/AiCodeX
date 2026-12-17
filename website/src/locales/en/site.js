@@ -10,7 +10,7 @@ export default {
       preview: "Preview",
       features: "Features",
       download: "Quick start",
-      sponsors: "Sponsors & recommendations",
+      recommendations: "Recommendations",
       docs: "Docs (Chinese)",
       changelog: "Changelog"
     },
@@ -85,16 +85,9 @@ export default {
     github: "Download from GitHub",
     mirror: "Docs mirror (Chinese)"
   },
-  sponsors: {
-    title: "Sponsors & recommendations",
-    subtitle: "Thanks to RainYun for sponsoring our servers. Recommended services are listed below as well.",
+  recommendations: {
+    title: "Recommendations",
     items: {
-      rainyun: {
-        name: "RainYun",
-        tag: "Server sponsor",
-        desc: "A cloud provider based in China offering cloud servers and game hosting, with one-click setup for preinstalled Minecraft and other game servers, plus bare-metal servers and object storage. New-user discounts are available.",
-        linkText: "Visit RainYun"
-      },
       qiniu: {
         name: "Qiniu AI",
         tag: "Referral link",

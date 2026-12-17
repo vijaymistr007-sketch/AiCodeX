@@ -4,7 +4,7 @@
     <HeroSection />
     <FeaturesSection />
     <DownloadSection />
-    <SponsorsSection />
+    <RecommendationsSection />
     <CtaSection />
   </main>
   <SiteFooter />
@@ -17,7 +17,7 @@ import SiteNav from "./components/SiteNav.vue";
 import HeroSection from "./components/HeroSection.vue";
 import FeaturesSection from "./components/FeaturesSection.vue";
 import DownloadSection from "./components/DownloadSection.vue";
-import SponsorsSection from "./components/SponsorsSection.vue";
+import RecommendationsSection from "./components/RecommendationsSection.vue";
 import CtaSection from "./components/CtaSection.vue";
 import SiteFooter from "./components/SiteFooter.vue";
 

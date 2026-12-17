@@ -942,7 +942,11 @@ class CodeEditorViewModel @Inject constructor(
         viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO + doc.execution) {
                 try {
-                    readDocument(doc)
+                    if (doc.path.substringAfterLast('.', "").lowercase() in setOf("jks", "keystore", "p12", "pfx", "bks")) {
+                        LoadOutcome.Error(context.getString(com.aicode.R.string.editor_keystore_notice))
+                    } else {
+                        readDocument(doc)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: FileReadTooLargeException) {

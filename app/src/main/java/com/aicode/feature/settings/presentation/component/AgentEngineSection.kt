@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.R
+import com.aicode.core.theme.semanticColors
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import com.aicode.core.ui.AppSwitch
@@ -64,19 +65,23 @@ internal fun CodexOverview(
     val source = active?.name ?: stringResource(R.string.cx_default_source)
     val model = override.ifBlank { active?.model.orEmpty() }
     val colors = MaterialTheme.colorScheme
+    val home = LocalSettingsHome.current
     SettingsGroup {
         Row(
             Modifier.fillMaxWidth().then(if (onOpen == null) Modifier else Modifier.clickable(onClick = onOpen))
-                .padding(Spacing.lg),
+                .padding(horizontal = if (home) Spacing.xs else Spacing.lg, vertical = Spacing.lg),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(44.dp).background(colors.onSurface, RoundedCornerShape(Radius.mdLarge)), Alignment.Center) {
-                Icon(FeatherIcons.Terminal, null, tint = colors.surface)
+            Box(Modifier.size(if (home) 52.dp else 44.dp).background(colors.onSurface, RoundedCornerShape(Radius.mdLarge)), Alignment.Center) {
+                Icon(FeatherIcons.Terminal, null, Modifier.size(if (home) 32.dp else 24.dp), tint = colors.surface)
+                if (home) Box(Modifier.align(Alignment.BottomCenter).size(Spacing.xl, Spacing.xs)
+                    .background(MaterialTheme.semanticColors.success, RoundedCornerShape(Radius.xs)))
             }
             Column(Modifier.weight(1f).padding(horizontal = Spacing.md)) {
                 Text(stringResource(if (onOpen == null) R.string.settings_agent_engine_codex else R.string.cx_engine),
-                    style = MaterialTheme.typography.titleMedium)
-                Text(listOf(source, model).filter { it.isNotBlank() }.joinToString(" · "),
+                    style = if (home) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+                Text(if (home && active == null && model.isBlank()) stringResource(R.string.cx_home_hint)
+                    else listOf(source, model).filter { it.isNotBlank() }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

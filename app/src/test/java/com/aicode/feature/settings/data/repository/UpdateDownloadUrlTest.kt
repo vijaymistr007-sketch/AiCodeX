@@ -1,70 +1,33 @@
 package com.aicode.feature.settings.data.repository
 
+import com.aicode.feature.settings.data.remote.GITHUB_RELEASES_API
+import com.aicode.feature.settings.data.remote.GITHUB_RELEASES_URL
+import com.aicode.feature.settings.data.remote.UpdateAsset
+import com.aicode.feature.settings.data.remote.selectUpdateAsset
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class UpdateDownloadUrlTest {
-
-    private val original =
-        "https://github.com/jieapi/aicode/releases/download/v1.12.0-rc4/aicode-arm64-v1.12.0-rc4.apk"
-
-    // ---- isValidDownloadMirror ----
-
     @Test
-    fun isValidDownloadMirror_acceptsHttpAndHttps() {
-        assertTrue(isValidDownloadMirror("https://cdn.gh-proxy.com/"))
-        assertTrue(isValidDownloadMirror("http://127.0.0.1:8080/gh"))
-        assertTrue(isValidDownloadMirror("  https://cdn.gh-proxy.com/  "))
+    fun usesOriginForChecksAndBrowser() {
+        assertEquals("https://api.github.com/repos/vijaymistr007-sketch/AiCodeX/releases", GITHUB_RELEASES_API)
+        assertEquals("https://github.com/vijaymistr007-sketch/AiCodeX/releases", GITHUB_RELEASES_URL)
     }
 
     @Test
-    fun isValidDownloadMirror_blankMeansDirect() {
-        assertTrue(isValidDownloadMirror(""))
-        assertTrue(isValidDownloadMirror("   "))
-    }
-
-    @Test
-    fun isValidDownloadMirror_rejectsOtherSchemes() {
-        assertFalse(isValidDownloadMirror("cdn.gh-proxy.com/"))
-        assertFalse(isValidDownloadMirror("ftp://example.com/"))
-        assertFalse(isValidDownloadMirror("file:///tmp/"))
-    }
-
-    // ---- buildDownloadUrl ----
-
-    @Test
-    fun buildDownloadUrl_prefixConcat() {
-        assertEquals(
-            "https://cdn.gh-proxy.com/$original",
-            buildDownloadUrl(original, "https://cdn.gh-proxy.com/")
-        )
-        // 尾部多余的斜杠不该拼出双斜杠
-        assertEquals(
-            "https://cdn.gh-proxy.com/$original",
-            buildDownloadUrl(original, "https://cdn.gh-proxy.com")
-        )
-    }
-
-    @Test
-    fun buildDownloadUrl_urlPlaceholder() {
-        assertEquals(
-            "https://my-proxy.example.com/fetch?url=$original",
-            buildDownloadUrl(original, "https://my-proxy.example.com/fetch?url={url}")
-        )
-    }
-
-    @Test
-    fun buildDownloadUrl_blankOrInvalidFallsBackToDirect() {
-        assertEquals(original, buildDownloadUrl(original, ""))
-        assertEquals(original, buildDownloadUrl(original, "   "))
-        assertEquals(original, buildDownloadUrl(original, "cdn.gh-proxy.com/"))
-    }
-
-    @Test
-    fun buildDownloadUrl_builtInMirrorsAreUsable() {
-        assertEquals("https://cdn.gh-proxy.com/$original", buildDownloadUrl(original, DEFAULT_DOWNLOAD_MIRROR))
-        assertTrue(isValidDownloadMirror(ALT_DOWNLOAD_MIRROR))
+    fun rejectsRewrittenOrMismatchedAssetUrls() {
+        val tag = "v1.12.0"
+        val name = "aicode-arm64-$tag.apk"
+        val url = "$GITHUB_RELEASES_URL/download/$tag/$name"
+        val asset = UpdateAsset(name, url, 100L, null)
+        assertEquals(asset, selectUpdateAsset(listOf(asset), tag, "arm64"))
+        for (invalid in listOf(
+            url.replace("AiCodeX", "other"), url.replace("https:", "http:"),
+            url.replaceFirst(tag, "v1.11.0"), url.replace("arm64", "x86_64"),
+            "$GITHUB_RELEASES_URL/$url", "$url?redirect=true"
+        )) {
+            assertNull(selectUpdateAsset(listOf(asset.copy(url = invalid)), tag, "arm64"))
+        }
     }
 }

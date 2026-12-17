@@ -93,17 +93,17 @@ fun CodexAccountSection(
         SettingsGroup {
             SettingsRow(
                 icon = FeatherIcons.Terminal,
-                title = stringResource(R.string.codex_check_cli),
+                title = stringResource(R.string.codex_builtin_title),
                 subtitle = when {
                     detection == null && !loading -> stringResource(R.string.codex_login_unknown)
                     detection == null -> stringResource(R.string.codex_login_loading)
                     detection?.installed == true -> stringResource(R.string.codex_login_installed)
-                    else -> stringResource(R.string.codex_check_missing)
+                    else -> stringResource(R.string.codex_builtin_missing)
                 },
                 trailing = {
                     if (detection?.installed == false) {
                         AgentActionButton(
-                            text = stringResource(R.string.codex_login_install),
+                            text = stringResource(R.string.codex_builtin_repair),
                             onClick = { viewModel.install() },
                             enabled = !busy
                         )
@@ -114,7 +114,7 @@ fun CodexAccountSection(
                 SettingsDivider()
                 SettingsRow(
                     icon = FeatherIcons.Info,
-                    title = stringResource(R.string.codex_login_install_hint)
+                    title = stringResource(R.string.codex_builtin_hint)
                 )
             }
             SettingsDivider()

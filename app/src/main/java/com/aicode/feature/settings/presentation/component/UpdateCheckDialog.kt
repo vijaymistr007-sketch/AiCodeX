@@ -2,6 +2,7 @@ package com.aicode.feature.settings.presentation.component
 
 import android.content.Intent
 import android.net.Uri
+import com.aicode.feature.settings.data.remote.GITHUB_RELEASES_URL
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,8 +28,7 @@ import com.aicode.feature.settings.presentation.UpdateCheckUiState
  * 检查更新结果弹窗（全局宿主渲染，自动/手动共用）。
  *
  * 新版本弹窗直接列出从当前版本到最新版本的更新日志，可滚动；主按钮在应用内下载安装
- * （默认走镜像源，失败自动回退直连），次按钮保留「浏览器下载」作为兜底——镜像与直连都
- * 不通、或安装包签名与当前应用不一致时，用户仍能自己拿包。
+ * 适配当前设备的资产，次按钮打开对应的 GitHub Release。
  *
  * [canInstallInApp] 为 false（beta/debug 变体）时不显示应用内安装入口，只留浏览器下载。
  */
@@ -64,7 +64,7 @@ internal fun UpdateCheckDialog(
                         Text(stringResource(R.string.about_update_browser))
                     }
                     // 只有正式包才给应用内安装：beta/debug 变体的包名带后缀，装正式包会变成第二个 App
-                    if (canInstallInApp) {
+                    if (canInstallInApp && state.asset != null) {
                         TextButton(onClick = onDownload) {
                             Text(stringResource(R.string.about_update_download_install))
                         }
@@ -124,9 +124,9 @@ internal fun UpdateCheckDialog(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     Text(state.message)
-                    if (state.showMirrorHint) {
+                    if (state.showDownloadHint) {
                         Text(
-                            text = stringResource(R.string.about_update_download_failed_hint),
+                            text = stringResource(R.string.release_download_failed_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -184,5 +184,3 @@ internal fun githubReleaseUrl(tag: String?): String = when {
     tag.isNullOrBlank() -> "$GITHUB_RELEASES_URL/latest"
     else -> "$GITHUB_RELEASES_URL/tag/${Uri.encode(tag)}"
 }
-
-private const val GITHUB_RELEASES_URL = "https://github.com/jieapi/aicode/releases"

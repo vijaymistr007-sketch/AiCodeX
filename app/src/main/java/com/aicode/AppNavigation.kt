@@ -802,9 +802,42 @@ fun AppNavigation(
         ) {
             composable("chat") {
                 // 聊天区内覆盖 LocalUriHandler：Markdown 链接点击默认经此 handler 派发。
-                // 文件路径类链接（无 scheme 或 file://）拦下来跳编辑器，其余（http/https 等）仍走系统浏览器。
                 val defaultUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-                val latestOpenFile = rememberUpdatedState(openFile)
+                val browser: com.aicode.feature.browser.presentation.BrowserViewModel = hiltViewModel()
+                val latestOpenFile = rememberUpdatedState<(String, Int) -> Unit> { path, line ->
+                    val name = path.substringAfterLast('/')
+                    val ext = name.substringAfterLast('.', "").lowercase()
+                    when (chatFileRoute(path)) {
+                        ChatFileRoute.BLOCK -> Toast.makeText(
+                            context, "${ext.uppercase()} · ${context.getString(R.string.editor_binary_unsupported)}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        ChatFileRoute.HTML -> scope.launch {
+                            val local = if (path.startsWith('/') || path.startsWith("~/")) path else "./$path"
+                            try {
+                                browser.browserManager.newTab(local)
+                                openWorkbench(WorkbenchPaneKind.BROWSER)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                Toast.makeText(context, R.string.chat_open_file_missing, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        ChatFileRoute.TREE -> openTreeEntry(path)
+                        ChatFileRoute.VIEW -> scope.launch {
+                            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                            openSentAttachment(
+                                context,
+                                AgentAttachment(
+                                    fileName = name, containerPath = path, localPath = "",
+                                    mimeType = mime ?: "application/octet-stream", sizeBytes = 0L, isImage = false
+                                ),
+                                agentViewModel.fileAccess
+                            )
+                        }
+                        ChatFileRoute.TEXT -> openFile(path, line)
+                    }
+                }
                 val fileUriHandler = remember(defaultUriHandler) {
                     FileAwareUriHandler(defaultUriHandler) { filePath, line ->
                         latestOpenFile.value(filePath, line)
@@ -1411,7 +1444,7 @@ private fun toastFileOpFailed(context: android.content.Context, messageRes: Int)
 }
 
 /**
- * 聊天区 Markdown 链接处理：把「容器文件路径」链接拦下来交给 [onOpenFile] 打开编辑器，
+ * 聊天区 Markdown 链接处理：把「容器文件路径」链接拦下来交给 [onOpenFile] 按类型分发，
  * 其余（http/https/mailto 等网址）委托给系统默认 [delegate]（浏览器）。
  *
  * 约定：AI 用 `[显示文本](路径)` 输出可点击路径，路径可带 `:行号` 后缀（如 `~/workspace/a.kt:42`）。
@@ -1452,11 +1485,27 @@ private val PREVIEWABLE_IMAGE_EXTS = setOf("png", "jpg", "jpeg", "gif", "webp", 
 /** 文件树里点击即调系统安装器的安装包格式。 */
 private val INSTALLABLE_APK_EXTS = setOf("apk", "apks", "xapk")
 
+internal enum class ChatFileRoute { BLOCK, HTML, TREE, VIEW, TEXT }
+
+internal fun chatFileRoute(path: String): ChatFileRoute {
+    val ext = path.trimEnd('/').substringAfterLast('/').substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "jks", "jceks", "keystore", "bks", "bcfks", "p12", "pfx", "pkcs12", "pem", "key",
+        "der", "cer", "crt", "p8", "pk8", "ppk", "gpg", "kdbx", "db", "sqlite", "sqlite3",
+        "bin", "dex", "so", "class", "exe", "dll" -> ChatFileRoute.BLOCK
+        "html", "htm", "xhtml" -> ChatFileRoute.HTML
+        in PREVIEWABLE_IMAGE_EXTS, in INSTALLABLE_APK_EXTS -> ChatFileRoute.TREE
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub", "zip", "rar", "7z", "tar",
+        "gz", "bz2", "xz", "mp3", "wav", "flac", "ogg", "m4a", "mp4", "mkv", "mov", "webm" -> ChatFileRoute.VIEW
+        else -> ChatFileRoute.TEXT
+    }
+}
+
 /** 聊天区链接目标 → 归一化后的文件路径；判定为网址（非 `file` scheme）时返回 null。 */
 internal fun asChatFilePath(uri: String): String? {
     val hierarchical = HIERARCHICAL_SCHEME.find(uri)?.groupValues?.get(1)?.lowercase()
     return when {
-        hierarchical == "file" -> android.net.Uri.decode(uri.removePrefix("file://"))
+        hierarchical == "file" -> android.net.Uri.decode(uri.substringAfter("://"))
         hierarchical != null -> null // http/https/content 等交给系统
         OPAQUE_URL_SCHEME.containsMatchIn(uri) -> null // mailto/tel 等
         else -> uri // 容器绝对路径或相对工作区路径，含 `notes.md:12` 这种纯文件名
@@ -1465,7 +1514,7 @@ internal fun asChatFilePath(uri: String): String? {
 
 /** 拆出可选的 `:行号` 后缀；无则行号为 0。 */
 internal fun splitPathAndLine(path: String): Pair<String, Int> {
-    val cleaned = path.substringBefore('#').trim()
+    val cleaned = path.substringBefore('#').substringBefore('?').trim()
     val m = TRAILING_LINE.find(cleaned) ?: return cleaned to 0
     return m.groupValues[1] to (m.groupValues[2].toIntOrNull() ?: 0)
 }
