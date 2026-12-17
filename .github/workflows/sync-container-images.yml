@@ -40,7 +40,9 @@ jobs:
           cp data/container-images.json "$RUNNER_TEMP/container-images.json"
 
           # data 分支由多个同步任务共同写入（models.json / container-images.json），因此必须基于其
-          # 现有内容增量重建、只覆盖本次负责的文件。关闻�远端已有 data 分支时，取不到就不杂发布**，绝不能退化成空样快煥——那会把敏位务创发布的文件删掉。只有远端ބ测没有该分支时才从空树创建。
+          # 现有内容增量重建、只覆盖本次负责的文件。关键：**远端已有 data 分支时，取不到就中止发布**，
+          # 绝不能退化成空树快照——那会把别的任务刚发布的文件删掉。只有远端确实还没有该分支时才从空树创建。
+
           set +e
           git ls-remote --exit-code --heads origin data > /dev/null 2>&1
           ls_remote_code=$?
