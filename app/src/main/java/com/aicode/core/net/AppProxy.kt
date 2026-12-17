@@ -2,8 +2,6 @@ package com.aicode.core.net
 
 import android.content.Context
 import com.aicode.feature.settings.data.repository.DEFAULT_NO_PROXY
-import com.aicode.feature.settings.data.repository.ProviderProxyEntry
-import com.aicode.feature.settings.data.repository.ProviderProxyRegistry
 import com.aicode.feature.settings.data.repository.ProxyConfig
 import com.aicode.feature.settings.data.repository.ProxySettingsRepository
 import com.aicode.feature.settings.domain.model.ProxyType
@@ -40,7 +38,6 @@ object AppProxy {
 
     /** 提供商级代理注册表（DI 注入后注册）：按目标 host 分派 provider 专属代理。 */
     @Volatile
-    private var providerRegistry: ProviderProxyRegistry? = null
 
     /** 在 Application.attachBaseContext 中调用（早于 OkHttpClient 首次构建）。 */
     fun applyGlobal(context: Context) {
@@ -53,9 +50,6 @@ object AppProxy {
     }
 
     /** 由 DI 层在启动装配后注册（AIEditorApp.onCreate），此后 selector 按 host 分派 provider 代理。 */
-    fun registerProviderProxyRegistry(registry: ProviderProxyRegistry) {
-        providerRegistry = registry
-    }
 
     private fun config(): ProxyConfig {
         val ctx = appContext ?: return ProxyConfig()
@@ -70,9 +64,6 @@ object AppProxy {
 
     /** 按目标 host+路径分派：provider 级代理优先（路径前缀最具体者胜），否则全局代理；不可用返回 null。 */
     private fun selectProxy(host: String, path: String?): SelectedProxy? {
-        providerRegistry?.findByUrl(host, path)?.takeIf { it.valid }?.let { e ->
-            return SelectedProxy(e.type, e.host, e.port, e.username, e.password)
-        }
         val cfg = config()
         if (!cfg.enabled || !cfg.valid) return null
         return SelectedProxy(cfg.type, cfg.host, cfg.port, cfg.username, cfg.password)
@@ -107,12 +98,6 @@ object AppProxy {
     val okHttpAuthenticator: Authenticator = object : Authenticator {
         override fun authenticate(route: Route?, response: okhttp3.Response): okhttp3.Request? {
             if (response.code != 407) return null
-            val url = response.request.url
-            providerRegistry?.findByUrl(url.host, url.encodedPath)?.takeIf { it.username.isNotBlank() }?.let { e ->
-                return response.request.newBuilder()
-                    .header("Proxy-Authorization", Credentials.basic(e.username, e.password))
-                    .build()
-            }
             val cfg = config()
             if (!cfg.enabled || cfg.username.isBlank()) return null
             return response.request.newBuilder()
@@ -141,11 +126,6 @@ object AppProxy {
                     val proxyHost = getRequestingHost()
                         ?: getRequestingSite()?.hostAddress
                         ?: return null
-                    providerRegistry?.findByProxyHost(proxyHost)?.let { e ->
-                        if (e.username.isNotBlank()) {
-                            return PasswordAuthentication(e.username, e.password.toCharArray())
-                        }
-                    }
                     val cfg = config()
                     if (cfg.type == ProxyType.SOCKS5 && cfg.username.isNotBlank() &&
                         cfg.host.equals(proxyHost, ignoreCase = true)

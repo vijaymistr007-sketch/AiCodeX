@@ -8,7 +8,6 @@ import androidx.lifecycle.viewModelScope
 import com.aicode.R
 import com.aicode.core.util.FileLogger
 import com.aicode.core.util.LineDiff
-import com.aicode.feature.agent.domain.workflow.AgentWorkflow
 import com.aicode.feature.git.domain.GitCommandFailureException
 import com.aicode.feature.git.domain.GitOutputTooLargeException
 import com.aicode.feature.git.domain.GitErrorMessage
@@ -57,7 +56,6 @@ class GitViewModel @Inject constructor(
     private val repository: GitRepository,
     @param:ApplicationContext private val context: Context,
     private val themeSettings: ThemeSettingsRepository,
-    private val agentWorkflow: AgentWorkflow
 ) : ViewModel() {
 
     private companion object {
@@ -345,28 +343,7 @@ class GitViewModel @Inject constructor(
      * 调用 AI 根据暂存差异生成提交信息。
      */
     fun generateCommitMessage(onResult: (String) -> Unit) {
-        if (_state.value.generatingCommitMessage) return
-        _state.update { it.copy(generatingCommitMessage = true) }
-        viewModelScope.launch {
-            try {
-                val diff = repository.diffForCommitMessage()
-                if (diff.isBlank()) {
-                    _state.update { it.copy(generatingCommitMessage = false, toast = context.getString(R.string.git_toast_no_diff_for_commit)) }
-                    return@launch
-                }
-                val message = agentWorkflow.generateCommitMessage(diff)
-                _state.update { it.copy(generatingCommitMessage = false) }
-                if (!message.isNullOrBlank()) {
-                    onResult(message)
-                } else {
-                    _state.update { it.copy(toast = context.getString(R.string.git_toast_generate_commit_failed)) }
-                }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                FileLogger.e(TAG, "生成提交信息异常", e)
-                _state.update { it.copy(generatingCommitMessage = false, toast = context.getString(R.string.git_toast_generate_commit_failed)) }
-            }
-        }
+        _state.update { it.copy(toast = context.getString(R.string.git_toast_generate_commit_failed)) }
     }
     /** 在当前工作区执行 `git init` 初始化仓库；成功后 runAction 末尾自动刷新（notARepo 翻 false）。 */
     fun initRepo() = runAction(R.string.git_action_init, { repository.initRepo() })

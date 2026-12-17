@@ -92,29 +92,13 @@ import com.aicode.core.theme.semanticColors
 import com.aicode.core.ui.rememberImeBottomInset
 import com.aicode.feature.onboarding.domain.OnboardingStep
 import com.aicode.feature.onboarding.presentation.onboardingTarget
-import com.aicode.feature.agent.domain.command.SlashCommand
-import com.aicode.feature.agent.domain.command.SlashCommandKind
 import com.aicode.feature.agent.domain.model.AgentMode
 import com.aicode.feature.agent.domain.model.GoalStatus
 import com.aicode.feature.agent.presentation.SessionGoalUi
 import com.aicode.feature.agent.domain.model.ReasoningEffort
 import com.aicode.feature.agent.domain.model.TodoItem
-import com.aicode.feature.agent.domain.provider.ReasoningProtocol
-import com.aicode.feature.agent.domain.provider.reasoningCapabilityOf
-import com.aicode.feature.agent.domain.provider.reasoningProtocolOf
-import com.aicode.feature.agent.domain.permission.PermissionChoice
-import com.aicode.feature.agent.domain.tool.PendingToolPermission
-import com.aicode.feature.agent.domain.tool.mode.PlanApprovalRequest
-import com.aicode.feature.agent.domain.mention.FileMentionState
-import com.aicode.feature.agent.domain.mention.fileMentionQuery
 import com.aicode.feature.agent.presentation.AgentUIState
 import com.aicode.feature.agent.presentation.QueuedRequest
-import com.aicode.feature.settings.data.remote.ModelTestResult
-import com.aicode.feature.settings.domain.model.AIProviderConfig
-import com.aicode.feature.settings.domain.model.ModelMetadata
-import com.aicode.feature.settings.domain.model.modelMetadataKey
-import com.aicode.feature.settings.domain.model.ProviderDashboardState
-import com.aicode.feature.settings.domain.model.ProviderType
 import com.aicode.core.ui.ExpandableChevronIcon
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.AlertCircle
@@ -156,19 +140,11 @@ internal fun ChatInputBar(
     enterToSend: Boolean = false,
     onStop: () -> Unit,
     isBusy: Boolean,
-    activeProvider: AIProviderConfig?,
-    providers: List<AIProviderConfig>,
-    modelMetadata: Map<String, ModelMetadata>,
-    onSelectModel: (String, String) -> Unit,
     currentMode: AgentMode,
     onToggleMode: (AgentMode) -> Unit,
     currentGoal: SessionGoalUi? = null,
     onSetGoalPaused: (Boolean) -> Unit = {},
     onClearGoal: () -> Unit = {},
-    reasoningEffort: ReasoningEffort,
-    onReasoningEffortChange: (ReasoningEffort) -> Unit,
-    fastMode: Boolean,
-    onFastModeChange: (Boolean) -> Unit,
     pendingAttachments: List<PendingUploadAttachment>,
     onRemoveAttachment: (Int) -> Unit,
     canUploadFiles: Boolean,
@@ -176,11 +152,6 @@ internal fun ChatInputBar(
     onUploadFile: () -> Unit,
     onUploadImage: () -> Unit,
     onTakePhoto: () -> Unit,
-    slashCommands: List<SlashCommand> = emptyList(),
-    fileMentionState: FileMentionState = FileMentionState.Idle,
-    onFileMentionOpen: () -> Unit = {},
-    onFileMentionDismiss: () -> Unit = {},
-    matchFileMentions: (String) -> List<String> = { emptyList() },
     queuedRequests: List<QueuedRequest> = emptyList(),
     isStoppingPreviousRun: Boolean = false,
     onRemoveQueued: (String) -> Unit = {},
@@ -190,21 +161,13 @@ internal fun ChatInputBar(
     tokenProgress: Float = 0f,
     tokenEstimated: Boolean = false,
     tokenEstimatePending: Boolean = false,
-    dashboardState: ProviderDashboardState = ProviderDashboardState.Idle,
-    onRefreshDashboard: () -> Unit = {},
-    onRefreshDashboardByButton: () -> Unit = {},
-    onDashboardExpandedChange: (Boolean) -> Unit = {},
     todoItems: List<TodoItem> = emptyList(),
     sessionId: String = "",
     onTodoExpandedChange: (Boolean) -> Unit = {},
     forceCollapseDashboard: Boolean = false,
     /** 消息列表正在滚动时内容区淡出到 40%，停止滚动恢复；用于长列表阅读时降低底部干扰（同 git 页 tab 栏）。 */
     isScrolling: Boolean = false,
-    forceOpenModelSheet: Boolean = false,
-    onSelectModelInOnboarding: (() -> Unit)? = null,
-    onModelSheetDismiss: (() -> Unit)? = null,
     /** 主页模型弹层的连通性测试：null（无设置页 ViewModel 的宿主）时弹层不显示测试按钮。 */
-    onRunModelTest: (suspend (AIProviderConfig, String) -> ModelTestResult)? = null,
     modifier: Modifier = Modifier
 ) {
     val hasContent = value.isNotBlank() || pendingAttachments.isNotEmpty()
@@ -219,35 +182,6 @@ internal fun ChatInputBar(
             inputFieldValue = TextFieldValue(value, TextRange(value.length))
         }
     }
-    val showSlashMenu = !isBusy && slashCommands.isNotEmpty() &&
-        value.startsWith("/") && !value.contains("\n")
-    val filteredCommands = if (showSlashMenu) {
-        if (value == "/") slashCommands
-        else slashCommands.filter { "/${it.name}".startsWith(value) }
-    } else emptyList()
-
-    // `@` 文件引用：`/` 菜单优先，忙碌时不弹；查询词从文本末尾提取。
-    val mentionQuery = if (!isBusy && !showSlashMenu) fileMentionQuery(value) else null
-    val mentionFiles = remember(mentionQuery, fileMentionState) {
-        if (mentionQuery != null && fileMentionState is FileMentionState.Ready) {
-            matchFileMentions(mentionQuery)
-        } else {
-            emptyList()
-        }
-    }
-    LaunchedEffect(mentionQuery) {
-        if (mentionQuery != null) onFileMentionOpen() else onFileMentionDismiss()
-    }
-    // 选中文件：把 `@查询词` 替换为 `@相对路径 `，光标移到末尾。
-    val applyMention: (String) -> Unit = { path ->
-        val at = value.lastIndexOf('@')
-        if (at >= 0) {
-            val newText = value.substring(0, at) + "@" + path + " "
-            inputFieldValue = TextFieldValue(newText, TextRange(newText.length))
-            onValueChange(newText)
-        }
-    }
-
     // 文本是否已经超出输入框高度（超出后框内滚动，展开按钮才有意义）。
     // 按换行符数硬编码阈值在长行自动折行时会判断错，这里按 TextField 的实际宽度实测文本高度。
     val textMeasurer = rememberTextMeasurer()
@@ -313,130 +247,6 @@ internal fun ChatInputBar(
                     .padding(bottom = Spacing.md)
                     .padding(bottom = imeInset)
             ) {
-            if (filteredCommands.isNotEmpty()) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = Spacing.sm),
-                    shape = RoundedCornerShape(Radius.lg),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp, MaterialTheme.colorScheme.outlineVariant
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 200.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
-                    ) {
-                        filteredCommands.forEach { command ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(Radius.sm))
-                                    .clickable {
-                                        onValueChange(
-                                            if (command.acceptsArgs) "/${command.name} " else "/${command.name}"
-                                        )
-                                    }
-                                    .padding(horizontal = Spacing.md, vertical = Spacing.sm),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "/${command.name}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.width(Spacing.sm))
-                                Text(
-                                    command.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (command.kind == SlashCommandKind.SKILL) {
-                                    Spacer(Modifier.width(Spacing.sm))
-                                    Text(
-                                        stringResource(R.string.settings_skills),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (mentionQuery != null) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = Spacing.sm),
-                    shape = RoundedCornerShape(Radius.lg),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp, MaterialTheme.colorScheme.outlineVariant
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 200.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
-                    ) {
-                        val mentionHint = when (fileMentionState) {
-                            FileMentionState.Idle, FileMentionState.Loading ->
-                                stringResource(R.string.chat_mention_loading)
-                            FileMentionState.Unavailable ->
-                                stringResource(R.string.chat_mention_unavailable)
-                            is FileMentionState.Error ->
-                                stringResource(R.string.chat_mention_error)
-                            is FileMentionState.Ready -> null
-                        }
-                        when {
-                            mentionHint != null -> Text(
-                                mentionHint,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm)
-                            )
-                            mentionFiles.isEmpty() -> Text(
-                                stringResource(R.string.chat_mention_empty),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm)
-                            )
-                            else -> mentionFiles.forEach { path ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(Radius.sm))
-                                        .clickable { applyMention(path) }
-                                        .padding(horizontal = Spacing.md, vertical = Spacing.sm),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        path,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             if (queuedRequests.isNotEmpty()) {
                 QueuedRequestPanel(
                     queuedRequests = queuedRequests,
@@ -456,18 +266,6 @@ internal fun ChatInputBar(
                     sessionId = sessionId,
                     forceCollapse = forceCollapseDashboard,
                     onExpandedChange = onTodoExpandedChange
-                )
-            }
-
-            if (activeProvider != null && activeProvider.dashboardScriptPath.isNotBlank()) {
-                ProviderDashboardBar(
-                    provider = activeProvider,
-                    state = dashboardState,
-                    onRefresh = onRefreshDashboard,
-                    onRefreshByButton = onRefreshDashboardByButton,
-                    onExpandedChange = onDashboardExpandedChange,
-                    maxExpandedBodyHeight = dashboardBodyMaxHeight,
-                    forceCollapse = forceCollapseDashboard
                 )
             }
 
@@ -600,37 +398,6 @@ internal fun ChatInputBar(
                         }
                         Spacer(Modifier.width(Spacing.xs))
 
-                        ModelIconButton(
-                            provider = activeProvider,
-                            providers = providers,
-                            modelMetadata = modelMetadata,
-                            onSelectModel = onSelectModel,
-                            forceOpenSheet = forceOpenModelSheet,
-                            onSelectSuccessInOnboarding = onSelectModelInOnboarding,
-                            onSheetDismiss = onModelSheetDismiss,
-                            runModelTest = onRunModelTest,
-                            modifier = Modifier.onboardingTarget(OnboardingStep.OPEN_MODEL_PICKER)
-                        )
-
-                        // 思考能力与实际请求同源：已知就只列真实档位，未知（中转站改名 / 自定义模型）
-                        // 才退回全部档位并由弹层标注「可能不生效」。
-                        val capability = reasoningCapabilityOf(activeProvider, activeProvider?.effectiveModel.orEmpty(), modelMetadata)
-                        val hasReasoningControl = !capability.isKnown ||
-                            capability.levels.isNotEmpty() || capability.canDisable
-                        if (hasReasoningControl || activeProvider?.type == ProviderType.OPENAI) {
-                            ReasoningEffortSelector(
-                                effort = reasoningEffort,
-                                capability = capability,
-                                protocol = activeProvider?.let { reasoningProtocolOf(it) } ?: ReasoningProtocol.OPENAI_CHAT,
-                                model = activeProvider?.effectiveModel.orEmpty(),
-                                onChange = onReasoningEffortChange,
-                                fastMode = fastMode,
-                                showFastMode = activeProvider?.type == ProviderType.OPENAI,
-                                onFastModeChange = onFastModeChange,
-                                enabled = !isBusy
-                            )
-                        }
-                    }
                     UploadIconButton(
                         enabled = !isBusy,
                         icon = FeatherIcons.Plus,
@@ -901,203 +668,6 @@ internal fun SendButton(
 }
 
 @Composable
-internal fun ToolPermissionPanel(
-    request: PendingToolPermission,
-    onChoice: (PermissionChoice) -> Unit,
-    modifier: Modifier = Modifier,
-    sessionTitle: String = "",
-    forceCollapse: Boolean = false,
-    isScrolling: Boolean = false
-) {
-    var expanded by remember { mutableStateOf(true) }
-    // 余额面板展开时同帧收起本面板，避免叠加
-    val effectiveExpanded = expanded && !forceCollapse
-
-    // 滚动弱化：用户上下滑动列表时，悬浮授权弹窗跟随淡化为 40%，避免遮挡用户查看背后消息；停止滑动后平滑恢复
-    val panelAlpha by animateFloatAsState(
-        targetValue = if (isScrolling) 0.4f else 1f,
-        animationSpec = tween(durationMillis = 200),
-        label = "permission-panel-alpha"
-    )
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = Spacing.lg, vertical = Spacing.xs)
-            .graphicsLayer { alpha = panelAlpha },
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(Radius.md),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant
-        )
-    ) {
-        Column(modifier = Modifier.padding(Spacing.md)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.sm))
-                    .clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = FeatherIcons.Shield,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-                Spacer(Modifier.width(Spacing.sm))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-                    ) {
-                        Text(
-                            text = request.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-                        ) {
-                            Text(
-                                text = request.toolName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    if (request.origin == PendingToolPermission.ORIGIN_PLUGIN_PERMISSION) {
-                        Text(
-                            text = stringResource(R.string.chat_perm_plugin_source, request.pluginName.orEmpty(), request.pluginId.orEmpty()),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    val permissionSessionTitle = sessionTitle.ifBlank {
-                        if (request.origin == PendingToolPermission.ORIGIN_PLUGIN_PERMISSION) request.sessionId else ""
-                    }
-                    if (permissionSessionTitle.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = stringResource(R.string.chat_perm_session_label, permissionSessionTitle),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = { expanded = !expanded },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    ExpandableChevronIcon(
-                        expanded = effectiveExpanded,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 18.dp
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = effectiveExpanded,
-                enter = fadeIn(tween(180)) + expandVertically(tween(220)),
-                exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
-            ) {
-                Column {
-                    Spacer(Modifier.height(Spacing.sm))
-                    Surface(
-                        shape = RoundedCornerShape(Radius.sm),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        border = androidx.compose.foundation.BorderStroke(
-                            0.5.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        SelectionContainer {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
-                                    .heightIn(max = 160.dp)
-                                    .verticalScroll(rememberScrollState())
-                            ) {
-                                Text(
-                                    text = request.summary,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (request.details.isNotBlank()) {
-                                    Spacer(Modifier.height(Spacing.xs))
-                                    Text(
-                                        text = request.details,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    val canRemember = request.rememberablePatterns.isNotEmpty()
-                    val rememberLabel = when {
-                        !canRemember -> request.rememberDisabledReason ?: stringResource(R.string.chat_perm_single_use_desc)
-                        request.rememberablePatterns == listOf("*") -> stringResource(R.string.chat_perm_always_tool_desc)
-                        else -> stringResource(R.string.chat_perm_always_prefix) + request.rememberablePatterns.joinToString("、")
-                    }
-                    Spacer(Modifier.height(Spacing.xs))
-                    Text(
-                        text = rememberLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Spacer(Modifier.height(Spacing.sm))
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        AgentActionButton(
-                            text = stringResource(R.string.chat_perm_deny),
-                            onClick = { onChoice(PermissionChoice.REJECT) },
-                            modifier = Modifier.weight(1f),
-                            tone = AgentActionTone.Danger
-                        )
-                        if (request.origin != PendingToolPermission.ORIGIN_PLUGIN_PERMISSION) AgentActionButton(
-                            text = stringResource(R.string.chat_perm_always_allow),
-                            onClick = { onChoice(PermissionChoice.ALWAYS) },
-                            modifier = Modifier.weight(1f),
-                            enabled = canRemember,
-                            tone = AgentActionTone.Neutral
-                        )
-                        AgentActionButton(
-                            text = stringResource(R.string.common_allow),
-                            onClick = { onChoice(PermissionChoice.ONCE) },
-                            modifier = Modifier.weight(1f),
-                            tone = AgentActionTone.Success
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun StatusBanner(state: AgentUIState) {
@@ -1204,107 +774,6 @@ private fun ErrorBubble(message: String) {
  * 风格与 ToolPermissionPanel / AskUserQuestionPanel 一致。
  */
 @Composable
-internal fun PlanApprovalPanel(
-    state: PlanApprovalRequest,
-    onApprove: () -> Unit,
-    onRefine: () -> Unit,
-    forceCollapse: Boolean = false,
-    sessionTitle: String = ""
-) {
-    var expanded by remember { mutableStateOf(true) }
-    // 余额面板展开时同帧收起本面板，避免叠加顶开输入框
-    val effectiveExpanded = expanded && !forceCollapse
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(Radius.md),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(modifier = Modifier.padding(Spacing.md)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.sm))
-                    .clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.tertiary)
-                )
-                Spacer(Modifier.width(Spacing.sm))
-                Text(
-                    text = stringResource(R.string.chat_plan_completed),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                ExpandableChevronIcon(
-                    expanded = effectiveExpanded,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 18.dp
-                )
-            }
-
-            AnimatedVisibility(
-                visible = effectiveExpanded,
-                enter = fadeIn(tween(180)) + expandVertically(tween(220)),
-                exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
-            ) {
-                Column {
-                    // 多会话并行时标注这份计划属于哪个会话，避免用户批错对象
-                    if (sessionTitle.isNotBlank()) {
-                        Text(
-                            text = stringResource(R.string.chat_perm_session_label, sessionTitle),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(Spacing.xs))
-                    }
-                    if (state.reason.isNotBlank()) {
-                        Spacer(Modifier.height(Spacing.xs))
-                        SelectionContainer {
-                            Column(
-                                modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())
-                            ) {
-                                Text(
-                                    text = state.reason,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(Spacing.md))
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        AgentActionButton(
-                            text = stringResource(R.string.chat_continue_feedback),
-                            onClick = onRefine,
-                            modifier = Modifier.weight(1f),
-                            tone = AgentActionTone.Neutral
-                        )
-                        AgentActionButton(
-                            text = stringResource(R.string.chat_approve_and_implement),
-                            onClick = onApprove,
-                            modifier = Modifier.weight(1f),
-                            tone = AgentActionTone.Success
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * 会话持续目标（goal）的常驻卡片：置于输入框上方，显示目标文本、状态与暂停/恢复、清除操作。

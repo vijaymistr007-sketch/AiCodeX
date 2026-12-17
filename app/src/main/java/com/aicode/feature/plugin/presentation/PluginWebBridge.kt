@@ -17,13 +17,9 @@ import com.aicode.feature.plugin.domain.PluginPage
 import com.aicode.feature.plugin.overlay.PluginOverlayException
 import com.aicode.feature.plugin.overlay.PluginOverlayManager
 import com.aicode.feature.plugin.runtime.PluginEventBus
-import com.aicode.feature.plugin.runtime.PluginChatService
-import com.aicode.feature.plugin.runtime.PluginModelService
 import com.aicode.feature.plugin.runtime.PluginObservationEvents
 import com.aicode.feature.plugin.runtime.PluginHttpService
-import com.aicode.feature.plugin.runtime.PluginIntrospectionService
 import com.aicode.feature.plugin.runtime.PluginProcessException
-import com.aicode.feature.plugin.runtime.PluginProviderService
 import com.aicode.feature.plugin.runtime.PluginRuntimeManager
 import com.aicode.feature.plugin.runtime.PluginSecretStore
 import com.aicode.feature.plugin.runtime.PluginShizukuException
@@ -33,7 +29,6 @@ import com.aicode.feature.plugin.runtime.PluginTipException
 import com.aicode.feature.plugin.runtime.PluginTipManager
 import com.aicode.feature.plugin.runtime.PluginTerminalException
 import com.aicode.feature.plugin.runtime.PluginTerminalRunner
-import com.aicode.feature.plugin.runtime.PluginToolService
 import com.aicode.feature.workspace.domain.FileAccessProvider
 import com.aicode.feature.workspace.domain.PathHomeResolver
 import java.io.File
@@ -77,7 +72,6 @@ class PluginWebBridge(
     private val eventBus: PluginEventBus,
     private val pluginManager: PluginManager,
     private val pluginRuntimeManager: PluginRuntimeManager,
-    private val modelService: PluginModelService,
     private val agentRunStateStore: AgentRunStateStore,
     private val pluginObservations: PluginObservationEvents,
     private val hostApiDispatcher: com.aicode.feature.plugin.runtime.PluginHostApiDispatcher,
@@ -217,7 +211,6 @@ class PluginWebBridge(
             eventFlushScheduled = false
             mainHandler.removeCallbacks(eventFlush)
         }
-        modelService.closeOrigin("page:${page.cacheKey}")
         fileSubscriptions.close()
         updateOverlay(false, null)
         eventSubscription()

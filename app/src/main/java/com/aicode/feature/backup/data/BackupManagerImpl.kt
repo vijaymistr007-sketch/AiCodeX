@@ -12,8 +12,6 @@ import com.aicode.feature.agent.data.local.entity.AgentMessageEntity
 import com.aicode.feature.agent.data.local.entity.ChatSessionEntity
 import com.aicode.feature.agent.data.local.entity.TodoItemEntity
 import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
-import com.aicode.feature.agent.domain.mcp.McpConfigRepository
-import com.aicode.feature.agent.domain.mcp.McpManager
 import com.aicode.feature.agent.domain.permission.PermissionRulesRepository
 import com.aicode.feature.backup.domain.AgentMessageDto
 import com.aicode.feature.backup.domain.BackupCrypto
@@ -35,7 +33,6 @@ import com.aicode.feature.plugin.runtime.PluginBackupArchiveService
 import com.aicode.feature.settings.data.local.dao.AIProviderDao
 import com.aicode.feature.settings.data.local.entity.AIProviderEntity
 import com.aicode.feature.settings.domain.model.DEFAULT_PROVIDER_MAX_CONCURRENT_REQUESTS
-import com.aicode.feature.settings.data.repository.CompactionModelSettingsRepository
 import com.aicode.feature.settings.data.repository.AgentSoundSettingsRepository
 import com.aicode.feature.settings.data.repository.GeneralSettingsRepository
 import com.aicode.feature.settings.data.repository.KeepaliveSettingsRepository
@@ -45,7 +42,6 @@ import com.aicode.feature.settings.data.repository.ScreenOnSettingsRepository
 import com.aicode.feature.settings.data.repository.LogSettingsRepository
 import com.aicode.feature.settings.data.repository.SyncSettingsRepository
 import com.aicode.feature.settings.data.repository.ThemeSettingsRepository
-import com.aicode.feature.settings.data.repository.VisionModelSettingsRepository
 import com.aicode.feature.workspace.data.local.dao.RemoteConnectionDao
 import com.aicode.feature.workspace.data.local.entity.RemoteConnectionEntity
 import com.aicode.feature.workspace.data.local.entity.RemoteMountEntity
@@ -88,8 +84,6 @@ class BackupManagerImpl @Inject constructor(
     private val chatSessionDao: ChatSessionDao,
     private val agentMessageDao: AgentMessageDao,
     private val todoItemDao: TodoItemDao,
-    private val mcpConfigRepository: McpConfigRepository,
-    private val mcpManager: McpManager,
     private val permissionRulesRepository: PermissionRulesRepository,
     private val themeSettingsRepository: ThemeSettingsRepository,
     private val keepaliveSettingsRepository: KeepaliveSettingsRepository,
@@ -99,8 +93,6 @@ class BackupManagerImpl @Inject constructor(
     private val agentSoundSettingsRepository: AgentSoundSettingsRepository,
     private val generalSettingsRepository: GeneralSettingsRepository,
     private val logSettingsRepository: LogSettingsRepository,
-    private val visionModelSettingsRepository: VisionModelSettingsRepository,
-    private val compactionModelSettingsRepository: CompactionModelSettingsRepository,
     private val syncSettingsRepository: SyncSettingsRepository,
     private val workspaceRepository: WorkspaceRepository,
     private val pluginArchive: PluginBackupArchiveService
@@ -370,7 +362,6 @@ class BackupManagerImpl @Inject constructor(
         providers = if (options.providers) aiProviderDao.getAllProvidersOnce().map { it.toDto() } else emptyList(),
         remoteConnections = if (options.remoteConnections) remoteConnectionDao.getAllConnectionsOnce().map { it.toDto() } else emptyList(),
         remoteMounts = if (options.remoteConnections) remoteConnectionDao.getAllMountsOnce().map { it.toDto() } else emptyList(),
-        mcpServers = if (options.mcpServers) mcpConfigRepository.getGlobalServers() else emptyList(),
         globalPermissionRules = if (options.permissionRules) permissionRulesRepository.getGlobalRulesOnce() else emptyList(),
         themeMode = if (options.appSettings) themeSettingsRepository.snapshot() else null,
         themePresetId = if (options.appSettings) themeSettingsRepository.presetSnapshot() else null,
@@ -390,10 +381,6 @@ class BackupManagerImpl @Inject constructor(
         sendFileMaxSizeMb = if (options.appSettings) generalSettingsRepository.sendFileMaxSizeMbSnapshot() else 100,
         deleteExternalWorkspaceSessions = if (options.appSettings) generalSettingsRepository.deleteExternalWorkspaceSessionsSnapshot() else false,
         logLevel = if (options.appSettings) logSettingsRepository.snapshot() else null,
-        visionProviderId = if (options.appSettings) visionModelSettingsRepository.getVisionProviderId() else "",
-        visionModel = if (options.appSettings) visionModelSettingsRepository.getVisionModel() else "",
-        compactionProviderId = if (options.appSettings) compactionModelSettingsRepository.getCompactionProviderId() else "",
-        compactionModel = if (options.appSettings) compactionModelSettingsRepository.getCompactionModel() else "",
         syncSettings = if (options.appSettings) syncSettingsRepository.snapshot() else null,
         workspaces = if (options.workspaceFiles) collectWorkspaceMetas() else emptyList(),
         includesAppSettings = options.appSettings
@@ -707,7 +694,7 @@ class BackupManagerImpl @Inject constructor(
         FileLogger.i(
             TAG,
             "还原元数据：providers=${meta.providers.size} remoteConnections=${meta.remoteConnections.size} remoteMounts=${meta.remoteMounts.size} " +
-                "mcpServers=${meta.mcpServers.size} permissionRules=${meta.globalPermissionRules.size} syncSettings=${meta.syncSettings != null}"
+                "permissionRules=${meta.globalPermissionRules.size} syncSettings=${meta.syncSettings != null}"
         )
         if (meta.providers.isNotEmpty()) {
             aiProviderDao.insertAllProviders(meta.providers.map { it.toEntity() })
@@ -721,10 +708,6 @@ class BackupManagerImpl @Inject constructor(
             remoteConnectionDao.insertAllMounts(
                 meta.remoteMounts.map { it.toEntity() }.filter { it.connectionId in connectionIds }
             )
-        }
-        if (meta.mcpServers.isNotEmpty()) {
-            mcpConfigRepository.setGlobalServers(meta.mcpServers)
-            mcpManager.reload()
         }
         if (meta.globalPermissionRules.isNotEmpty()) {
             permissionRulesRepository.setGlobalRules(meta.globalPermissionRules)
@@ -747,12 +730,6 @@ class BackupManagerImpl @Inject constructor(
             generalSettingsRepository.restoreSendFileMaxSizeMb(meta.sendFileMaxSizeMb)
             generalSettingsRepository.restoreDeleteExternalWorkspaceSessions(meta.deleteExternalWorkspaceSessions)
             logSettingsRepository.restore(meta.logLevel)
-            if (meta.visionProviderId.isNotBlank() || meta.visionModel.isNotBlank()) {
-                visionModelSettingsRepository.setVisionModel(meta.visionProviderId, meta.visionModel)
-            }
-            if (meta.compactionProviderId.isNotBlank() || meta.compactionModel.isNotBlank()) {
-                compactionModelSettingsRepository.setCompactionModel(meta.compactionProviderId, meta.compactionModel)
-            }
             meta.syncSettings?.let { syncSettingsRepository.restore(it) }
         }
 
@@ -760,7 +737,6 @@ class BackupManagerImpl @Inject constructor(
             providers = meta.providers.size,
             remoteConnections = meta.remoteConnections.size,
             remoteMounts = meta.remoteMounts.size,
-            mcpServers = meta.mcpServers.size,
             globalPermissionRules = meta.globalPermissionRules.size
         )
     }
@@ -1019,7 +995,6 @@ class BackupManagerImpl @Inject constructor(
         put("chatSessions", chatSessions)
         put("agentMessages", agentMessages)
         put("todoItems", todoItems)
-        put("mcpServers", mcpServers)
         put("globalPermissionRules", globalPermissionRules)
         put("workspaceFiles", workspaceFiles)
     }

@@ -28,17 +28,13 @@ import com.aicode.feature.agent.domain.container.ContainerInstaller
 import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
 import com.aicode.feature.agent.presentation.run.ExecutionBackendSwitchCoordinator
 import com.aicode.feature.agent.domain.container.RemoteSshConnection
-import com.aicode.feature.agent.domain.mcp.McpManager
 import com.aicode.feature.plugin.domain.PluginManager
 import com.aicode.feature.plugin.runtime.PluginExecutionBackendRegistrar
 import com.aicode.feature.plugin.runtime.PluginHookDispatcher
 import com.aicode.feature.plugin.runtime.PluginObservationEvents
-import com.aicode.feature.plugin.runtime.PluginToolManager
-import com.aicode.feature.plugin.runtime.PluginWorkflowRegistrar
 import com.aicode.feature.settings.data.repository.KeepaliveSettingsRepository
 import com.aicode.feature.settings.data.repository.LanguageSettingsRepository
 import com.aicode.feature.settings.data.repository.LogSettingsRepository
-import com.aicode.feature.settings.data.remote.ModelMetadataService
 import com.aicode.feature.terminal.domain.KeepaliveWorker
 import com.aicode.feature.terminal.domain.TerminalKeepaliveService
 import dagger.hilt.android.HiltAndroidApp
@@ -220,14 +216,6 @@ class AIEditorApp : Application(), Configuration.Provider {
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
 
-    /** MCP 生命周期总管：启动即连接已配置的远程 server。 */
-    @Inject
-    lateinit var mcpManager: McpManager
-
-    /** 插件 AI 工具注册器：启动即把生效插件声明的工具同步进 ToolRegistry。 */
-    @Inject
-    lateinit var pluginToolManager: PluginToolManager
-
     /** 插件启动 hook：派发 app.started，拉起声明该事件的插件进程。 */
     @Inject
     lateinit var pluginHookDispatcher: PluginHookDispatcher
@@ -238,17 +226,9 @@ class AIEditorApp : Application(), Configuration.Provider {
     @Inject
     lateinit var sessionUseCase: com.aicode.feature.agent.domain.session.SessionUseCase
 
-    /** MCP 配置仓库：启动即监听 mcp.json 外部直接编辑，改动数秒内刷新列表并触发重连。 */
-    @Inject
-    lateinit var mcpConfigRepository: com.aicode.feature.agent.domain.mcp.McpConfigRepository
-
     /** 工具授权规则仓库：启动即监听 permissions.json 外部直接编辑，改动数秒内刷新规则。 */
     @Inject
     lateinit var permissionRulesRepository: com.aicode.feature.agent.domain.permission.PermissionRulesRepository
-
-    /** 技能配置仓库：启动即监听技能目录与 skills.json 外部变更，改动数秒内刷新技能列表。 */
-    @Inject
-    lateinit var skillConfigRepository: com.aicode.feature.agent.domain.skill.SkillConfigRepository
 
     /** 旧 Room git 凭据一次性迁移器：启动即把旧表数据写入 git-credentials 文件后删表（真源已迁到文件）。 */
     @Inject
@@ -293,10 +273,6 @@ class AIEditorApp : Application(), Configuration.Provider {
     @Inject
     lateinit var executionBackendSwitchCoordinator: ExecutionBackendSwitchCoordinator
 
-    /** 插件工作流注册器：负责将已激活插件声明的工作流同步到注册表。 */
-    @Inject
-    lateinit var pluginWorkflowRegistrar: PluginWorkflowRegistrar
-
     /** 插件外部会话服务：负责同步已激活插件声明的外部会话源到内存存储。 */
     @Inject
     lateinit var externalSessionService: com.aicode.feature.plugin.runtime.ExternalSessionService
@@ -334,7 +310,6 @@ class AIEditorApp : Application(), Configuration.Provider {
 
     /** 模型元数据服务：启动即异步从本仓库拉取模型目录（12h 缓存，失败静默，兜底内置数据）。 */
     @Inject
-    lateinit var modelMetadataService: ModelMetadataService
 
     /** 可下载镜像目录：启动即异步从仓库 data 分支拉取最新版本清单（12h 缓存，失败静默，兜底内置 assets）。 */
     @Inject
@@ -342,7 +317,6 @@ class AIEditorApp : Application(), Configuration.Provider {
 
     /** 提供商级代理注册表：启动即构建 provider→代理 索引，供 AppProxy 按 target host 分派。 */
     @Inject
-    lateinit var providerProxyRegistry: com.aicode.feature.settings.data.repository.ProviderProxyRegistry
 
     /** 进程级 AI 执行器：启动即接管运行态与订阅，Activity 被回收后任务继续。 */
     @Inject
@@ -379,7 +353,6 @@ class AIEditorApp : Application(), Configuration.Provider {
         appScope.launch { reportAbnormalExits() }
         // 把提供商级代理注册表挂到 AppProxy（applyGlobal 已在 attachBaseContext 完成），
         // 此后按目标 host 分派 provider 专属代理；无 provider 配置时回退全局代理。
-        AppProxy.registerProviderProxyRegistry(providerProxyRegistry)
         // 注册完整版 BouncyCastle 放后台 IO 协程，避免在主线程加载大量密码学类阻塞首屏；
         // 远程 SSH 连接在 appScope 中执行，使用前完成注册即可。
         appScope.launch(Dispatchers.IO) {
@@ -458,12 +431,10 @@ class AIEditorApp : Application(), Configuration.Provider {
                 }
             }
         }
-        // 启动时同步已安装插件声明的工作流与外部会话源，并持续监听插件启停/安装/卸载变化。
+        // 启动时同步已安装插件声明的外部会话源，并持续监听插件启停/安装/卸载变化。
         appScope.launch {
-            pluginWorkflowRegistrar.syncAll()
             externalSessionService.syncDeclaredSources()
             pluginManager.plugins.drop(1).collect {
-                pluginWorkflowRegistrar.syncAll()
                 externalSessionService.syncDeclaredSources()
             }
         }
@@ -590,10 +561,6 @@ class AIEditorApp : Application(), Configuration.Provider {
                 syncSshKeepalive()
             }
         }
-        // 连接已配置的 MCP server，把其工具注册进 ToolRegistry（内部自有 scope，失败不影响启动）。
-        mcpManager.start()
-        // 插件 AI 工具：设备支持 JS 运行时后，把生效插件声明的工具注册进同一个 ToolRegistry。
-        pluginToolManager.start(appScope)
         pluginHookDispatcher.startObserving(appScope, pluginObservations, workspaceRepository, sessionUseCase)
         // 插件启动事件：声明 app.started 的插件在此拉起进程；runtime.resident 的进程不参与空闲回收。
         appScope.launch {

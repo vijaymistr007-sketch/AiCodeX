@@ -2,12 +2,6 @@ package com.aicode.feature.plugin.domain
 
 import com.aicode.core.theme.ThemePackAssetReader
 import com.aicode.core.theme.ThemePackSpec
-import com.aicode.feature.agent.domain.mcp.McpConfigParser
-import com.aicode.feature.agent.domain.mcp.McpServerConfig
-import com.aicode.feature.agent.domain.skill.Skill
-import com.aicode.feature.agent.domain.skill.SkillParser
-import com.aicode.feature.agent.domain.subagent.AgentDefinition
-import com.aicode.feature.agent.domain.subagent.AgentDefinitionParser
 import java.io.File
 import java.io.IOException
 import kotlinx.serialization.json.Json
@@ -20,10 +14,6 @@ import kotlinx.serialization.json.contentOrNull
  * 插件无法覆盖内置功能、使用者自建内容或其他插件的同名内容。
  */
 fun pluginContributionName(pluginId: String, localId: String): String = "$pluginId:$localId"
-
-data class PluginSkill(val localId: String, val skill: Skill)
-
-data class PluginAgent(val localId: String, val definition: AgentDefinition)
 
 data class PluginTheme(
     val pluginId: String,
@@ -196,16 +186,6 @@ data class PluginHook(
     val key: String get() = pluginContributionName(pluginId, localId)
 }
 
-/** 已解析的插件 MCP server；config.name 已加上插件命名空间，避免覆盖用户配置。 */
-data class PluginMcpServer(
-    val pluginId: String,
-    val localId: String,
-    val originalName: String,
-    val config: McpServerConfig
-) {
-    val key: String get() = "$pluginId:$localId:$originalName"
-}
-
 /** 已解析的插件执行后端定义；由适配器转成 [com.aicode.feature.agent.domain.container.ExecutionBackend]。 */
 data class PluginExecutionBackendDefinition(
     val pluginId: String,
@@ -296,8 +276,6 @@ data class PluginOverlayDefinition(
 
 data class PluginContent(
     val icon: PluginIcon? = null,
-    val skills: List<PluginSkill> = emptyList(),
-    val agents: List<PluginAgent> = emptyList(),
     val languages: List<PluginLanguage> = emptyList(),
     val completions: List<PluginCompletion> = emptyList(),
     val languageServers: List<PluginLanguageServer> = emptyList(),
@@ -306,7 +284,6 @@ data class PluginContent(
     val runtime: PluginRuntime? = null,
     val tools: List<PluginTool> = emptyList(),
     val hooks: List<PluginHook> = emptyList(),
-    val mcp: List<PluginMcpServer> = emptyList(),
     val executionBackends: List<PluginExecutionBackendDefinition> = emptyList(),
     val workflows: List<PluginWorkflowDefinition> = emptyList(),
     val sessions: List<PluginExternalSessionDefinition> = emptyList(),
@@ -360,8 +337,6 @@ object PluginContentLoader {
                 PluginTheme(manifest.id, ref.id, spec, installRevision)
             }
         }
-        val skills = manifest.skills.mapNotNull { loadSkill(dir, manifest.id, it, errors) }
-        val agents = manifest.agents.mapNotNull { loadAgent(dir, manifest.id, it, errors) }
         val languages = manifest.languages.mapNotNull {
             loadLanguage(dir, manifest.id, manifest.version.toString(), it, errors)
         }
@@ -394,7 +369,6 @@ object PluginContentLoader {
         }
         val tools = manifest.tools.mapNotNull { loadTool(dir, manifest.id, it, runtime, errors) }
         val hooks = manifest.hooks.mapNotNull { loadHook(manifest.id, it, runtime) }
-        val mcp = manifest.mcp.flatMap { loadMcp(dir, manifest.id, it, errors) }
         val executionBackends = if (runtime != null) {
             manifest.executionBackends.map { backend ->
                 PluginExecutionBackendDefinition(
@@ -481,8 +455,6 @@ object PluginContentLoader {
             ContentLoadResult.Ok(
                 PluginContent(
                     icon = icon,
-                    skills = skills,
-                    agents = agents,
                     languages = languages,
                     completions = completions,
                     languageServers = languageServers,
@@ -491,7 +463,6 @@ object PluginContentLoader {
                     runtime = runtime,
                     tools = tools,
                     hooks = hooks,
-                    mcp = mcp,
                     executionBackends = executionBackends,
                     workflows = workflows,
                     sessions = sessions,
@@ -578,41 +549,6 @@ object PluginContentLoader {
             pluginVersion = pluginVersion
         )
     }
-
-    private fun loadMcp(
-        dir: File,
-        pluginId: String,
-        ref: PluginMcpRef,
-        errors: MutableList<PluginError>
-    ): List<PluginMcpServer> {
-        val text = readFileText(dir, ref.file, MAX_MCP_BYTES, errors) ?: return emptyList()
-        val servers = McpConfigParser.parse(text, "PluginContent")
-        if (servers.isEmpty()) {
-            errors += PluginError(PluginErrorCode.CONTENT_INVALID, "${ref.file}: no servers")
-            return emptyList()
-        }
-        val seen = mutableSetOf<String>()
-        return servers.mapNotNull { server ->
-            val namespaced = namespacedMcpName(pluginId, ref.id, server.name)
-            if (!seen.add(namespaced)) {
-                errors += PluginError(PluginErrorCode.DUPLICATE_ID, "${ref.file}:${server.name}")
-                return@mapNotNull null
-            }
-            PluginMcpServer(
-                pluginId = pluginId,
-                localId = ref.id,
-                originalName = server.name,
-                config = server.copy(name = namespaced)
-            )
-        }
-    }
-
-    private fun namespacedMcpName(pluginId: String, localId: String, serverName: String): String =
-        "plugin__${sanitizeMcpPart(pluginId)}__${sanitizeMcpPart(localId)}__${sanitizeMcpPart(serverName)}"
-
-    private fun sanitizeMcpPart(value: String): String = value.map { c ->
-        if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-') c else '_'
-    }.joinToString("").ifBlank { "server" }
 
     private fun loadRuntime(
         dir: File,
@@ -857,52 +793,6 @@ object PluginContentLoader {
             pluginVersion = pluginVersion,
             installRevision = installRevision
         )
-    }
-
-    private fun loadSkill(
-        dir: File,
-        pluginId: String,
-        ref: PluginContributionRef,
-        errors: MutableList<PluginError>
-    ): PluginSkill? {
-        val text = readText(dir, ref, errors) ?: return null
-        val parsed = SkillParser.parseText(text, ref.id)
-        if (parsed.instructions.isBlank()) {
-            errors += PluginError(PluginErrorCode.CONTENT_INVALID, "${ref.file}: empty")
-            return null
-        }
-        val skill = parsed.copy(
-            name = pluginContributionName(pluginId, ref.id),
-            // 描述会进系统提示词的技能清单，压成单行，避免插件借换行伪造清单条目
-            description = singleLine(parsed.description),
-            dirPath = null
-        )
-        return PluginSkill(ref.id, skill)
-    }
-
-    private fun loadAgent(
-        dir: File,
-        pluginId: String,
-        ref: PluginContributionRef,
-        errors: MutableList<PluginError>
-    ): PluginAgent? {
-        val text = readText(dir, ref, errors) ?: return null
-        val parsed = AgentDefinitionParser.parseText(text, ref.id)
-        if (parsed == null) {
-            errors += PluginError(PluginErrorCode.CONTENT_INVALID, "${ref.file}: invalid")
-            return null
-        }
-        // 供应商与模型绑定会动用使用者的付费渠道，插件子代理一律继承父会话
-        if (parsed.providerId != null || parsed.model != null) {
-            errors += PluginError(PluginErrorCode.CONTENT_INVALID, "${ref.file}: provider/model")
-            return null
-        }
-        val definition = parsed.copy(
-            name = pluginContributionName(pluginId, ref.id),
-            description = singleLine(parsed.description),
-            filePath = null
-        )
-        return PluginAgent(ref.id, definition)
     }
 
     private fun readText(dir: File, ref: PluginContributionRef, errors: MutableList<PluginError>): String? =

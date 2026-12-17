@@ -13,7 +13,6 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.aicode.MainActivity
 import com.aicode.R
 import com.aicode.feature.agent.domain.permission.PermissionChoice
-import com.aicode.feature.agent.domain.tool.mode.PlanApprovalChoice
 import com.aicode.feature.settings.data.repository.ApprovalNotificationSettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -116,12 +115,8 @@ class AgentApprovalNotificationManager @Inject constructor(
             val requestId = single.requestId ?: return@let
             when (single.kind) {
                 ApprovalKind.PERMISSION -> {
-                    builder.addAction(0, context.getString(R.string.notification_approval_action_reject), actionIntent(ApprovalKind.PERMISSION, PermissionChoice.REJECT.name, requestId, 11))
-                    builder.addAction(0, context.getString(R.string.notification_approval_action_allow), actionIntent(ApprovalKind.PERMISSION, PermissionChoice.ONCE.name, requestId, 12))
                 }
                 ApprovalKind.PLAN -> {
-                    builder.addAction(0, context.getString(R.string.notification_approval_action_approve_plan), actionIntent(ApprovalKind.PLAN, PlanApprovalChoice.APPROVE.name, requestId, 13))
-                    builder.addAction(0, context.getString(R.string.notification_approval_action_reject), actionIntent(ApprovalKind.PLAN, PlanApprovalChoice.REFINE.name, requestId, 14))
                 }
                 ApprovalKind.QUESTION -> Unit
             }
@@ -133,23 +128,6 @@ class AgentApprovalNotificationManager @Inject constructor(
      * PendingIntent 的等价判断忽略 extras，故 data 必须包含请求 id 和选择，
      * 避免新通知更新旧按钮，使旧通知意外批准后来的请求。
      */
-    private fun actionIntent(kind: ApprovalKind, choice: String, requestId: String, requestCode: Int): PendingIntent {
-        val intent = Intent(context, AgentApprovalActionReceiver::class.java).apply {
-            action = AgentApprovalActionReceiver.ACTION
-            data = Uri.Builder().scheme("aicode").authority("approval")
-                .appendPath(kind.name).appendPath(requestId).appendPath(choice).build()
-            putExtra(AgentApprovalActionReceiver.EXTRA_REQUEST_ID, requestId)
-            putExtra(AgentApprovalActionReceiver.EXTRA_KIND, kind.name)
-            putExtra(AgentApprovalActionReceiver.EXTRA_CHOICE, choice)
-        }
-        return PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-    }
-
     private fun inForeground(): Boolean =
         ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 }

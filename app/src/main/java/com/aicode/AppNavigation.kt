@@ -280,7 +280,6 @@ fun AppNavigation(
     }
     val currentSessionId by agentViewModel.currentSessionId.collectAsStateWithLifecycle()
     val agentStates by agentViewModel.agentStates.collectAsStateWithLifecycle()
-    val awaitingPermissionSessionIds by agentViewModel.awaitingPermissionSessionIds.collectAsStateWithLifecycle()
     val subSessionsByParent by agentViewModel.subSessionsByParent.collectAsStateWithLifecycle()
     val expandedPaths by agentViewModel.expandedPaths.collectAsStateWithLifecycle()
     val expandingPath by agentViewModel.expandingPath.collectAsStateWithLifecycle()
@@ -643,7 +642,7 @@ fun AppNavigation(
             onTogglePinExternalSession = { session -> agentViewModel.togglePinExternalSession(session) },
             currentSessionId = currentSessionId,
             agentStates = agentStates,
-            awaitingPermissionSessionIds = awaitingPermissionSessionIds,
+            awaitingPermissionSessionIds = emptySet(),
             subSessionsByParent = subSessionsByParent,
             browseState = browseState,
             expandedPaths = expandedPaths,
@@ -1345,10 +1344,6 @@ fun AppNavigation(
                         onboardingCoordinator.nextStep()
                     }
                     OnboardingStep.SIMULATE_FETCH_DIALOG -> {
-                        val current = settingsViewModel.providers.value.firstOrNull()
-                        if (current != null && current.models.isEmpty()) {
-                            settingsViewModel.saveProvider(current.copy(models = listOf("deepseek-v4-flash")))
-                        }
                         navController.popBackStack()
                         onboardingCoordinator.nextStep()
                     }
@@ -1356,10 +1351,6 @@ fun AppNavigation(
                         onboardingCoordinator.nextStep()
                     }
                     OnboardingStep.SIMULATE_CHOOSE_MODEL -> {
-                        val current = settingsViewModel.providers.value.firstOrNull()
-                        if (current != null && current.models.isNotEmpty()) {
-                            agentViewModel.setSessionProviderModel(current.id, current.effectiveModel.ifEmpty { current.models.first() })
-                        }
                         onboardingCoordinator.nextStep()
                     }
                     OnboardingStep.SEND_MESSAGE -> {
@@ -1394,10 +1385,6 @@ fun AppNavigation(
                         onboardingCoordinator.nextStep()
                     }
                     OnboardingStep.SIMULATE_FETCH_DIALOG -> {
-                        val current = settingsViewModel.providers.value.firstOrNull()
-                        if (current != null && current.models.isEmpty()) {
-                            settingsViewModel.saveProvider(current.copy(models = listOf("deepseek-v4-flash")))
-                        }
                         navController.popBackStack()
                         onboardingCoordinator.nextStep()
                     }
@@ -1405,10 +1392,6 @@ fun AppNavigation(
                         onboardingCoordinator.nextStep()
                     }
                     OnboardingStep.SIMULATE_CHOOSE_MODEL -> {
-                        val current = settingsViewModel.providers.value.firstOrNull()
-                        if (current != null && current.models.isNotEmpty()) {
-                            agentViewModel.setSessionProviderModel(current.id, current.effectiveModel.ifEmpty { current.models.first() })
-                        }
                         onboardingCoordinator.nextStep()
                     }
                     OnboardingStep.SEND_MESSAGE -> {

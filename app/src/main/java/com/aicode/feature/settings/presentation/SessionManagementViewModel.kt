@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aicode.core.util.FileLogger
 import com.aicode.feature.agent.data.local.dao.AgentMessageDao
-import com.aicode.feature.agent.domain.checkpoint.CheckpointManager
 import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
 import com.aicode.feature.agent.domain.model.ChatSession
 import com.aicode.feature.agent.domain.session.SessionSelectionStore
@@ -112,7 +111,6 @@ class SessionManagementViewModel @Inject constructor(
     private val agentMessageDao: AgentMessageDao,
     private val workspaceRepository: WorkspaceRepository,
     private val agentRunManager: AgentRunManager,
-    private val checkpointManager: CheckpointManager,
     private val backupManager: BackupManager,
     private val sessionSelectionStore: SessionSelectionStore
 ) : ViewModel() {
@@ -400,7 +398,6 @@ class SessionManagementViewModel @Inject constructor(
         sessionIds.distinct()
             .filterNot { it in activeSet }
             .forEach { id ->
-                checkpointManager.clearSessionCheckpoints(id)
                 sessionUseCase.deleteSession(id)
             }
         if (_selectedSessionId.value in sessionIds) {

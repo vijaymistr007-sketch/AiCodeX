@@ -9,9 +9,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.aicode.feature.agent.domain.session.AgentRunStateStore
-import com.aicode.feature.agent.domain.tool.ToolPermissionManager
-import com.aicode.feature.agent.domain.tool.mode.PlanApprovalManager
-import com.aicode.feature.agent.domain.tool.question.AskUserQuestionManager
 import com.aicode.feature.agent.presentation.AgentUIState
 import com.aicode.feature.agent.presentation.run.AgentRunManager
 import com.aicode.feature.starprompt.data.StarPromptRecord
@@ -98,18 +95,12 @@ class StarPromptCoordinator internal constructor(
     constructor(
         repository: StarPromptRepository,
         agentRunStateStore: AgentRunStateStore,
-        agentRunManager: AgentRunManager,
-        toolPermissionManager: ToolPermissionManager,
-        askUserQuestionManager: AskUserQuestionManager,
-        planApprovalManager: PlanApprovalManager
+        agentRunManager: AgentRunManager
     ) : this(
         store = repository,
         aiBusyFlow = combineAiBusyFlow(
             agentRunStateStore = agentRunStateStore,
-            agentRunManager = agentRunManager,
-            toolPermissionManager = toolPermissionManager,
-            askUserQuestionManager = askUserQuestionManager,
-            planApprovalManager = planApprovalManager
+            agentRunManager = agentRunManager
         ),
         isForegroundFlow = observeProcessForeground(),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -143,12 +134,9 @@ class StarPromptCoordinator internal constructor(
 
         private fun combineAiBusyFlow(
             agentRunStateStore: AgentRunStateStore,
-            agentRunManager: AgentRunManager,
-            toolPermissionManager: ToolPermissionManager,
-            askUserQuestionManager: AskUserQuestionManager,
-            planApprovalManager: PlanApprovalManager
+            agentRunManager: AgentRunManager
         ): Flow<Boolean> {
-            val executionBusyFlow = combine(
+            return combine(
                 agentRunStateStore.states,
                 agentRunManager.agentStates,
                 agentRunManager.queuedRequests
@@ -156,16 +144,6 @@ class StarPromptCoordinator internal constructor(
                 runStates.values.any { it.running } ||
                     uiStates.values.any { it is AgentUIState.Loading || it is AgentUIState.Streaming } ||
                     queues.values.any { it.isNotEmpty() }
-            }
-            val interactionBusyFlow = combine(
-                toolPermissionManager.awaitingSessionIds,
-                askUserQuestionManager.pendingQuestion,
-                planApprovalManager.pendingApproval
-            ) { awaiting, question, plan ->
-                awaiting.isNotEmpty() || question != null || plan != null
-            }
-            return combine(executionBusyFlow, interactionBusyFlow) { execBusy, interBusy ->
-                execBusy || interBusy
             }.distinctUntilChanged()
         }
     }

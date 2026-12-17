@@ -1,7 +1,6 @@
 package com.aicode.feature.plugin.runtime
 
 import com.aicode.core.util.FileLogger
-import com.aicode.feature.agent.domain.provider.AgentHttpRequestContext
 import com.aicode.feature.agent.domain.session.SessionUseCase
 import com.aicode.feature.agent.domain.tool.ToolResult
 import com.aicode.feature.plugin.data.PluginChatDisplayGrant
@@ -740,8 +739,7 @@ class PluginHookDispatcher @Inject constructor(
         url: String,
         method: String,
         headers: Map<String, String>,
-        body: String,
-        context: AgentHttpRequestContext? = null
+        body: String
     ): HttpRequestHookResult {
         val targets = hooksFor(PluginHookEvents.AGENT_HTTP_BEFORE, PluginHookModes.TRANSFORM)
         if (targets.isEmpty()) return HttpRequestHookResult()
@@ -760,12 +758,12 @@ class PluginHookDispatcher @Inject constructor(
             }
             if (!isActiveHook(hook, PluginHookModes.TRANSFORM)) continue
             val payload = buildJsonObject {
-                put("runId", context?.runId?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("sessionId", context?.sessionId?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("scope", context?.scope?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("agentName", context?.agentName?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("mode", context?.mode?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("requestId", context?.requestId?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("runId", JsonNull)
+                put("sessionId", JsonNull)
+                put("scope", JsonNull)
+                put("agentName", JsonNull)
+                put("mode", JsonNull)
+                put("requestId", JsonNull)
                 put("url", currentUrl)
                 put("method", method)
                 put(

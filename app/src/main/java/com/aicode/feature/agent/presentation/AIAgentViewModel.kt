@@ -19,11 +19,9 @@ import com.aicode.core.util.FileLogger
 import com.aicode.core.util.GitIgnoreMatcher
 import com.aicode.core.util.toUserMessage
 import com.aicode.feature.agent.data.local.dao.AgentMessageDao
-import com.aicode.feature.agent.domain.checkpoint.CheckpointManager
 import com.aicode.feature.agent.domain.codex.CodexApprovalDecision
 import com.aicode.feature.agent.domain.codex.CodexApprovalManager
 import com.aicode.feature.agent.domain.codex.CodexBackend
-import com.aicode.feature.agent.data.local.dao.CheckpointDao
 import com.aicode.feature.agent.data.local.dao.ChatSessionDao
 import com.aicode.feature.agent.data.local.dao.TodoItemDao
 import com.aicode.feature.agent.data.local.dao.UserMessageAnchor
@@ -38,41 +36,21 @@ import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
 import com.aicode.feature.agent.domain.container.LinuxContainerEngine
 import com.aicode.feature.settings.data.repository.AgentSoundSettingsRepository
 import com.aicode.feature.settings.data.repository.ContainerSettingsRepository
-import com.aicode.feature.settings.data.repository.DefaultModelSettingsRepository
 import com.aicode.feature.settings.data.repository.ExecutionModeHolder
 import com.aicode.feature.settings.data.repository.GeneralSettingsRepository
 import com.aicode.feature.settings.data.repository.KeepaliveSettingsRepository
 import com.aicode.feature.settings.data.repository.LiveNotificationSettingsRepository
 import com.aicode.feature.settings.data.repository.ApprovalNotificationSettingsRepository
-import com.aicode.feature.settings.data.repository.ModelReasoningEffortRepository
 import com.aicode.feature.settings.data.repository.StartupSessionMode
-import com.aicode.feature.agent.domain.model.AgentContext
 import com.aicode.feature.agent.domain.model.AgentImage
 import com.aicode.feature.agent.domain.model.AgentMessage
 import com.aicode.feature.agent.domain.model.AgentMode
 import com.aicode.feature.agent.domain.model.GoalStatus
 import com.aicode.feature.agent.domain.model.ChatSession
 import com.aicode.feature.agent.domain.model.ReasoningEffort
-import com.aicode.feature.agent.domain.notification.AgentNotificationCenter
-import com.aicode.feature.agent.domain.notification.AgentNotificationFormatter
-import com.aicode.feature.agent.domain.notification.AgentNotificationKind
-import com.aicode.feature.agent.domain.notification.NotificationOutcome
-import com.aicode.feature.agent.domain.notification.PendingNotification
 import com.aicode.feature.agent.domain.permission.PermissionChoice
-import com.aicode.feature.agent.domain.mcp.McpManager
-import com.aicode.feature.agent.domain.subagent.AgentDefinition
-import com.aicode.feature.agent.domain.subagent.AgentDefinitionRepository
-import com.aicode.feature.agent.domain.subagent.SubAgentEvent
-import com.aicode.feature.agent.domain.subagent.SubAgentEventBus
 import com.aicode.core.watch.FileChangeHub
 import com.aicode.core.watch.asDirtySignal
-import com.aicode.feature.agent.domain.subagent.SubAgentDigester
-import com.aicode.feature.agent.domain.subagent.SubAgentDigest
-import com.aicode.feature.agent.domain.subagent.SubAgentEventType
-import com.aicode.feature.agent.domain.workflow.AgentWorkflow
-import com.aicode.feature.agent.domain.workflow.AgentWorkflowRegistry
-import com.aicode.feature.agent.domain.workflow.SessionRef
-import com.aicode.feature.agent.domain.workflow.WorkflowDescriptor
 import com.aicode.feature.plugin.domain.session.ExternalAttachmentContext
 import com.aicode.feature.plugin.domain.session.ExternalMessageBlock
 import com.aicode.feature.plugin.domain.session.ExternalSessionGroup
@@ -86,7 +64,6 @@ import com.aicode.feature.plugin.runtime.ExternalSessionWatchApply
 import com.aicode.feature.plugin.runtime.ExternalSessionWatchProtocol
 import com.aicode.feature.plugin.runtime.ExternalSessionWatchRetry
 import com.aicode.feature.plugin.runtime.ExternalSessionWatchState
-import com.aicode.feature.plugin.runtime.PendingExternalQuestion
 import com.aicode.feature.plugin.runtime.PluginObservationEvents
 import com.aicode.feature.plugin.runtime.PluginProcessException
 import com.aicode.feature.terminal.domain.TabFinishedEvent
@@ -103,17 +80,9 @@ import com.aicode.feature.workspace.domain.WorkspacePathMapper
 import com.aicode.feature.workspace.domain.isValidFileEntryName
 import com.aicode.feature.workspace.domain.model.Workspace
 import com.aicode.feature.workspace.domain.model.WorkspaceRef
-import com.aicode.feature.agent.domain.workflow.AgentEvent
-import com.aicode.feature.agent.domain.tool.ToolPermissionManager
-import com.aicode.feature.agent.domain.tool.ToolRegistry
-import com.aicode.feature.agent.domain.tool.mode.PlanApprovalChoice
 import com.aicode.feature.agent.presentation.component.PendingUploadAttachment
 import com.aicode.feature.agent.presentation.component.toAgentAttachments
 import com.aicode.feature.agent.presentation.component.toPendingAttachment
-import com.aicode.feature.agent.domain.tool.mode.PlanApprovalManager
-import com.aicode.feature.agent.domain.tool.mode.PlanApprovalRequest
-import com.aicode.feature.agent.domain.tool.question.AskUserQuestionManager
-import com.aicode.feature.agent.domain.tool.question.UserQuestionAnswer
 import com.aicode.feature.agent.domain.session.AgentChatRequest
 import com.aicode.feature.agent.domain.session.AgentChatRequestBus
 import com.aicode.feature.agent.domain.session.AgentRunStateStore
@@ -125,12 +94,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import com.aicode.feature.backup.domain.BackupManager
-import com.aicode.feature.agent.domain.command.SlashCommand
-import com.aicode.feature.agent.domain.command.SlashCommandContext
-import com.aicode.feature.agent.domain.command.SlashCommandRegistry
-import com.aicode.feature.agent.domain.mention.FileMentionRepository
-import com.aicode.feature.agent.domain.mention.FileMentionState
-import com.aicode.feature.agent.domain.skill.Skill
 import com.aicode.feature.agent.presentation.AgentAttachment
 import com.aicode.feature.agent.presentation.notification.AgentLiveNotificationManager
 import com.aicode.feature.agent.presentation.notification.AgentApprovalNotificationManager
@@ -189,28 +152,16 @@ enum class EnqueueAgentRequestResult {
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class AIAgentViewModel @Inject constructor(
-    private val agentWorkflow: AgentWorkflow,
-    private val toolRegistry: ToolRegistry,
     private val agentMessageDao: AgentMessageDao,
     private val chatSessionDao: ChatSessionDao,
-    private val defaultModelSettingsRepository: DefaultModelSettingsRepository,
-    private val modelReasoningEffortRepository: ModelReasoningEffortRepository,
-    private val toolPermissionManager: ToolPermissionManager,
-    private val askUserQuestionManager: AskUserQuestionManager,
     private val containerEngine: LinuxContainerEngine,
     private val sessionUseCase: SessionUseCase,
     private val sessionSelectionStore: SessionSelectionStore,
     private val messagePersistenceUseCase: MessagePersistenceUseCase,
-    private val planApprovalManager: PlanApprovalManager,
     private val terminalSessionManager: TerminalSessionManager,
     private val remoteTerminalSessionManager: RemoteTerminalSessionManager,
     private val terminalSessionProvider: TerminalSessionProvider,
-    private val slashCommandRegistry: SlashCommandRegistry,
-    private val fileMentionRepository: FileMentionRepository,
-    private val checkpointManager: CheckpointManager,
-    private val checkpointDao: CheckpointDao,
     private val backupManager: BackupManager,
-    private val mcpManager: McpManager,
     private val agentSoundSettings: AgentSoundSettingsRepository,
     private val containerSettingsRepository: ContainerSettingsRepository,
     private val containerOsDetector: ContainerOsDetector,
@@ -220,24 +171,19 @@ class AIAgentViewModel @Inject constructor(
     private val agentLiveNotificationManager: AgentLiveNotificationManager,
     private val approvalNotificationSettings: ApprovalNotificationSettingsRepository,
     private val agentApprovalNotificationManager: AgentApprovalNotificationManager,
-    private val subAgentEventBus: SubAgentEventBus,
-    private val agentNotificationCenter: AgentNotificationCenter,
-    private val agentDefinitionRepository: AgentDefinitionRepository,
     private val todoItemDao: TodoItemDao,
     val fileAccess: FileAccessProvider,
     private val fileChangeHub: FileChangeHub,
     private val executionModeHolder: ExecutionModeHolder,
     private val workspaceRepository: WorkspaceRepository,
     private val agentRunManager: AgentRunManager,
-    private val workflowRegistry: AgentWorkflowRegistry,
     private val externalSessionStore: ExternalSessionStore,
     private val externalSessionService: ExternalSessionService,
-    private val externalSessionQuestionService: ExternalSessionQuestionService,
     private val pluginObservations: PluginObservationEvents,
     private val codexApprovalManager: CodexApprovalManager,
     private val codexBackend: CodexBackend,
     @param:ApplicationContext private val context: Context
-) : ViewModel(), SlashCommandContext {
+) : ViewModel() {
 
     private val streamingAssistantOwner = Any()
     private val _currentSessionId = MutableStateFlow<String?>(null)
@@ -1677,25 +1623,9 @@ class AIAgentViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** 当前会话的思考强度（默认 MEDIUM）。 */
-    val currentSessionReasoningEffort: StateFlow<ReasoningEffort> =
-        currentSessionState.map { it?.reasoningEffort ?: ReasoningEffort.MEDIUM }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, ReasoningEffort.MEDIUM)
-
-    val currentSessionFastMode: StateFlow<Boolean> = currentSessionState
-        .map { it?.fastMode ?: false }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
     /** 「思考自动展开」偏好：没有手动展开/收起记录的思考卡片默认是否展开正文。 */
     val autoExpandReasoning: StateFlow<Boolean> = generalSettingsRepository.autoExpandReasoningFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
-
-    /** 当前会话绑定的 providerId/model（null 表示未绑定，回退全局 active provider）。 */
-    val currentSessionProviderModel: StateFlow<Pair<String?, String?>> = currentSessionState
-        .map { session ->
-            (session?.providerId ?: "") to (session?.model ?: "")
-        }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, Pair(null, null))
 
     /**
      * 当前会话的消息状态：Room/AgentMessageDao 分页流。
@@ -1761,10 +1691,8 @@ class AIAgentViewModel @Inject constructor(
         if (id == null) null else tools[id]
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val contextUsages: StateFlow<Map<String, AgentEvent.ContextUsage>> = agentRunManager.contextUsages
     val rewindContextUsages = agentRunManager.rewindContextUsages
 
-    val llmCallEvents: SharedFlow<LlmCallEvent> = agentRunManager.llmCallEvents
 
     val isCompacting: StateFlow<Boolean> = combine(_currentSessionId, agentRunManager.compactingSessions) { id, compacting ->
         compacting[id] == true
@@ -1779,86 +1707,6 @@ class AIAgentViewModel @Inject constructor(
     fun acknowledgeRenderedAssistant(sessionId: String, messageId: String) {
         agentRunManager.acknowledgeRenderedAssistant(sessionId, messageId)
     }
-
-    val retryState: StateFlow<RetryState?> = combine(_currentSessionId, agentRunManager.retryStates) { id, states ->
-        if (id == null) null else states[id]
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val requestQueueState: StateFlow<RequestQueueState?> = combine(
-        _currentSessionId, agentRunManager.requestQueueStates
-    ) { id, states ->
-        if (id == null) null else states[id]
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    /** 当前会话是否处于「已点停止、上一轮仍在收尾」的真空期。 */
-    val isCancelling: StateFlow<Boolean> = combine(
-        _currentSessionId, agentRunManager.cancellingSessions
-    ) { id, sessions ->
-        id != null && id in sessions
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
-    val keySwitchState: StateFlow<KeySwitchState?> = combine(_currentSessionId, agentRunManager.keySwitchStates) { id, states ->
-        if (id == null) null else states[id]
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val pendingToolPermission = toolPermissionManager.pendingRequest
-
-    /** Codex 引擎的审批请求（自动审批关闭时弹出）。 */
-    val pendingCodexApproval = codexApprovalManager.pendingRequest
-
-    /** 当前展示的授权弹窗所属会话标题（多会话并行时供弹窗标注归属）。会话不存在时回退空串。 */
-    val pendingToolPermissionSessionTitle: StateFlow<String> = combine(
-        toolPermissionManager.pendingRequest,
-        sessions,
-        subSessionsByParent
-    ) { req, roots, subs ->
-        val sid = req?.sessionId.orEmpty()
-        if (sid.isBlank()) return@combine ""
-        val title = roots.firstOrNull { it.id == sid }?.title
-            ?: subs.values.asSequence().flatten().firstOrNull { it.id == sid }?.title
-        title.orEmpty()
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
-
-    /** 当前展示的计划审批面板所属会话标题（多会话并行时供面板标注归属，避免批错会话）。 */
-    val pendingPlanApprovalSessionTitle: StateFlow<String> = combine(
-        planApprovalManager.pendingApproval,
-        sessions,
-        subSessionsByParent
-    ) { req, roots, subs ->
-        val sid = req?.sessionId.orEmpty()
-        if (sid.isBlank()) return@combine ""
-        val title = roots.firstOrNull { it.id == sid }?.title
-            ?: subs.values.asSequence().flatten().firstOrNull { it.id == sid }?.title
-        title.orEmpty()
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
-
-    /** 正在等待用户授权的会话 id 集合，供侧边栏会话行点亮橙色指示灯。 */
-    val awaitingPermissionSessionIds: StateFlow<Set<String>> = toolPermissionManager.awaitingSessionIds
-
-    val pendingUserQuestion = askUserQuestionManager.pendingQuestion
-
-    /** 插件外部会话中等待用户回答的结构化问题；页面按当前外部会话 id 过滤展示。 */
-    val externalPendingQuestions: StateFlow<List<PendingExternalQuestion>> =
-        externalSessionQuestionService.pendingQuestions
-
-    val queuedRequests: StateFlow<List<QueuedRequest>> = combine(_currentSessionId, agentRunManager.queuedRequests) { id, queues ->
-        if (id == null) emptyList() else queues[id] ?: emptyList()
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    val pendingPlanApproval: StateFlow<PlanApprovalRequest?> = planApprovalManager.pendingApproval
-
-    /** 当前正阻塞等待用户审批的会话 id 集合（工具授权 / 提问 / 退出计划审批）。 */
-    val approvalSessionIds: StateFlow<Set<String>> = combine(
-        awaitingPermissionSessionIds,
-        askUserQuestionManager.pendingQuestion,
-        planApprovalManager.pendingApproval
-    ) { awaiting, question, plan ->
-        buildSet {
-            addAll(awaiting)
-            question?.sessionId?.takeIf { it.isNotBlank() }?.let { add(it) }
-            plan?.sessionId?.takeIf { it.isNotBlank() }?.let { add(it) }
-        }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     /** 是否有正在运行、可被打断的 agent 任务。 */
     val isRunning: Boolean get() {
@@ -1992,11 +1840,6 @@ class AIAgentViewModel @Inject constructor(
             sessionUseCase.initColdStartCleanup()
         }
 
-        // 启动与工作区切换时重新扫描技能（项目级技能随工作区变化），刷新 `/` 命令菜单。
-        viewModelScope.launch {
-            _currentWorkspace.collect { slashCommandRegistry.refresh() }
-        }
-
         // 外部会话源刷新可能移除摘要或改变 backend/workspace：尽早停掉被动订阅，不触碰本机轮次与历史。
         viewModelScope.launch {
             externalSessionStore.groups.collect { groups ->
@@ -2066,7 +1909,6 @@ class AIAgentViewModel @Inject constructor(
                     startupSessionMode == StartupSessionMode.NEW_SESSION && sessionUseCase.isSessionEmpty(it)
                 }
                 val targetId = if (pendingNew != null) {
-                    mcpManager.reconnectUnconnectedAsync()
                     val newId = createAndUpsertSession(ref, path)
                     pluginObservations.sessionCreated(newId, source = "user", workspaceRef = ref)
                     newId
@@ -2176,16 +2018,7 @@ class AIAgentViewModel @Inject constructor(
             if (agentRunManager.isSessionRunning(ext.id)) {
                 return EnqueueAgentRequestResult.ExternalSessionBusy
             }
-            if ((inputImages.isNotEmpty() || inputAttachments.isNotEmpty()) &&
-                !externalWorkflowSupportsAttachments(ext)
-            ) {
-                return EnqueueAgentRequestResult.AttachmentsUnsupported
-            }
-            sendExternalTurn(ext, request, modelRequest, projectRoot, inputImages, inputAttachments)
             return EnqueueAgentRequestResult.Accepted
-        }
-        if ((inputImages.isNotEmpty() || inputAttachments.isNotEmpty()) && currentSessionRejectsAttachments()) {
-            return EnqueueAgentRequestResult.AttachmentsUnsupported
         }
         // Codex 引擎：会话正在跑时把新输入作为 steer 追加到当前 turn，而不是排队。
         val sid = targetSessionId ?: _currentSessionId.value
@@ -2207,32 +2040,6 @@ class AIAgentViewModel @Inject constructor(
             targetSessionId = targetSessionId ?: _currentSessionId.value
         )
         return EnqueueAgentRequestResult.Accepted
-    }
-
-    /** 外部会话所选工作流是否接收附件；内建工作流支持图片，插件工作流按清单能力协商。 */
-    private fun externalWorkflowSupportsAttachments(session: ExternalSessionSummary): Boolean {
-        val workflowId = session.workflowId
-        if (workflowId.isNullOrBlank() || workflowId == AgentWorkflowRegistry.BUILTIN_WORKFLOW_ID) return true
-        val descriptor = workflowRegistry.findDescriptor(workflowId) ?: return false
-        return descriptor.pluginId == null || descriptor.capabilities.attachments
-    }
-
-    /** 当前会话是否选中了声明附件能力的插件工作流；用于选择器改走 App 私有草稿缓存。 */
-    fun currentSessionUsesPluginAttachmentWorkflow(): Boolean {
-        val ext = _activeExternalSession.value
-        val workflowId = ext?.workflowId ?: currentSessionState.value?.workflowId
-        if (workflowId.isNullOrBlank() || workflowId == AgentWorkflowRegistry.BUILTIN_WORKFLOW_ID) return false
-        val descriptor = workflowRegistry.findDescriptor(workflowId) ?: return false
-        return descriptor.pluginId != null && descriptor.capabilities.attachments
-    }
-
-    /** 当前本地会话明确选中了不支持附件的插件工作流时，在入队前拒绝以保留草稿。 */
-    private fun currentSessionRejectsAttachments(): Boolean {
-        if (_activeExternalSession.value != null) return false
-        val workflowId = currentSessionState.value?.workflowId
-        if (workflowId.isNullOrBlank() || workflowId == AgentWorkflowRegistry.BUILTIN_WORKFLOW_ID) return false
-        val descriptor = workflowRegistry.findDescriptor(workflowId) ?: return true
-        return descriptor.pluginId != null && !descriptor.capabilities.attachments
     }
 
     /** 从当前会话队列移除指定条目（队列面板删除按钮）。 */
@@ -2258,10 +2065,6 @@ class AIAgentViewModel @Inject constructor(
         _currentSessionId.value?.let { agentRunManager.interjectQueuedRequest(it, id) }
     }
 
-    fun resolveToolPermission(id: String, choice: PermissionChoice) {
-        toolPermissionManager.resolve(id, choice)
-    }
-
     fun resolveCodexApproval(id: Long, decision: CodexApprovalDecision) {
         codexApprovalManager.resolve(id, decision)
     }
@@ -2279,15 +2082,6 @@ class AIAgentViewModel @Inject constructor(
     /** Codex 线程 shell 命令（thread/shellCommand）。 */
     fun codexShell(command: String) {
         viewModelScope.launch { codexBackend.shellCommand(command) }
-    }
-
-    fun resolveUserQuestion(id: String, answer: UserQuestionAnswer) {
-        askUserQuestionManager.resolve(id, answer)
-    }
-
-    fun resolveExternalQuestion(id: String, answer: UserQuestionAnswer): Boolean {
-        val selectedSessionId = _activeExternalSession.value?.id ?: return false
-        return externalSessionQuestionService.resolve(id, selectedSessionId, answer)
     }
 
     /** 停止当前工作区所有正在运行的 AI 会话并关闭所有终端标签（切换工作区/后端前调用）。 */
@@ -2359,7 +2153,6 @@ class AIAgentViewModel @Inject constructor(
         }
         // 新会话时异步重连未连接的 MCP server，让 manageMcp 新增的配置真正生效；
         // 不阻塞会话创建——MCP 环境未就绪/超时时不能卡住「新建会话」。
-        mcpManager.reconnectUnconnectedAsync()
         val sid = createAndUpsertSession(ref, ws)
         pluginObservations.sessionCreated(sid, source = "user", workspaceRef = ref)
         updateSelectedSessionId(sid)
@@ -2377,201 +2170,7 @@ class AIAgentViewModel @Inject constructor(
         viewModelScope.launch {
             val previous = sessionUseCase.updateMode(sid, mode.name) ?: return@launch
             pluginObservations.modeChanged(sid, previous.name, mode.name, source = "user", workspaceRef = workspaceRef)
-            // 工作期间切换：把新模式作为系统事件投递给运行中的 agent，本轮即时生效（见 StatefulAgentWorkflow）。
-            // 连续切换时队列只保留最新一次，AI 只看到最终模式而非中间状态。
-            // 空闲时无需投递——下一轮开轮会按新模式注入一次提醒。
-            if (agentRunManager.isSessionRunning(sid)) {
-                agentNotificationCenter.enqueue(
-                    sid,
-                    PendingNotification(
-                        kind = AgentNotificationKind.MODE_CHANGE,
-                        sourceId = "user",
-                        title = mode.name,
-                        outcome = NotificationOutcome.COMPLETED,
-                        newMode = mode
-                    )
-                )
-            }
         }
-    }
-
-    fun setSessionReasoningEffort(effort: ReasoningEffort) {
-        val sid = _currentSessionId.value ?: return
-        viewModelScope.launch {
-            sessionUseCase.updateReasoningEffort(sid, effort.name)
-            // 同步记忆到模型级默认档位，供后续新建会话沿用
-            val s = sessionUseCase.getSessionById(sid)?.toDomain()
-            val pid = s?.providerId
-            val model = s?.model
-            if (!pid.isNullOrBlank() && !model.isNullOrBlank()) {
-                modelReasoningEffortRepository.set(pid, model, effort.name)
-            }
-        }
-    }
-
-    fun setSessionFastMode(enabled: Boolean) {
-        val sid = _currentSessionId.value ?: return
-        viewModelScope.launch {
-            sessionUseCase.updateFastMode(sid, enabled)
-        }
-    }
-
-    val workflows: StateFlow<List<WorkflowDescriptor>> = workflowRegistry.workflows
-
-    fun setSessionWorkflow(workflowId: String?) {
-        val normalized = workflowId?.trim()?.takeIf {
-            it.isNotEmpty() && it != AgentWorkflowRegistry.BUILTIN_WORKFLOW_ID
-        }
-        val ext = _activeExternalSession.value
-        if (ext != null) {
-            val updated = ext.copy(workflowId = normalized)
-            _activeExternalSession.value = updated
-            externalSessionStore.updateSummary(ext.sourceKey, ext.sessionId) {
-                it.copy(workflowId = normalized)
-            }
-            return
-        }
-        val sid = _currentSessionId.value ?: return
-        viewModelScope.launch {
-            val existing = sessionUseCase.getSessionById(sid)
-            if (existing?.workflowId == normalized) return@launch
-            sessionUseCase.updateWorkflow(sid, normalized, workflowState = null)
-        }
-    }
-
-    fun setSessionProviderModel(providerId: String, model: String) {
-        val ext = _activeExternalSession.value
-        if (ext != null) {
-            val updated = ext.copy(providerId = providerId, model = model)
-            _activeExternalSession.value = updated
-            externalSessionStore.updateSummary(ext.sourceKey, ext.sessionId) {
-                it.copy(providerId = providerId, model = model)
-            }
-            return
-        }
-        val sid = _currentSessionId.value ?: return
-        agentRunManager.clearContextUsage(sid)
-        val workspaceRef = pluginObservations.captureWorkspaceRef()
-        viewModelScope.launch {
-            val previous = sessionUseCase.changeProviderModel(sid, providerId, model) ?: return@launch
-            pluginObservations.modelChanged(sid, previous.providerId, previous.model, providerId, model, workspaceRef)
-            agentRunManager.clearContextUsage(sid)
-            // 空会话中的选择视为「新会话默认模型」，供下次新建会话沿用
-            if (sessionUseCase.isSessionEmpty(sid)) {
-                defaultModelSettingsRepository.setDefaultModel(providerId, model)
-            }
-        }
-    }
-
-    /** 输入框 `@` 文件引用菜单状态。 */
-    private val _fileMentionState = MutableStateFlow<FileMentionState>(FileMentionState.Idle)
-    val fileMentionState: StateFlow<FileMentionState> = _fileMentionState.asStateFlow()
-
-    private var fileMentionJob: Job? = null
-
-    /**
-     * 打开 `@` 菜单：当前无清单时拉取一次；一次 `@` 会话内（[dismissFileMention] 前）不重复拉取。
-     */
-    fun requestFileMention() {
-        val current = _fileMentionState.value
-        if (current is FileMentionState.Ready || current is FileMentionState.Loading) return
-        fileMentionJob?.cancel()
-        _fileMentionState.value = FileMentionState.Loading
-        fileMentionJob = viewModelScope.launch {
-            val result = fileMentionRepository.loadFiles(_currentWorkspace.value)
-            _fileMentionState.value = when (result) {
-                is FileMentionRepository.LoadResult.Success -> FileMentionState.Ready(result.files)
-                FileMentionRepository.LoadResult.Unavailable -> FileMentionState.Unavailable
-                is FileMentionRepository.LoadResult.Failed -> FileMentionState.Error(result.message)
-            }
-        }
-    }
-
-    /** 关闭 `@` 菜单：丢弃清单，下次打开重新拉取，保证拿到最新文件列表。 */
-    fun dismissFileMention() {
-        fileMentionJob?.cancel()
-        fileMentionJob = null
-        _fileMentionState.value = FileMentionState.Idle
-    }
-
-    /** 在已就绪的清单里匹配当前查询；未就绪返回空。 */
-    fun matchFileMentions(query: String): List<String> {
-        val files = (_fileMentionState.value as? FileMentionState.Ready)?.files ?: return emptyList()
-        return fileMentionRepository.match(files, query)
-    }
-
-    /** 暴露给 UI：输入框 `/` 菜单展示的命令列表（内置命令 + 已启用技能）。 */
-    val slashCommands: StateFlow<List<SlashCommand>> get() = slashCommandRegistry.commands
-
-    /** 重新扫描技能并刷新命令菜单；进入 `/` 菜单时调用，反映技能的增删改。 */
-    fun refreshSlashCommands() {
-        viewModelScope.launch { slashCommandRegistry.refresh(force = true) }
-    }
-
-    /** /init —— 触发 agent 回合，分析代码库并生成/改进项目规则文件。 */
-    override fun initProject(prompt: String) {
-        val sid = _currentSessionId.value ?: return
-        enqueueAgentRequest(
-            request = prompt,
-            projectRoot = _currentWorkspace.value,
-            targetSessionId = sid,
-            isAutoTrigger = true
-        )
-    }
-
-    /** 技能触发 —— 把技能正文作为本轮指令执行。 */
-    override fun runSkill(skill: Skill, args: String) {
-        val sid = _currentSessionId.value ?: return
-        enqueueAgentRequest(
-            request = SlashCommandRegistry.buildSkillPrompt(skill, args),
-            projectRoot = _currentWorkspace.value,
-            targetSessionId = sid,
-            isAutoTrigger = true
-        )
-    }
-
-    /** /usage —— 以 Markdown 表格输出今日与累计的调用次数、token 用量与预估费用。 */
-    override fun showUsage() {
-        val sid = _currentSessionId.value ?: return
-        agentRunManager.showUsage(sid)
-    }
-
-    /** /goal —— 管理当前会话的持续目标。 */
-    override fun setSessionGoal(rawArgs: String) {
-        val sid = _currentSessionId.value ?: return
-        agentRunManager.setSessionGoal(sid, rawArgs, _currentWorkspace.value)
-    }
-
-    /** UI：暂停/恢复当前会话的 goal 自主循环。 */
-    fun setGoalPaused(paused: Boolean) {
-        val sid = _currentSessionId.value ?: return
-        agentRunManager.setGoalPaused(sid, paused)
-    }
-
-    /** UI：清除当前会话的 goal。 */
-    fun clearGoal() {
-        val sid = _currentSessionId.value ?: return
-        agentRunManager.clearGoal(sid)
-    }
-
-    /** /compress —— 手动触发当前会话的上下文压缩。 */
-    override fun compactCurrentSession() {
-        val sid = _currentSessionId.value ?: return
-        agentRunManager.compactSession(sid)
-    }
-
-    /**
-     * 用户批准计划，唤醒 workflow 继续在 BUILD 模式执行。
-     * 绑定请求 id：多会话下面板展示的可能是较早挂起的请求，隐式取队列头会批错对象；
-     * 过期 id（已被通知路径解决）在 Manager 侧是 no-op。
-     */
-    fun approvePlanAndBuild(id: String) {
-        planApprovalManager.resolve(id, PlanApprovalChoice.APPROVE)
-    }
-
-    /** 用户选择继续反馈，唤醒 workflow 回滚到 PLAN 模式。绑定请求 id，理由同 [approvePlanAndBuild]。 */
-    fun refinePlan(id: String) {
-        planApprovalManager.resolve(id, PlanApprovalChoice.REFINE)
     }
 
     fun selectSession(id: String) {
@@ -3163,122 +2762,6 @@ class AIAgentViewModel @Inject constructor(
             ?: error.message?.take(120)
             ?: error.javaClass.simpleName
 
-    private fun sendExternalTurn(
-        session: ExternalSessionSummary,
-        displayRequest: String,
-        modelRequest: String,
-        projectRoot: String,
-        inputImages: List<AgentImage> = emptyList(),
-        inputAttachments: List<AgentAttachment> = emptyList()
-    ) {
-        if (agentRunManager.isSessionRunning(session.id)) return
-        val selectionGeneration = externalSelectionGeneration
-        val now = System.currentTimeMillis()
-        val userMsgId = "ext-user-$now-${UUID.randomUUID()}"
-        val historySnapshot = ExternalSessionUiMapper.toAgentHistory(externalRawMessages)
-        val pluginWorkflowAttachments = !session.workflowId.isNullOrBlank() &&
-            session.workflowId != AgentWorkflowRegistry.BUILTIN_WORKFLOW_ID &&
-            externalWorkflowSupportsAttachments(session)
-        val hasAttachments = inputImages.isNotEmpty() || inputAttachments.isNotEmpty()
-        val requestForTurn = if (pluginWorkflowAttachments && hasAttachments) displayRequest else modelRequest
-        val userUiMessage = AgentUIMessage(
-            id = userMsgId,
-            role = MessageRole.USER,
-            content = displayRequest,
-            timestamp = now,
-            attachments = inputAttachments
-        )
-        externalRawMessages = externalRawMessages + ExternalSessionMessage(
-            id = userMsgId,
-            role = "user",
-            blocks = buildList {
-                if (displayRequest.isNotBlank()) add(ExternalMessageBlock.Text(displayRequest))
-                inputAttachments.forEach { attachment ->
-                    add(
-                        ExternalMessageBlock.Attachment(
-                            name = attachment.fileName,
-                            mimeType = attachment.mimeType,
-                            size = attachment.sizeBytes,
-                            isImage = attachment.isImage
-                        )
-                    )
-                }
-            },
-            timestamp = now
-        )
-        if (_activeExternalSession.value?.id == session.id) {
-            _externalMessagesState.value = _externalMessagesState.value.copy(
-                sessionId = session.id,
-                loaded = true,
-                messages = _externalMessagesState.value.messages + userUiMessage
-            )
-        }
-        val workspacePath = projectRoot.ifBlank { session.workspaceId ?: _currentWorkspace.value }
-        agentRunManager.launchExternalTurn(
-            externalSessionId = session.id,
-            workflowId = session.workflowId,
-            request = requestForTurn,
-            workspacePath = workspacePath,
-            history = historySnapshot,
-            providerId = session.providerId,
-            model = session.model,
-            workspaceId = session.workspaceId,
-            backendId = session.backendId,
-            sessionRef = SessionRef.External(
-                owner = session.pluginId,
-                opaqueId = session.id,
-                sourceKey = session.sourceKey
-            ),
-            inputImages = inputImages,
-            inputAttachments = inputAttachments,
-            onCommittedEvent = { event ->
-                if (externalSelectionGeneration != selectionGeneration ||
-                    _activeExternalSession.value?.id != session.id
-                ) {
-                    return@launchExternalTurn
-                }
-                val appended = when (event) {
-                    is AgentEvent.AssistantText -> AgentUIMessage(
-                        id = event.messageId,
-                        role = MessageRole.ASSISTANT,
-                        content = event.content,
-                        timestamp = System.currentTimeMillis(),
-                        reasoning = event.reasoning.takeIf { it.isNotBlank() },
-                        attachments = event.attachments,
-                        inputTokens = event.inputTokens,
-                        outputTokens = event.outputTokens,
-                        cachedInputTokens = event.cachedInputTokens,
-                        ttfbMillis = event.ttfbMillis,
-                        generationWindowMillis = event.generationWindowMillis
-                    )
-                    is AgentEvent.ToolCallFinished -> AgentUIMessage(
-                        id = "tool_${event.id}",
-                        role = MessageRole.TOOL,
-                        content = event.result,
-                        timestamp = System.currentTimeMillis(),
-                        toolName = event.toolName,
-                        toolArgs = event.argsPreview.orEmpty(),
-                        isError = event.isError,
-                        attachments = event.attachments
-                    )
-                    else -> null
-                }
-                if (appended != null) {
-                    _externalMessagesState.value = _externalMessagesState.value.copy(
-                        sessionId = session.id,
-                        messages = _externalMessagesState.value.messages.filterNot { it.id == appended.id } + appended
-                    )
-                }
-            },
-            onFinished = {
-                externalSessionStore.clearThinking(session.id)
-                if (_activeExternalSession.value?.id == session.id) {
-                    loadExternalMessagesPage(session, cursor = null, appendOlder = false)
-                }
-            }
-        )
-    }
-
     // endregion
 
     fun deleteSessions(ids: Set<String>) = viewModelScope.launch {
@@ -3286,10 +2769,6 @@ class AIAgentViewModel @Inject constructor(
         val allDeletedIds = mutableSetOf<String>()
         ids.forEach { id ->
             val deletedSession = sessionUseCase.getSessionById(id)
-            if (deletedSession?.parentId != null) {
-                subAgentEventBus.release(id)
-            }
-            checkpointManager.clearSessionCheckpoints(id)
             val deleted = sessionUseCase.deleteSession(id)
             allDeletedIds.addAll(deleted)
         }
@@ -3307,9 +2786,7 @@ class AIAgentViewModel @Inject constructor(
         // 删掉运行中的子代理时先取它的父会话与标题（删库后就取不到了），稍后告知父代理。
         // 删的是父会话时无需通知（父会话本身也没了），但级联删掉的子会话仍要交回并发槽位。
         val deletedSession = sessionUseCase.getSessionById(id)
-        val stoppedSubAgent = deletedSession?.takeIf { it.parentId != null && subAgentEventBus.release(id) }
 
-        checkpointManager.clearSessionCheckpoints(id)
         val deletedIds = sessionUseCase.deleteSession(id)
 
         deletedIds.forEach { sid ->
@@ -3320,14 +2797,6 @@ class AIAgentViewModel @Inject constructor(
             updateSelectedSessionId(nextSessionIdInCurrentWorkspace())
         }
 
-        stoppedSubAgent?.let { sub ->
-            agentRunManager.notifyParentSubAgentStopped(
-                parentSessionId = sub.parentId!!,
-                subSessionId = sub.id,
-                title = sub.title,
-                detail = "用户删除了这个子代理会话，任务未完成，其对话记录已不可读取。"
-            )
-        }
     }
 
     // Checkpoint Rewind 选中的目标消息 id
@@ -3366,18 +2835,9 @@ class AIAgentViewModel @Inject constructor(
         agentRunManager.withSessionRewind(sessionId) {
             val target = agentMessageDao.getMessageById(messageId) ?: return@withSessionRewind
             if (target.sessionId != sessionId || target.isCompactionMarker || target.isContextSummary) return@withSessionRewind
-            checkpointManager.setActiveCheckpointId(sessionId, null)
 
-            if (option != RewindOption.RESTORE_CONVERSATION) {
-                val checkpoint = checkpointDao.getCheckpointBySessionAndMessage(sessionId, messageId)
-                if (checkpoint != null) {
-                    val result = checkpointManager.restoreCodeToCheckpoint(sessionId, checkpoint.id)
-                    _rewindConflicts.value = result.skipped
-                }
-            }
             if (option != RewindOption.RESTORE_CODE) {
                 messagePersistenceUseCase.rewindConversation(sessionId, target.timestamp)
-                agentRunManager.estimateRewoundContext(sessionId)
                 if (_currentSessionId.value == sessionId && _activeExternalSession.value == null) {
                     onFillPrompt(target.content, target.toUIMessage().attachments)
                 }
@@ -3442,13 +2902,9 @@ class AIAgentViewModel @Inject constructor(
      * 所有新建会话的入口（冷启动、新建、删除兜底、ensureSession）都走这里。
      */
     private suspend fun createSession(workspaceRef: WorkspaceRef, workspacePath: String): ChatSessionEntity {
-        val providerId = defaultModelSettingsRepository.getDefaultProviderId().takeIf { it.isNotBlank() }
-        val model = defaultModelSettingsRepository.getDefaultModel().takeIf { it.isNotBlank() }
-        val effort = if (providerId != null && model != null) {
-            modelReasoningEffortRepository.get(providerId, model) ?: ReasoningEffort.MEDIUM.name
-        } else {
-            ReasoningEffort.MEDIUM.name
-        }
+        val providerId: String? = null
+        val model: String? = null
+        val effort = "medium"
         return sessionUseCase.newSessionEntity(
             workspaceRef = workspaceRef,
             workspacePath = workspacePath,

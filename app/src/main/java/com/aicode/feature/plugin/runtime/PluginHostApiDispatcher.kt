@@ -42,19 +42,13 @@ class PluginHostApiDispatcher @Inject constructor(
     private val shizukuRunner: PluginShizukuRunner,
     private val tipManager: PluginTipManager,
     private val overlayManager: PluginOverlayManager,
-    private val chatService: PluginChatService,
-    private val modelService: PluginModelService,
-    private val providerService: PluginProviderService,
     private val secretStore: PluginSecretStore,
     private val systemService: PluginSystemService,
-    private val introspectionService: PluginIntrospectionService,
-    private val toolService: PluginToolService,
     private val permissionService: PluginPermissionService,
     private val httpService: PluginHttpService,
     private val portService: PluginPortService,
     private val workspaceHostService: PluginWorkspaceHostService,
     private val externalSessionHostService: ExternalSessionHostService,
-    private val externalSessionQuestionService: ExternalSessionQuestionService,
     private val workflowAttachmentRegistry: PluginWorkflowAttachmentRegistry
 ) {
     suspend fun dispatch(
@@ -155,41 +149,6 @@ class PluginHostApiDispatcher @Inject constructor(
             "terminal.write" -> terminalWrite(pluginId, params)
             "terminal.list" -> terminalRunner.list(pluginId)
 
-            "chat.listSessions" -> chatService.listSessions(pluginId, params)
-            "chat.createSession" -> chatService.createSession(pluginId, params)
-            "chat.listMessages" -> chatService.listMessages(pluginId, params)
-            "chat.sendMessage" -> chatService.sendMessage(pluginId, params)
-            "chat.setDraft" -> chatService.setDraft(pluginId, params)
-            "chat.stop" -> chatService.stop(pluginId, params)
-            "chat.openSession" -> chatService.openSession(pluginId, params)
-            "chat.getSession" -> chatService.getSession(pluginId, params)
-            "chat.renameSession" -> chatService.renameSession(pluginId, params)
-            "chat.pinSession" -> chatService.pinSession(pluginId, params)
-            "chat.deleteSession" -> chatService.deleteSession(pluginId, params)
-            "chat.getRunState" -> chatService.getRunState(pluginId, params)
-            "chat.waitForRun" -> chatService.waitForRun(pluginId, params)
-            "chat.listApprovals" -> chatService.listApprovals(pluginId, params)
-            "chat.resolveToolApproval" -> chatService.resolveToolApproval(pluginId, params)
-            "chat.resolveQuestion" -> chatService.resolveQuestion(pluginId, params)
-            "chat.resolvePlanApproval" -> chatService.resolvePlanApproval(pluginId, params)
-
-            "model.listProviders" -> modelService.listProviders(pluginId)
-            "model.listModels" -> modelService.listModels(pluginId, params)
-            "model.create" -> modelService.create(pluginId, params)
-            "model.close" -> modelService.close(pluginId, params)
-            "model.start" -> modelService.start(pluginId, params, modelOrigin)
-            "model.read" -> modelService.read(pluginId, params)
-            "model.cancel" -> modelService.cancel(pluginId, params)
-
-            "providers.register" -> providerService.register(pluginId, params)
-            "providers.unregister" -> providerService.unregister(pluginId, params)
-            "providers.setBaseUrl" -> providerService.setBaseUrl(pluginId, params)
-            "providers.listModels" -> providerService.listModels(pluginId, params)
-            "providers.addModel" -> providerService.addModel(pluginId, params)
-            "providers.deleteModel" -> providerService.deleteModel(pluginId, params)
-            "providers.setModelContext" -> providerService.setModelContext(pluginId, params)
-            "providers.setApiKey" -> providerService.setApiKey(pluginId, params)
-
             "clipboard.read" -> systemService.clipboardRead(pluginId)
             "clipboard.write" -> systemService.clipboardWrite(
                 pluginId,
@@ -220,16 +179,8 @@ class PluginHostApiDispatcher @Inject constructor(
             "secrets.delete" -> secretStore.delete(pluginId, PluginHostPaths.requireString(params, "key"))
             "secrets.list" -> secretStore.list(pluginId)
 
-            "tools.list" -> introspectionService.listTools(
-                pluginId,
-                includeSchema = (params["includeSchema"] as? JsonPrimitive)?.booleanOrNull ?: false
-            )
             "permissions.request" -> permissionService.request(pluginId, params)
             "permissions.cancel" -> permissionService.cancel(pluginId, params)
-            "tools.execute" -> toolService.execute(pluginId, params)
-            "tools.pending" -> toolService.pending(pluginId, params)
-            "tools.resolve" -> toolService.resolve(pluginId, params)
-            "mcp.status" -> introspectionService.mcpStatus(pluginId)
             "http.request" -> httpService.request(pluginId, params)
 
             "ports.forward" -> processOnly(origin, name) { portService.forward(pluginId, params) }
@@ -239,25 +190,11 @@ class PluginHostApiDispatcher @Inject constructor(
             "workspaces.remove" -> processOnly(origin, name) { workspaceHostService.remove(pluginId, params) }
             "workspaces.set" -> processOnly(origin, name) { workspaceHostService.set(pluginId, params) }
             "sessions.upsert" -> processOnly(origin, name) { externalSessionHostService.upsert(pluginId, params) }
-            "sessions.remove" -> processOnly(origin, name) {
-                externalSessionHostService.remove(pluginId, params).also {
-                    externalSessionQuestionService.revokeMissingSessions()
-                }
-            }
-            "sessions.replaceAll" -> processOnly(origin, name) {
-                externalSessionHostService.replaceAll(pluginId, params).also {
-                    externalSessionQuestionService.revokeMissingSessions()
-                }
-            }
+            "sessions.remove" -> processOnly(origin, name) { externalSessionHostService.remove(pluginId, params) }
+            "sessions.replaceAll" -> processOnly(origin, name) { externalSessionHostService.replaceAll(pluginId, params) }
             "sessions.setLoading" -> processOnly(origin, name) { externalSessionHostService.setLoading(pluginId, params) }
             "sessions.setError" -> processOnly(origin, name) { externalSessionHostService.setError(pluginId, params) }
             "sessions.setThinking" -> processOnly(origin, name) { externalSessionHostService.setThinking(pluginId, params) }
-            "sessions.requestQuestion" -> processOnly(origin, name) {
-                externalSessionQuestionService.requestQuestion(pluginId, params)
-            }
-            "sessions.cancelQuestion" -> processOnly(origin, name) {
-                externalSessionQuestionService.cancelQuestion(pluginId, params)
-            }
             "workflows.readAttachment" -> processOnly(origin, name) {
                 workflowAttachmentRegistry.read(pluginId, params)
             }

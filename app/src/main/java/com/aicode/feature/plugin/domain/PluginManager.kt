@@ -5,8 +5,6 @@ import com.aicode.core.theme.PreparedThemePack
 import com.aicode.core.theme.ThemePackSlot
 import com.aicode.core.util.FileLogger
 import com.aicode.feature.agent.domain.container.ContainerInstaller
-import com.aicode.feature.agent.domain.skill.Skill
-import com.aicode.feature.agent.domain.subagent.AgentDefinition
 import com.aicode.feature.plugin.data.ExtractedPackage
 import com.aicode.feature.plugin.data.PackageReadResult
 import com.aicode.feature.plugin.data.PluginDependencyStore
@@ -200,37 +198,6 @@ class PluginManager internal constructor(
             migrateLegacyDependencies()
             if (recovered) sweepOrphans(loaded.records)
         }
-    }
-
-    /** 当前生效的插件技能：插件启用即可用。 */
-    fun activeSkills(): List<Skill> {
-        ensureLoaded()
-        return _plugins.value
-            .filter { it.isActive }
-            .flatMap { plugin -> plugin.content.skills.map { it.skill } }
-    }
-
-    /** 全部已读出的插件技能，不论插件是否启用。供设置页全量展示使用。 */
-    fun allSkills(): List<Skill> {
-        ensureLoaded()
-        return _plugins.value.flatMap { plugin -> plugin.content.skills.map { it.skill } }
-    }
-
-    /** 当前生效的插件子代理定义，条件同 [activeSkills]。 */
-    fun activeAgents(): List<AgentDefinition> {
-        ensureLoaded()
-        return _plugins.value
-            .filter { it.isActive }
-            .flatMap { plugin -> plugin.content.agents.map { it.definition } }
-    }
-
-    /**
-     * 全部已读出的插件子代理定义，不论插件是否启用。已经派出去的子会话要靠它还原自己的提示词与工具集，
-     * 停用只该拦住新的派发。
-     */
-    fun allAgents(): List<AgentDefinition> {
-        ensureLoaded()
-        return _plugins.value.flatMap { plugin -> plugin.content.agents.map { it.definition } }
     }
 
     /** 当前生效的插件语言包；编辑器注册 TextMate 语法时使用。 */

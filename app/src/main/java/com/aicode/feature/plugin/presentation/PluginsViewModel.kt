@@ -39,23 +39,17 @@ import com.aicode.feature.plugin.domain.declaresChatDisplayTransform
 import com.aicode.feature.plugin.overlay.PluginOverlayManager
 import com.aicode.feature.plugin.runtime.PluginDependencyCoordinator
 import com.aicode.feature.plugin.runtime.PluginDependencyUiState
-import com.aicode.feature.plugin.runtime.PluginChatService
 import com.aicode.feature.plugin.runtime.PluginHttpService
-import com.aicode.feature.plugin.runtime.PluginIntrospectionService
-import com.aicode.feature.plugin.runtime.PluginModelService
 import com.aicode.feature.plugin.runtime.PluginSecretStore
 import com.aicode.feature.plugin.runtime.PluginSystemService
 import com.aicode.feature.plugin.runtime.PluginEventBus
 import com.aicode.feature.plugin.runtime.PluginHookDispatcher
 import com.aicode.feature.plugin.runtime.PluginObservationEvents
-import com.aicode.feature.plugin.runtime.PluginProviderRegistrar
-import com.aicode.feature.plugin.runtime.PluginProviderService
 import com.aicode.feature.plugin.runtime.PluginRuntimeManager
 import com.aicode.feature.plugin.runtime.PluginRuntimeStatus
 import com.aicode.feature.plugin.runtime.PluginShizukuRunner
 import com.aicode.feature.plugin.runtime.PluginTerminalRunner
 import com.aicode.feature.plugin.runtime.PluginTipManager
-import com.aicode.feature.plugin.runtime.PluginToolService
 import com.aicode.feature.workspace.data.repository.WorkspaceRepository
 import com.aicode.feature.workspace.domain.FileAccessProvider
 import com.aicode.feature.workspace.domain.PathHomeResolver
@@ -164,7 +158,6 @@ class PluginsViewModel @Inject constructor(
     private val pluginHookDispatcher: PluginHookDispatcher,
     private val pluginObservations: PluginObservationEvents,
     private val pluginTerminalRunner: PluginTerminalRunner,
-    private val pluginProviderRegistrar: PluginProviderRegistrar,
     private val shizukuPermissionRepository: PluginShizukuPermissionRepository,
     private val overlayPermissionRepository: PluginOverlayPermissionRepository,
     private val backupPermissionRepository: PluginBackupPermissionRepository,
@@ -177,14 +170,9 @@ class PluginsViewModel @Inject constructor(
     private val indexSourceRepository: PluginIndexSourceRepository,
     private val storeSettingsRepository: PluginStoreSettingsRepository,
     private val pageEnvironment: PluginPageEnvironment,
-    private val chatService: PluginChatService,
-    private val modelService: PluginModelService,
-    private val providerService: PluginProviderService,
     private val agentRunStateStore: AgentRunStateStore,
     private val secretStore: PluginSecretStore,
     private val systemService: PluginSystemService,
-    private val introspectionService: PluginIntrospectionService,
-    private val toolService: PluginToolService,
     private val permissionService: com.aicode.feature.plugin.runtime.PluginPermissionService,
     private val httpService: PluginHttpService,
     private val hostApiDispatcher: com.aicode.feature.plugin.runtime.PluginHostApiDispatcher,
@@ -499,8 +487,6 @@ class PluginsViewModel @Inject constructor(
             if (manager.setEnabled(id, enabled)) {
                 if (enabled) {
                     pluginHookDispatcher.dispatchPluginEnabled(id)
-                } else {
-                    removeProviders(id)
                 }
             }
             if (!enabled) {
@@ -516,7 +502,6 @@ class PluginsViewModel @Inject constructor(
             pluginHookDispatcher.dispatchPluginUninstalled(id)
             manager.uninstall(id)
             if (manager.plugins.value.none { it.id == id }) {
-                removeProviders(id)
                 shizukuPermissionRepository.revoke(id)
                 overlayManager.revokePermissionAndClosePlugin(id)
                 backupPermissionRepository.revoke(id)
@@ -574,15 +559,6 @@ class PluginsViewModel @Inject constructor(
             } else {
                 chatDisplayPermissionRepository.revoke(plugin.id)
             }
-        }
-    }
-
-    /** 插件停用或卸载时移除它运行时注册的提供商。 */
-    private suspend fun removeProviders(pluginId: String) {
-        try {
-            pluginProviderRegistrar.removeAll(pluginId)
-        } catch (e: Exception) {
-            FileLogger.e(TAG, "移除插件提供商失败: $pluginId", e)
         }
     }
 
@@ -832,7 +808,6 @@ class PluginsViewModel @Inject constructor(
             eventBus = eventBus,
             pluginManager = manager,
             pluginRuntimeManager = pluginRuntimeManager,
-            modelService = modelService,
             agentRunStateStore = agentRunStateStore,
             pluginObservations = pluginObservations,
             hostApiDispatcher = hostApiDispatcher,

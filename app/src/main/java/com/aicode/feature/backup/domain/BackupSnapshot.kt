@@ -1,6 +1,5 @@
 package com.aicode.feature.backup.domain
 
-import com.aicode.feature.agent.domain.mcp.McpServerConfig
 import com.aicode.feature.agent.domain.permission.PermissionRule
 import com.aicode.feature.settings.data.repository.SyncSettingsSnapshot
 import kotlinx.serialization.SerialName
@@ -23,7 +22,6 @@ data class BackupSnapshot(
     val chatSessions: List<ChatSessionDto> = emptyList(),
     val agentMessages: List<AgentMessageDto> = emptyList(),
     val todoItems: List<TodoItemDto> = emptyList(),
-    val mcpServers: List<McpServerConfig> = emptyList(),
     val globalPermissionRules: List<PermissionRule> = emptyList(),
     val themeMode: String? = null,
     val themePresetId: String? = null,
@@ -62,7 +60,6 @@ data class BackupMetadata(
     val providers: List<ProviderDto> = emptyList(),
     val remoteConnections: List<RemoteConnectionDto> = emptyList(),
     val remoteMounts: List<RemoteMountDto> = emptyList(),
-    val mcpServers: List<McpServerConfig> = emptyList(),
     val globalPermissionRules: List<PermissionRule> = emptyList(),
     val themeMode: String? = null,
     val themePresetId: String? = null,
@@ -105,7 +102,6 @@ fun BackupSnapshot.toMetadata() = BackupMetadata(
     providers = providers,
     remoteConnections = remoteConnections,
     remoteMounts = remoteMounts,
-    mcpServers = mcpServers,
     globalPermissionRules = globalPermissionRules,
     themeMode = themeMode,
     themePresetId = themePresetId,

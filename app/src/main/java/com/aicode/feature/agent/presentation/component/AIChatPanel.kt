@@ -82,8 +82,6 @@ import com.aicode.core.ui.LocalImageViewer
 import com.aicode.core.ui.readableContentMaxWidth
 import com.aicode.core.ui.rememberImageViewerState
 import com.aicode.core.ui.rememberViewerDecodeSpec
-import com.aicode.feature.agent.domain.tool.question.PendingUserQuestion
-import com.aicode.feature.agent.domain.tool.question.UserQuestionAnswer
 import com.aicode.feature.agent.presentation.AgentUIMessage
 import com.aicode.feature.agent.presentation.AgentUIState
 import com.aicode.feature.agent.presentation.AIAgentViewModel
@@ -100,8 +98,6 @@ import com.aicode.feature.plugin.domain.PluginUiEntry
 import com.aicode.feature.plugin.presentation.PluginTipBanner
 import com.aicode.feature.settings.presentation.SettingsViewModel
 import com.aicode.feature.settings.domain.model.DashboardContext
-import com.aicode.feature.settings.domain.model.ProviderDashboardState
-import com.aicode.feature.settings.domain.model.modelMetadataKey
 import com.aicode.feature.workspace.domain.WorkspacePathMapper
 import com.aicode.feature.workspace.presentation.WorkspaceViewModel
 import compose.icons.FeatherIcons
@@ -205,12 +201,6 @@ private const val MAX_REWIND_CONFLICT_LINES = 3
  */
 private val ToolGroupMemberPadding = PaddingValues(start = 16.dp)
 
-private data class QuestionPanelState(
-    val question: PendingUserQuestion,
-    val sourceLabel: String?,
-    val external: Boolean
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AIChatPanel(
@@ -241,7 +231,6 @@ fun AIChatPanel(
     val messages = messagesState.messages
     val pendingScroll by viewModel.pendingScrollMessage.collectAsStateWithLifecycle()
     // 子代理卡片：状态与动作经 CompositionLocal 下发给 task 工具行，避免逐层透传。
-    val subAgentCards by viewModel.subAgentCards.collectAsStateWithLifecycle()
 
     val currentSessionId by viewModel.currentSessionId.collectAsStateWithLifecycle()
     // 显示投影只服务本机会话；单独 collect 一份避免与下方外部会话问答状态的作用域交叉。
@@ -262,15 +251,11 @@ fun AIChatPanel(
     val sessionInputTokens = currentSession?.totalInputTokens ?: 0
     val sessionOutputTokens = currentSession?.totalOutputTokens ?: 0
     val sessionLastInputTokens = currentSession?.lastInputTokens ?: 0
-    val contextUsages by viewModel.contextUsages.collectAsStateWithLifecycle()
     val rewindContextUsages by viewModel.rewindContextUsages.collectAsStateWithLifecycle()
     val rewindContextUsage = rewindContextUsages[currentSessionId]
     val messagesReady = messagesState.loaded && messagesState.sessionId == currentSessionId
     val runningTool by viewModel.runningTool.collectAsStateWithLifecycle()
     val isCompacting by viewModel.isCompacting.collectAsStateWithLifecycle()
-    val retryState by viewModel.retryState.collectAsStateWithLifecycle()
-    val requestQueueState by viewModel.requestQueueState.collectAsStateWithLifecycle()
-    val keySwitchState by viewModel.keySwitchState.collectAsStateWithLifecycle()
     val streamingAssistant by viewModel.streamingAssistant.collectAsStateWithLifecycle()
     val pluginThinkingLabel by viewModel.pluginThinkingLabel.collectAsStateWithLifecycle()
     val preparingTool by viewModel.preparingTool.collectAsStateWithLifecycle()
@@ -287,59 +272,20 @@ fun AIChatPanel(
         ?: activeToolLabelRes?.let { stringResource(it) }
         ?: preparingTool?.let { stringResource(toolRunningLabelRes(it)) }
         ?: stringResource(R.string.chat_status_thinking)
-    val pendingPermission by viewModel.pendingToolPermission.collectAsStateWithLifecycle()
-    val pendingPermissionSessionTitle by viewModel.pendingToolPermissionSessionTitle.collectAsStateWithLifecycle()
     val pendingCodexApproval by viewModel.pendingCodexApproval.collectAsStateWithLifecycle()
-    val pendingQuestion by viewModel.pendingUserQuestion.collectAsStateWithLifecycle()
     val activeExternalSession by viewModel.activeExternalSession.collectAsStateWithLifecycle()
-    val externalPendingQuestions by viewModel.externalPendingQuestions.collectAsStateWithLifecycle()
-    val activeExternalPendingQuestion = activeExternalSession?.let { session ->
-        externalPendingQuestions.firstOrNull { it.sessionId == session.id }
-    }
-    val hasPendingUserQuestion = pendingQuestion != null || activeExternalPendingQuestion != null
     val currentTodoItems by viewModel.currentSessionTodoItems.collectAsStateWithLifecycle()
     val queuedRequests by viewModel.queuedRequests.collectAsStateWithLifecycle()
     val isCancelling by viewModel.isCancelling.collectAsStateWithLifecycle()
     val targetRewindMessageId by viewModel.targetRewindMessageId.collectAsStateWithLifecycle()
     val rewindConflicts by viewModel.rewindConflicts.collectAsStateWithLifecycle()
-    val providers = (settingsViewModel?.providers?.collectAsStateWithLifecycle()?.value ?: emptyList()).filter { it.isEnabled }
-    val modelMetadata = settingsViewModel?.modelMetadata?.collectAsStateWithLifecycle()?.value.orEmpty()
-    val sessionProviderModel by viewModel.currentSessionProviderModel.collectAsStateWithLifecycle()
-    val defaultProviderId = settingsViewModel?.defaultModelProviderId?.collectAsStateWithLifecycle()?.value ?: ""
-    val defaultModelName = settingsViewModel?.defaultModel?.collectAsStateWithLifecycle()?.value ?: ""
-    // 未绑定会话回退：新会话默认模型（主页空会话中选择后记忆），未设置则为 null（UI 显示默认图标/顶栏模型名留空）。
-    val defaultFallbackProvider = providers
-        .find { it.id == defaultProviderId }
-        ?.takeIf { it.hasUsableApiKey }
-        ?.let { if (defaultModelName.isNotBlank() && defaultModelName in it.models) it.copy(selectedModel = defaultModelName) else it }
-    val activeProvider = run {
-        val (boundProviderId, boundModel) = sessionProviderModel
-        if (!boundProviderId.isNullOrBlank()) {
-            // 与 workflow.resolveProviderConfig 保持一致：绑定 provider 须启用且已填 apiKey，否则回退默认模型
-            providers.find { it.id == boundProviderId }
-                ?.takeIf { it.hasUsableApiKey }
-                // 绑定模型已被移出列表时绑定失效，回退默认模型（与 workflow.resolveProviderConfig 一致）
-                ?.takeIf { boundModel.isNullOrBlank() || boundModel in it.models }
-                ?.let {
-                    if (!boundModel.isNullOrBlank()) it.copy(selectedModel = boundModel) else it
-                } ?: defaultFallbackProvider
-        } else {
-            defaultFallbackProvider
-        }
-    }
     val currentWorkspace = workspaceViewModel?.current?.collectAsStateWithLifecycle()?.value
     val workspaceInitError = workspaceViewModel?.initError?.collectAsStateWithLifecycle()?.value
     val projectRoot = currentWorkspace?.path ?: ""
     val currentMode by viewModel.currentSessionMode.collectAsStateWithLifecycle()
     val currentGoal by viewModel.currentSessionGoal.collectAsStateWithLifecycle()
-    val slashCommands by viewModel.slashCommands.collectAsStateWithLifecycle()
-    val fileMentionState by viewModel.fileMentionState.collectAsStateWithLifecycle()
 
     val inputText by viewModel.inputDraft.collectAsStateWithLifecycle()
-    // 输入 "/" 打开命令菜单时重扫技能，反映磁盘上技能的增删改。
-    LaunchedEffect(inputText) {
-        if (inputText == "/") viewModel.refreshSlashCommands()
-    }
     val pendingAttachments by viewModel.attachmentDraft.collectAsStateWithLifecycle()
     var uploadingCount by remember { mutableStateOf(0) }
     var messageForMenu by remember { mutableStateOf<AgentUIMessage?>(null) }
@@ -410,8 +356,7 @@ fun AIChatPanel(
 
     val isBusy = agentState is AgentUIState.Loading || agentState is AgentUIState.Streaming
     val rewindUsage = (rewindContextUsage as? RewindContextUsage.Ready)?.takeIf {
-        it.workspaceRef == currentSession?.workspaceRef && it.workspacePath == currentSession?.workspacePath &&
-            activeProvider != null && it.estimate.providerId == activeProvider.id && it.estimate.model == activeProvider.effectiveModel
+        it.workspaceRef == currentSession?.workspaceRef && it.workspacePath == currentSession?.workspacePath
     }?.estimate?.usage
     val contextUsage = rewindUsage ?: contextUsages[currentSessionId]?.takeIf {
         it.inputTokens > 0 || sessionLastInputTokens > 0 || isBusy
@@ -514,16 +459,6 @@ fun AIChatPanel(
         }
         ids
     }
-    val activeModel = activeProvider?.effectiveModel.orEmpty()
-    val activeModelMetadata = activeProvider?.let { modelMetadata[modelMetadataKey(it.id, activeModel)] }
-    val canUploadFiles = projectRoot.isNotBlank() && activeModelMetadata?.supportsTools == true
-    val canUploadImages = projectRoot.isNotBlank()
-    val reasoningEffort by viewModel.currentSessionReasoningEffort.collectAsStateWithLifecycle()
-    val fastMode by viewModel.currentSessionFastMode.collectAsStateWithLifecycle()
-
-    val providerDashboards by (settingsViewModel?.providerDashboards?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(emptyMap()) })
-    val currentDashboardState = activeProvider?.let { providerDashboards[it.id] } ?: ProviderDashboardState.Idle
-
     // 键盘弹出时收起面板，避免输入框被挤压
     val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
     val imeVisible = imeBottomPx > 0
@@ -535,126 +470,7 @@ fun AIChatPanel(
     // dashboardExpanded 可能残留 true：面板曾展开后随 provider 切换/脚本移除而卸载，LaunchedEffect
     // 上报链路中断无法复位，直接拿它做 forceCollapse 会把授权/询问/计划面板永久压成收起态。
     // 故叠加可见性，只在面板当前可见且展开时才折叠叠加面板。
-    val dashboardBarVisible = activeProvider?.dashboardScriptPath?.isNotBlank() == true
-    val dashboardCollapseActive = (dashboardExpanded && dashboardBarVisible) || (todoExpanded && currentTodoItems.isNotEmpty())
-
-    fun buildDashboardContext(
-        lastInput: Int = 0,
-        lastOutput: Int = 0,
-        lastCached: Int = 0,
-        refreshReason: String = ""
-    ): DashboardContext {
-        val curSessionId = currentSessionId.orEmpty()
-        val agentStateStr = when (agentState) {
-            is AgentUIState.Idle -> "idle"
-            is AgentUIState.Loading -> "loading"
-            is AgentUIState.Streaming -> "streaming"
-            is AgentUIState.Result -> "result"
-            is AgentUIState.Error -> "error"
-        }
-        // 未显式传最近 token（切会话/任务完成/手动刷新等场景）时，从最后一条含 token 的助手消息兜底：
-        // 否则面板的「最近输入/输出/缓存」会显示 0。llm 事件触发的刷新仍用事件带的实时值（更及时）。
-        val lastTokenMsg = messages.asReversed().firstOrNull {
-            it.role == MessageRole.ASSISTANT && (it.inputTokens > 0 || it.outputTokens > 0)
-        }
-        val effLastInput = if (lastInput > 0) lastInput else (lastTokenMsg?.inputTokens ?: 0)
-        val effLastOutput = if (lastOutput > 0) lastOutput else (lastTokenMsg?.outputTokens ?: 0)
-        val effLastCached = if (lastCached > 0) lastCached else (lastTokenMsg?.cachedInputTokens ?: 0)
-        return DashboardContext(
-            model = activeModel,
-            // 面板脚本在容器内执行，工作区路径必须是容器视角（~/workspace）；宿主真实路径在容器内不存在
-            workspacePath = WorkspacePathMapper.CONTAINER_ROOT,
-            workspaceName = if (projectRoot.isNotBlank()) File(projectRoot).name else "",
-            sessionId = curSessionId,
-            lastInputTokens = effLastInput,
-            lastOutputTokens = effLastOutput,
-            lastCachedTokens = effLastCached,
-            totalInputTokens = currentSession?.totalInputTokens ?: 0,
-            totalOutputTokens = currentSession?.totalOutputTokens ?: 0,
-            modelContextTokens = activeModelMetadata?.contextTokens ?: 0,
-            modelMaxInputTokens = activeModelMetadata?.inputTokens ?: 0,
-            modelMaxOutputTokens = activeModelMetadata?.outputTokens ?: 0,
-            modelInputCostUsdPerM = activeModelMetadata?.inputCostUsdPerM ?: 0.0,
-            modelOutputCostUsdPerM = activeModelMetadata?.outputCostUsdPerM ?: 0.0,
-            modelCacheReadCostUsdPerM = activeModelMetadata?.cacheReadCostUsdPerM ?: 0.0,
-            modelSupportsTools = activeModelMetadata?.supportsTools ?: false,
-            modelSupportsVision = activeModelMetadata?.supportsVision ?: false,
-            modelSupportsReasoning = activeModelMetadata?.supportsReasoning ?: false,
-            messageCount = messages.size,
-            agentState = agentStateStr,
-            sessionMode = currentMode.name.lowercase(),
-            reasoningEffort = reasoningEffort.apiValue,
-            refreshReason = refreshReason
-        )
-    }
-
-    // 首次进入、切换提供商、切换脚本路径或切换会话时拉取一次面板。
-    // 会话切换时等 currentSession / messages 都落到新会话（sessionReady）再刷新：
-    // 否则 buildDashboardContext 读到的是切换瞬间的旧会话快照，面板会显示旧数据或空 token。
-    val sessionReady = currentSession?.id == currentSessionId && messagesReady
-    LaunchedEffect(activeProvider?.id, activeProvider?.dashboardScriptPath, currentSessionId, sessionReady) {
-        val provider = activeProvider ?: return@LaunchedEffect
-        if (provider.dashboardScriptPath.isBlank()) return@LaunchedEffect
-        if (!sessionReady) return@LaunchedEffect
-        val context = buildDashboardContext(refreshReason = "session")
-        settingsViewModel?.refreshProviderDashboard(provider, context = context, force = true)
-    }
-
-    // 每次单次 LLM 请求返回时，立即带上最新 Token 与上下文实时刷新面板
-    // 注意：LaunchedEffect(Unit) 只启动一次，collect 闭包会捕获首次组合时的变量快照，
-    // 必须用 rememberUpdatedState 取最新值，否则会话累计 Token/消息数等永远停留在旧值。
-    val latestBuildDashboardContext by rememberUpdatedState(
-        { lastInput: Int, lastOutput: Int, lastCached: Int, refreshReason: String ->
-            buildDashboardContext(lastInput, lastOutput, lastCached, refreshReason)
-        }
-    )
-    val latestActiveProvider by rememberUpdatedState(activeProvider)
-    LaunchedEffect(Unit) {
-        viewModel.llmCallEvents.collect { callEvent ->
-            val provider = latestActiveProvider ?: return@collect
-            if (provider.dashboardScriptPath.isBlank()) return@collect
-            val context = latestBuildDashboardContext(
-                callEvent.inputTokens,
-                callEvent.outputTokens,
-                callEvent.cachedTokens,
-                "llm"
-            )
-            settingsViewModel?.refreshProviderDashboard(provider, context = context, force = true)
-        }
-    }
-
-    // AI 一轮任务完成后刷新面板：让脚本拿到最终 agentState（result/idle/error），
-    // 否则面板状态会一直停在「生成中」。busy→非busy 每轮只发生一次（Result 后再置 Idle 属
-    // 非busy→非busy，不会重复触发），故这里触发的刷新恰好落在最终状态上。
-    var lastAgentStateForPanel by remember { mutableStateOf<AgentUIState?>(null) }
-    LaunchedEffect(agentState) {
-        val prev = lastAgentStateForPanel
-        lastAgentStateForPanel = agentState
-        val wasBusy = prev is AgentUIState.Loading || prev is AgentUIState.Streaming
-        val nowDone = agentState !is AgentUIState.Loading && agentState !is AgentUIState.Streaming
-        if (wasBusy && nowDone) {
-            val provider = latestActiveProvider ?: return@LaunchedEffect
-            if (provider.dashboardScriptPath.isBlank()) return@LaunchedEffect
-            val context = latestBuildDashboardContext(0, 0, 0, "done")
-            settingsViewModel?.refreshProviderDashboard(provider, context = context, force = true)
-        }
-    }
-
-    LaunchedEffect(activeProvider?.type, activeModel) {
-        val provider = activeProvider ?: return@LaunchedEffect
-        if (activeModel.isNotBlank()) {
-            settingsViewModel?.resolveModelMetadata(provider.id, provider.type, listOf(activeModel))
-        }
-    }
-
-    // 主页模型选择面板复用 ModelSelectionSheet，能力 Tag 依赖全量模型元数据；
-    // 仅 resolve 当前激活模型会导致未选过的模型无 Tag（设置页进入时已全量加载，主页补齐）。
-    // providers 异步加载，首次组合时为空，需等非空后再解析（providers 后续变化也会触发，成本低有缓存）。
-    LaunchedEffect(providers) {
-        if (providers.isNotEmpty()) {
-            settingsViewModel?.loadAllModelMetadata()
-        }
-    }
+    val dashboardCollapseActive = todoExpanded && currentTodoItems.isNotEmpty()
 
     fun removePendingAttachment(index: Int) {
         viewModel.removeAttachmentDraft(index)
@@ -662,7 +478,7 @@ fun AIChatPanel(
 
     fun handlePickedAttachments(uris: List<Uri>, images: Boolean) {
         if (uris.isEmpty()) return
-        val useDraftCache = viewModel.currentSessionUsesPluginAttachmentWorkflow()
+        val useDraftCache = false
         if (projectRoot.isBlank() && !useDraftCache) {
             Toast.makeText(context, emptyWorkspaceMessage(context), Toast.LENGTH_SHORT).show()
             return
@@ -981,8 +797,8 @@ fun AIChatPanel(
         val text = inputText.trim()
         if (text.isNotEmpty() || pendingAttachments.isNotEmpty()) {
             val attachments = pendingAttachments
-            val modelSupportsVision = activeModelMetadata?.supportsVision == true
-            val usesPluginAttachmentWorkflow = viewModel.currentSessionUsesPluginAttachmentWorkflow()
+            val modelSupportsVision = false
+            val usesPluginAttachmentWorkflow = false
             val promptAttachments = if (modelSupportsVision) attachments.filterNot { it.isImage } else attachments
             val modelRequest = appendAttachmentsToRequest(context, text, promptAttachments)
             // 插件工作流只从附件列表建立句柄；同一张图不再同时塞进 images，避免重复下发。
@@ -1249,7 +1065,7 @@ fun AIChatPanel(
         topBar = {
             ChatHeader(
                 sessionTitle = sessionTitle,
-                modelName = activeProvider?.effectiveModel,
+                modelName = null,
                 inputTokens = sessionInputTokens,
                 outputTokens = sessionOutputTokens,
                 onOpenDrawer = {
@@ -1390,14 +1206,14 @@ fun AIChatPanel(
                             preparingTool = preparingTool,
                             isBusy = isBusy,
                             isCompacting = isCompacting,
-                            awaitingUserInput = pendingPermission != null || pendingCodexApproval != null || hasPendingUserQuestion,
+                            awaitingUserInput = pendingCodexApproval != null,
                         )
                         val showThinking = !showReasoning && !showStreaming && !isCompacting &&
                             (isBusy || pluginThinkingLabel != null) &&
-                            pendingPermission == null && pendingCodexApproval == null && !hasPendingUserQuestion
-                        val showQueued = requestQueueState != null && isBusy && !isCompacting && !showStreaming && !showReasoning
-                        val showRetrying = retryState != null && isBusy && !isCompacting && !showStreaming && !showReasoning
-                        val showKeySwitched = keySwitchState != null && isBusy && !isCompacting && !showStreaming && !showReasoning
+                            pendingCodexApproval == null
+                        val showQueued = false
+                        val showRetrying = false
+                        val showKeySwitched = false
                         val tailKind = when {
                             isCompacting -> TailKind.COMPACTING
                             showQueued -> TailKind.QUEUED
@@ -1417,18 +1233,10 @@ fun AIChatPanel(
                             Column {
                                 when (tailKind) {
                                     TailKind.THINKING -> ThinkingBubble(label = thinkingLabel)
-                                    TailKind.QUEUED -> ThinkingBubble(
-                                        label = stringResource(R.string.chat_status_request_queued, requestQueueState?.requestsAhead ?: 1)
-                                    )
+                                    TailKind.QUEUED -> Box(Modifier)
                                     TailKind.COMPACTING -> CompactionProgressBubble()
-                                    TailKind.RETRYING -> {
-                                        val rs = retryState
-                                        if (rs != null) RetryingBubble(rs.attempt, rs.maxRetries, rs.error) else Box(Modifier)
-                                    }
-                                    TailKind.KEY_SWITCHED -> {
-                                        val ks = keySwitchState
-                                        if (ks != null) KeySwitchedBubble(ks.newIndex, ks.total) else Box(Modifier)
-                                    }
+                                    TailKind.RETRYING -> Box(Modifier)
+                                    TailKind.KEY_SWITCHED -> Box(Modifier)
                                     TailKind.NONE -> Box(Modifier)
                                 }
                                 // 工具参数仍在生成时，保留的思考或正文不能遮掉进度反馈。
@@ -1482,71 +1290,6 @@ fun AIChatPanel(
                 lastUploadingCount?.let { UploadingBanner(count = it) }
             }
 
-            val questionPanelState = activeExternalPendingQuestion?.let { pending ->
-                QuestionPanelState(
-                    question = pending.toPendingUserQuestion(),
-                    sourceLabel = pending.pluginName,
-                    external = true
-                )
-            } ?: pendingQuestion?.let { question ->
-                QuestionPanelState(question = question, sourceLabel = null, external = false)
-            }
-            val questionForPanel = rememberLastNonNull(questionPanelState)
-            AnimatedVisibility(
-                visible = questionPanelState != null,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .graphicsLayer { alpha = floatingPanelAlpha },
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                questionForPanel?.let { state ->
-                    AskUserQuestionPanel(
-                        question = state.question,
-                        sourceLabel = state.sourceLabel,
-                        onConfirm = { answer ->
-                            if (state.external) {
-                                viewModel.resolveExternalQuestion(state.question.id, answer)
-                            } else {
-                                viewModel.resolveUserQuestion(state.question.id, answer)
-                            }
-                            Unit
-                        },
-                        onSkip = {
-                            val answer = UserQuestionAnswer(emptyList())
-                            if (state.external) {
-                                viewModel.resolveExternalQuestion(state.question.id, answer)
-                            } else {
-                                viewModel.resolveUserQuestion(state.question.id, answer)
-                            }
-                            Unit
-                        },
-                        forceCollapse = dashboardCollapseActive
-                    )
-                }
-            }
-
-            val planApproval by viewModel.pendingPlanApproval.collectAsStateWithLifecycle()
-            val planForPanel = rememberLastNonNull(planApproval)
-            AnimatedVisibility(
-                visible = planApproval != null,
-                modifier = Modifier.graphicsLayer { alpha = floatingPanelAlpha },
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                planForPanel?.let { state ->
-                    val planApprovalSessionTitle by viewModel.pendingPlanApprovalSessionTitle
-                        .collectAsStateWithLifecycle()
-                    PlanApprovalPanel(
-                        state = state,
-                        onApprove = { viewModel.approvePlanAndBuild(state.id) },
-                        onRefine = { viewModel.refinePlan(state.id) },
-                        forceCollapse = dashboardCollapseActive,
-                        sessionTitle = planApprovalSessionTitle
-                    )
-                }
-            }
-
             ChatInputBar(
                 value = inputText,
                 onValueChange = viewModel::updateInputDraft,
@@ -1554,21 +1297,9 @@ fun AIChatPanel(
                 enterToSend = settingsViewModel?.enterToSend?.collectAsStateWithLifecycle()?.value ?: false,
                 onStop = { viewModel.stopAgent() },
                 isBusy = isBusy,
-                activeProvider = activeProvider,
-                providers = providers,
-                modelMetadata = modelMetadata,
-                onSelectModel = { p, m ->
-                    viewModel.setSessionProviderModel(p, m)
-                },
                 currentMode = currentMode,
                 onToggleMode = { viewModel.setSessionMode(it) },
                 currentGoal = currentGoal,
-                onSetGoalPaused = { viewModel.setGoalPaused(it) },
-                onClearGoal = { viewModel.clearGoal() },
-                reasoningEffort = reasoningEffort,
-                onReasoningEffortChange = { viewModel.setSessionReasoningEffort(it) },
-                fastMode = fastMode,
-                onFastModeChange = { viewModel.setSessionFastMode(it) },
                 pendingAttachments = pendingAttachments,
                 onRemoveAttachment = ::removePendingAttachment,
                 canUploadFiles = canUploadFiles,
@@ -1580,51 +1311,25 @@ fun AIChatPanel(
                     )
                 },
                 onTakePhoto = ::takePhoto,
-                slashCommands = slashCommands,
-                fileMentionState = fileMentionState,
-                onFileMentionOpen = viewModel::requestFileMention,
-                onFileMentionDismiss = viewModel::dismissFileMention,
-                matchFileMentions = viewModel::matchFileMentions,
                 queuedRequests = queuedRequests,
                 isStoppingPreviousRun = isCancelling,
                 onRemoveQueued = { viewModel.removeQueuedRequest(it) },
                 onMoveQueued = { from, to -> viewModel.moveQueuedRequest(from, to) },
                 onEditQueued = { queuedEditing = it },
                 onInterjectQueued = { viewModel.interjectQueuedRequest(it) },
-                dashboardState = currentDashboardState,
                 todoItems = currentTodoItems,
                 sessionId = currentSessionId.orEmpty(),
                 onTodoExpandedChange = { todoExpanded = it },
-                forceCollapseDashboard = pendingPermission != null || pendingCodexApproval != null || hasPendingUserQuestion || planApproval != null || imeVisible,
-                onDashboardExpandedChange = { dashboardExpanded = it },
-                onRefreshDashboard = {
-                    activeProvider?.let {
-                        val context = buildDashboardContext(refreshReason = "manual")
-                        settingsViewModel?.refreshProviderDashboard(it, context = context, force = true)
-                    }
-                },
-                onRefreshDashboardByButton = {
-                    activeProvider?.let {
-                        val context = buildDashboardContext(refreshReason = "button")
-                        settingsViewModel?.refreshProviderDashboard(it, context = context, force = true)
-                    }
-                },
+                forceCollapseDashboard = pendingCodexApproval != null || imeVisible,
                 tokenEstimatePending = rewindContextUsage is RewindContextUsage.Calculating,
                 tokenEstimated = contextUsage?.estimated ?: false,
                 tokenProgress = run {
-                    val contextLimit = contextUsage?.inputBudget?.takeIf { it > 0 } ?: activeModelMetadata?.let {
-                        com.aicode.feature.settings.domain.model.ModelContextPolicy.effectiveInputBudget(it)
-                    } ?: 0
+                    val contextLimit = contextUsage?.inputBudget?.takeIf { it > 0 } ?: 0
                     if (contextLimit > 0) {
                         (contextUsage?.inputTokens ?: sessionLastInputTokens).toFloat() / contextLimit
                     } else 0f
                 },
                 isScrolling = listState.isScrollInProgress,
-                forceOpenModelSheet = onboardingStep == OnboardingStep.SIMULATE_CHOOSE_MODEL,
-                onSelectModelInOnboarding = onSelectModelInOnboarding,
-                onModelSheetDismiss = onDismissModelSheetInOnboarding,
-                // 主页模型弹层的「测试」按钮：直接复用设置页的连通性测试链路，状态由弹层自己持有。
-                onRunModelTest = settingsViewModel?.let { svm -> { p, m -> svm.runModelTest(p, m) } },
                 modifier = Modifier
                     .fillMaxWidth()
                     .onboardingTarget(OnboardingStep.SEND_MESSAGE)
@@ -1633,33 +1338,6 @@ fun AIChatPanel(
 
             // 悬浮授权弹窗：独立于底栏排版流，悬浮于输入框上方，避免撑大底栏高度导致消息列表被顶上去。
             // 用户上下滑动消息列表时跟随透明弱化，不遮挡阅读视线。
-            val permissionForPanel = rememberLastNonNull(pendingPermission)
-            var permissionPanelHeightPx by remember { mutableStateOf(0) }
-            AnimatedVisibility(
-                visible = pendingPermission != null,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(bottom = with(LocalDensity.current) { floatingLayerHeightPx.toDp() } + Spacing.xs)
-                    .onGloballyPositioned { permissionPanelHeightPx = if (pendingPermission != null) it.size.height else 0 },
-                enter = fadeIn(tween(220)) +
-                        slideInVertically(tween(220)) { it / 3 } +
-                        scaleIn(initialScale = 0.96f, animationSpec = tween(220)),
-                exit = fadeOut(tween(160)) +
-                       slideOutVertically(tween(160)) { it / 3 } +
-                       scaleOut(targetScale = 0.96f, animationSpec = tween(160))
-            ) {
-                permissionForPanel?.let { request ->
-                    ToolPermissionPanel(
-                        request = request,
-                        onChoice = { choice -> viewModel.resolveToolPermission(request.id, choice) },
-                        sessionTitle = pendingPermissionSessionTitle,
-                        forceCollapse = dashboardCollapseActive,
-                        isScrolling = listState.isScrollInProgress
-                    )
-                }
-            }
-
             // Codex 审批面板：自动审批关闭时弹出，用户选 accept / decline / cancel。
             val codexApprovalForPanel = rememberLastNonNull(pendingCodexApproval)
             AnimatedVisibility(
@@ -1685,9 +1363,7 @@ fun AIChatPanel(
 
             // 滚动到底部按钮：悬浮在输入框右上角上方（避让底栏及可能悬浮的授权弹窗），离底超过半屏时
             // 显示，不看滚动方向——往上翻历史后停住恰恰是最需要一键回底的时刻；滚动时跟随输入框淡出。
-            val permissionOffsetPx = with(LocalDensity.current) {
-                if (pendingPermission != null) permissionPanelHeightPx + Spacing.xs.toPx() else 0f
-            }
+            val permissionOffsetPx = 0f
             androidx.compose.animation.AnimatedVisibility(
                 visible = isFarFromBottom,
                 modifier = Modifier
