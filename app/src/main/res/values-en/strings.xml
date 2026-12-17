@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="codex_cli_check">Check for updates</string>
+    <string name="codex_cli_install">Update</string>
+    <string name="codex_cli_checking">Checking…</string>
+    <string name="codex_cli_installing">Updating…</string>
+    <string name="codex_cli_available">Update to %1$s available</string>
+    <string name="codex_cli_latest">Up to date</string>
+    <string name="codex_cli_updated">Update successful</string>
+    <string name="codex_cli_check_failed">Update check failed</string>
+    <string name="codex_cli_install_failed">Update failed</string>
+    <string name="codex_cli_notes">Release notes for %1$s</string>
+    <string name="codex_cli_no_notes">No release notes available</string>
     <string name="chat_perm_plugin_source">Plugin request: %1$s (%2$s)</string>
     <string name="app_name">AiCode</string>
     <string name="common_tool_missing_argument">Missing parameter: %1$s.</string>

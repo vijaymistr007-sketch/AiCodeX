@@ -257,6 +257,21 @@ interface ChatSessionDao {
     @Query("UPDATE chat_sessions SET title = :title WHERE id = :id")
     suspend fun updateTitle(id: String, title: String)
 
+    @Query("SELECT id FROM chat_sessions WHERE parentId IS NULL AND trim(title) IN (:defaults)")
+    suspend fun defaultTitleSessionIds(defaults: List<String>): List<String>
+
+    @Query("""
+        SELECT m.content FROM chat_sessions s JOIN agent_messages m ON m.sessionId = s.id
+        WHERE s.id = :id AND s.parentId IS NULL AND trim(s.title) IN (:defaults)
+          AND m.role = 'USER' AND m.isContextSummary = 0 AND m.isCompactionMarker = 0
+          AND trim(m.content, char(9, 10, 13, 32, 12288)) <> ''
+        ORDER BY m.timestamp, m.id LIMIT 1
+    """)
+    suspend fun firstTitleMessage(id: String, defaults: List<String>): String?
+
+    @Query("UPDATE chat_sessions SET title = :title WHERE id = :id AND parentId IS NULL AND trim(title) IN (:defaults)")
+    suspend fun fillDefaultTitle(id: String, title: String, defaults: List<String>)
+
     @Query("UPDATE chat_sessions SET updatedAt = :updatedAt WHERE id = :id")
     suspend fun touch(id: String, updatedAt: Long)
 

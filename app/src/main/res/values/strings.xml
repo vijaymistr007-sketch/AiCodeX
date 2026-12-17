@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="codex_cli_check">检查更新</string>
+    <string name="codex_cli_install">更新</string>
+    <string name="codex_cli_checking">检查中…</string>
+    <string name="codex_cli_installing">更新中…</string>
+    <string name="codex_cli_available">可更新至 %1$s</string>
+    <string name="codex_cli_latest">已是最新版本</string>
+    <string name="codex_cli_updated">更新成功</string>
+    <string name="codex_cli_check_failed">检查更新失败</string>
+    <string name="codex_cli_install_failed">更新失败</string>
+    <string name="codex_cli_notes">%1$s 更新说明</string>
+    <string name="codex_cli_no_notes">暂无更新说明</string>
     <string name="chat_perm_plugin_source">插件请求：%1$s（%2$s）</string>
     <string name="app_name">AiCode</string>
     <string name="common_tool_missing_argument">缺少参数：%1$s。</string>

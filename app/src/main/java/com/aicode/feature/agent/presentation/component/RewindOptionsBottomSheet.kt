@@ -38,6 +38,7 @@ enum class RewindOption {
 @Composable
 fun RewindOptionsBottomSheet(
     promptSnippet: String,
+    showCodeOptions: Boolean,
     onOptionSelected: (RewindOption) -> Unit,
     onDismissRequest: () -> Unit
 ) {
@@ -71,7 +72,7 @@ fun RewindOptionsBottomSheet(
 
             Spacer(modifier = Modifier.height(Spacing.md))
 
-            OptionRow(
+            if (showCodeOptions) OptionRow(
                 icon = FeatherIcons.RotateCcw,
                 title = stringResource(R.string.checkpoint_restore_code_and_conversation),
                 description = stringResource(R.string.checkpoint_restore_code_and_conversation_desc),
@@ -91,7 +92,7 @@ fun RewindOptionsBottomSheet(
                 }
             )
 
-            OptionRow(
+            if (showCodeOptions) OptionRow(
                 icon = FeatherIcons.FileText,
                 title = stringResource(R.string.checkpoint_restore_code),
                 description = stringResource(R.string.checkpoint_restore_code_desc),

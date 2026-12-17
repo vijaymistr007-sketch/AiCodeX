@@ -1,0 +1,17 @@
+<resources>
+    <string name="cmp_title">本会话模型</string>
+    <string name="cmp_search">搜索供应商或模型</string>
+    <string name="cmp_current">当前</string>
+    <string name="cmp_manual">手填模型 ID</string>
+    <string name="cmp_use">使用</string>
+    <string name="cmp_default">官方默认</string>
+    <string name="cmp_fetch">获取模型列表</string>
+    <string name="cmp_empty">供应商未返回模型</string>
+    <string name="cmp_none">没有匹配项，请清空搜索后获取列表或手填模型</string>
+    <string name="cmp_test">测试</string>
+    <string name="cmp_busy">请求中…</string>
+    <string name="cmp_failed">请求失败，请检查配置或重试</string>
+    <string name="cmp_ok">通过 · %1$d 毫秒</string>
+    <string name="cmp_confirm">向 %1$s 的 %2$s 发送一条测试请求？可能产生费用，不会发送会话内容。</string>
+    <string name="cmp_cancel">取消</string>
+</resources>

@@ -49,9 +49,9 @@ import compose.icons.feathericons.X
 
 /** 会话 Token 用量面板的数据快照。 */
 internal data class TokenUsageSummary(
-    val totalInputTokens: Int = 0,
-    val totalOutputTokens: Int = 0,
-    val cachedInputTokens: Int = 0,
+    val totalInputTokens: Long = 0,
+    val totalOutputTokens: Long = 0,
+    val cachedInputTokens: Long = 0,
     val contextInputTokens: Int = 0,
     val contextBudget: Int = 0,
     val turnCount: Int = 0,
@@ -138,7 +138,7 @@ internal fun TokenUsageSheet(
                             )
                         }
                         Text(
-                            text = formatCount(total),
+                            text = count(total.takeIf { it > 0 }),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontFamily = CodexMono,
                                 fontWeight = FontWeight.Bold
@@ -198,20 +198,20 @@ internal fun TokenUsageSheet(
                         UsageHeader(
                             icon = FeatherIcons.Layers,
                             title = stringResource(R.string.token_panel_cache),
-                            value = "%.1f%%".format(cacheProgress.coerceIn(0f, 1f) * 100)
+                            value = if (summary.totalInputTokens > 0) "%.1f%%".format(cacheProgress * 100) else "—"
                         )
                         UsageProgressBar(progress = cacheProgress, color = MaterialTheme.colorScheme.primary)
                         StatRow(
                             label = stringResource(R.string.token_panel_uncached),
-                            value = formatCount(uncached)
+                            value = count(uncached.takeIf { summary.totalInputTokens > 0 })
                         )
                         StatRow(
                             label = stringResource(R.string.token_panel_cache_read),
-                            value = formatCount(cached)
+                            value = count(cached.takeIf { summary.totalInputTokens > 0 })
                         )
                         StatRow(
                             label = stringResource(R.string.token_panel_output),
-                            value = formatCount(summary.totalOutputTokens)
+                            value = count(summary.totalOutputTokens.takeIf { total > 0 })
                         )
                     }
 

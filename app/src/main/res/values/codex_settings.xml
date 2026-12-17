@@ -1,4 +1,8 @@
 <resources>
+    <string name="cx_session_models">本会话模型与推理</string>
+    <string name="cx_session_reset">恢复跟随全局</string>
+    <string name="cx_session_official">官方</string>
+    <string name="cx_session_missing">供应商已移除</string>
     <string name="cx_engine">Codex 设置</string>
     <string name="cx_connection">账号与连接</string>
     <string name="cx_default_source">CLI 默认配置</string>

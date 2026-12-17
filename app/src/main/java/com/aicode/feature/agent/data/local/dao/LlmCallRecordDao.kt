@@ -85,6 +85,14 @@ data class RecentCallRecord(
 
 @Dao
 interface LlmCallRecordDao {
+    data class SessionTotals(val input: Long, val output: Long, val cached: Long, val calls: Int)
+
+    @Query("""SELECT COALESCE(SUM(inputTokens), 0) AS input,
+        COALESCE(SUM(outputTokens), 0) AS output,
+        COALESCE(SUM(cachedInputTokens), 0) AS cached, COUNT(*) AS calls
+        FROM llm_call_records WHERE sessionId = :id""")
+    fun sessionTotals(id: String?): Flow<SessionTotals>
+
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(record: LlmCallRecordEntity)

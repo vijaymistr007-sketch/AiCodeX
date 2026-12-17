@@ -27,6 +27,8 @@ import com.aicode.core.theme.semanticColors
 import com.aicode.feature.agent.presentation.component.AgentActionButton
 import com.aicode.feature.settings.presentation.CodexAccountViewModel
 import com.aicode.feature.settings.presentation.CodexAccountViewModel.Probe
+import com.aicode.feature.settings.presentation.CodexCliUpdateViewModel
+import com.aicode.feature.settings.presentation.CodexCliUpdateViewModel.Phase
 import com.aicode.feature.settings.presentation.CodexRateWindow
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.BarChart2
@@ -51,8 +53,10 @@ import java.util.Locale
  */
 @Composable
 fun CodexAccountSection(
-    viewModel: CodexAccountViewModel = hiltViewModel()
+    viewModel: CodexAccountViewModel = hiltViewModel(),
+    updates: CodexCliUpdateViewModel = hiltViewModel()
 ) {
+    val update by updates.state.collectAsStateWithLifecycle()
     val detection by viewModel.detection.collectAsStateWithLifecycle()
     val probe by viewModel.probe.collectAsStateWithLifecycle()
     val account by viewModel.account.collectAsStateWithLifecycle()
@@ -97,7 +101,14 @@ fun CodexAccountSection(
                 subtitle = when {
                     detection == null && !loading -> stringResource(R.string.codex_login_unknown)
                     detection == null -> stringResource(R.string.codex_login_loading)
-                    detection?.installed == true -> stringResource(R.string.codex_login_installed)
+                    detection?.installed == true -> when (update.phase) {
+                        Phase.Available -> stringResource(R.string.codex_cli_available, update.release?.version.orEmpty())
+                        Phase.Latest -> stringResource(R.string.codex_cli_latest)
+                        Phase.Updated -> stringResource(R.string.codex_cli_updated)
+                        Phase.CheckFailed -> stringResource(R.string.codex_cli_check_failed)
+                        Phase.InstallFailed -> stringResource(R.string.codex_cli_install_failed)
+                        else -> stringResource(R.string.codex_login_installed)
+                    }
                     else -> stringResource(R.string.codex_builtin_missing)
                 },
                 trailing = {
@@ -105,11 +116,36 @@ fun CodexAccountSection(
                         AgentActionButton(
                             text = stringResource(R.string.codex_builtin_repair),
                             onClick = { viewModel.install() },
-                            enabled = !busy
+                            enabled = !busy && !update.busy
+                        )
+                    } else if (detection?.installed == true) {
+                        AgentActionButton(
+                            text = stringResource(when (update.phase) {
+                                Phase.Checking -> R.string.codex_cli_checking
+                                Phase.Installing -> R.string.codex_cli_installing
+                                Phase.Available -> R.string.codex_cli_install
+                                Phase.CheckFailed, Phase.InstallFailed -> R.string.common_retry
+                                else -> R.string.codex_cli_check
+                            }),
+                            onClick = { updates.perform(update) },
+                            enabled = !busy && !update.busy
                         )
                     }
                 }
             )
+            if (detection?.installed == true) {
+                update.release?.let { release ->
+                    SettingsDivider()
+                    Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)) {
+                        Text(stringResource(R.string.codex_cli_notes, release.version), style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = if (release.notes.isBlank()) stringResource(R.string.codex_cli_no_notes) else release.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             if (detection?.installed == false) {
                 SettingsDivider()
                 SettingsRow(

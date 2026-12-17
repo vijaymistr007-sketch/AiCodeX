@@ -466,8 +466,13 @@ fun AIChatPanel(
     val turnUsages = remember(messages, isBusy) {
         computeTurnUsage(messages, lastTurnFinished = !isBusy)
     }
+    val periods: TokenPeriodViewModel = hiltViewModel()
+    val usageRows = androidx.compose.runtime.key(currentSessionId) {
+        remember(periods, currentSessionId) { periods.sessionTotals(currentSessionId) }
+            .collectAsStateWithLifecycle(initialValue = null).value?.takeIf { it.calls > 0 }
+    }
     val tokenUsageSummary = remember(
-        messages, sessionInputTokens, sessionOutputTokens, contextUsage,
+        messages, usageRows, sessionInputTokens, sessionOutputTokens, contextUsage,
         taskDurations, turnUsages, sessionLastInputTokens
     ) {
         val cached = messages.sumOf { it.cachedInputTokens }
@@ -480,14 +485,14 @@ fun AIChatPanel(
         val ttfts = messages.mapNotNull { it.ttfbMillis }.filter { it > 0 }
         val tpsList = turnUsages.values.mapNotNull { it.outputTokensPerSecond }.filter { it > 0 }
         TokenUsageSummary(
-            totalInputTokens = sessionInputTokens,
-            totalOutputTokens = sessionOutputTokens,
-            cachedInputTokens = cached,
+            totalInputTokens = usageRows?.input ?: sessionInputTokens.toLong(),
+            totalOutputTokens = usageRows?.output ?: sessionOutputTokens.toLong(),
+            cachedInputTokens = usageRows?.cached ?: cached.toLong(),
             contextInputTokens = contextUsage?.inputTokens ?: sessionLastInputTokens,
             contextBudget = contextUsage?.inputBudget ?: 0,
             turnCount = turns,
             stepCount = steps,
-            callCount = steps,
+            callCount = usageRows?.calls ?: steps,
             modelDurationMs = taskDurations.values.sum(),
             avgTtftMs = ttfts.takeIf { it.isNotEmpty() }?.average()?.toInt(),
             avgTps = tpsList.takeIf { it.isNotEmpty() }?.average()?.toInt()
@@ -1182,7 +1187,15 @@ fun AIChatPanel(
                         bottomReserve = with(LocalDensity.current) { inputBarReservePx.toDp() },
                         pluginEntries = welcomePluginEntries,
                         languageTag = pluginLanguageTag,
-                        workspaceName = currentWorkspace?.name,
+                        workspacePicker = {
+                            if (workspaceViewModel != null) {
+                                com.aicode.feature.workspace.presentation.component.WorkspaceChip(
+                                    viewModel = workspaceViewModel,
+                                    hasRunningSessions = { viewModel.hasRunningSessionsInCurrentWorkspace() },
+                                    isWorkspaceBusy = { viewModel.isWorkspaceBusy(it.ref, it.path) }
+                                )
+                            }
+                        },
                         onQuickPrompt = { prompt ->
                             val draft = viewModel.inputDraft.value
                             if (!draft.endsWith(prompt)) {
@@ -1381,6 +1394,7 @@ fun AIChatPanel(
                 onInterjectQueued = { viewModel.interjectQueuedRequest(it) },
                 todoItems = currentTodoItems,
                 sessionId = currentSessionId.orEmpty(),
+                modelSwitchEnabled = activeExternalSession == null && messagesReady && !isCancelling,
                 onTodoExpandedChange = { todoExpanded = it },
                 forceCollapseDashboard = pendingCodexApproval != null || imeVisible,
                 tokenEstimatePending = rewindContextUsage is RewindContextUsage.Calculating,
@@ -1450,6 +1464,9 @@ fun AIChatPanel(
                 val targetMsg = messages.find { it.id == targetId }
                 RewindOptionsBottomSheet(
                     promptSnippet = targetMsg?.content ?: "",
+                    showCodeOptions = targetMsg != null && messages.any {
+                        it.timestamp >= targetMsg.timestamp && it.role == MessageRole.TOOL
+                    },
                     onOptionSelected = { option ->
                         viewModel.executeRewindOption(targetId, option) { text, attachments ->
                             viewModel.updateInputDraft(text)

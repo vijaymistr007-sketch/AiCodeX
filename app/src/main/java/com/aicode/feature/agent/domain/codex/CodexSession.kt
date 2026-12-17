@@ -11,6 +11,19 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+internal fun deepSeekConfig(servers: Set<String>) = buildJsonObject {
+    put("web_search", "disabled")
+    put("features", buildJsonObject {
+        put("apps", false)
+        put("plugins", false)
+        put("tool_search", false)
+    })
+    // 0.130.0 合并配置表，空表不会移除已有 MCP 命名空间。
+    put("mcp_servers", buildJsonObject {
+        servers.forEach { put(it, buildJsonObject { put("enabled", false) }) }
+    })
+}
+
 /**
  * 一个 Codex 线程（thread）的会话封装。
  *
@@ -60,7 +73,13 @@ class CodexSession(
             }
         )
         client.notify(CodexMethods.INITIALIZED, buildJsonObject {})
+        val overrides = if (model?.contains("deepseek", ignoreCase = true) == true) {
+            val result = client.request("config/read", buildJsonObject { cwd?.let { put("cwd", it) } })
+            val config = result["config"] as JsonObject
+            deepSeekConfig((config["mcp_servers"] as? JsonObject)?.keys.orEmpty())
+        } else null
         val params = buildJsonObject {
+            overrides?.let { put("config", it) }
             cwd?.let { put("cwd", it) }
             model?.let { put("model", it) }
             put("approvalPolicy", approvalPolicy)
@@ -77,7 +96,7 @@ class CodexSession(
     }
 
     /** 在已建立的线程上开一轮，返回 turnId。 */
-    suspend fun startTurn(text: String, images: List<String> = emptyList()): String {
+    suspend fun startTurn(text: String, images: List<String> = emptyList(), fast: Boolean = false): String {
         val tid = start()
         val input = buildJsonArray {
             add(
@@ -110,6 +129,7 @@ class CodexSession(
             )
             model?.let { put("model", it) }
             effort?.let { put("effort", it) }
+            if (fast) put("serviceTier", "fast") else put("serviceTier", kotlinx.serialization.json.JsonNull)
             put("summary", "auto")
         }
         val result = client.request(CodexMethods.TURN_START, params)

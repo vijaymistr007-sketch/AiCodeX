@@ -239,11 +239,17 @@ class CodexProviderStore internal constructor(
         Snapshot(state.entries.filterNot { it.provider.id == id }, state.activeId?.takeUnless { it == id })
     }
 
-    suspend fun launchConfig(): CodexLaunchConfig? = withContext(Dispatchers.IO) {
+    suspend fun launchConfig(
+        providerOverride: Pair<Boolean, String?> = false to null
+    ): CodexLaunchConfig? = withContext(Dispatchers.IO) {
+        val (explicit, requested) = providerOverride
+        if (explicit && requested == null) return@withContext null
         mutex.withLock {
             val state = load()
-            val id = state.activeId ?: return@withLock null
-            val entry = state.entries.single { it.provider.id == id }
+            val id = (if (explicit) requested else state.activeId) ?: return@withLock null
+            val entry = requireNotNull(state.entries.singleOrNull { it.provider.id == id }) {
+                "供应商不存在"
+            }
             val provider = entry.provider
             val prefix = "model_providers.$id"
             val env = mutableMapOf(ENV_KEY to entry.current().value)

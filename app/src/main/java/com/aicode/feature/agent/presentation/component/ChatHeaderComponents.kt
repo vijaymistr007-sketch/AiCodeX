@@ -141,7 +141,7 @@ internal fun ChatHeader(
                 } else {
                     Spacer(Modifier.width(40.dp))
                 }
-                Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.widthIn(min = 40.dp), contentAlignment = Alignment.Center) {
                     BetaBuildBadge()
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -408,7 +408,7 @@ internal fun WelcomeState(
     bottomReserve: Dp,
     pluginEntries: List<PluginUiEntry> = emptyList(),
     languageTag: String = "zh-CN",
-    workspaceName: String? = null,
+    workspacePicker: (@Composable () -> Unit)? = null,
     onQuickPrompt: (String) -> Unit = {},
     onPluginEntry: (PluginUiEntry) -> Unit = {},
     modifier: Modifier = Modifier
@@ -448,14 +448,14 @@ internal fun WelcomeState(
                 )
             }
             Spacer(Modifier.height(Spacing.md))
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (!workspaceName.isNullOrBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("AiCode", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("X", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.semanticColors.success)
+            }
+            if (workspacePicker != null) {
                 Spacer(Modifier.height(Spacing.xs))
-                WelcomeOption(icon = FeatherIcons.Folder, text = workspaceName)
+                workspacePicker()
             }
             Spacer(Modifier.height(Spacing.xl))
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {

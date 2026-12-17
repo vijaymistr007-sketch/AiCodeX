@@ -50,7 +50,7 @@ class CodexBackend(
     private data class SessionConfig(
         val project: String?, val cwd: String?, val model: String?, val effort: String?,
         val approval: String, val sandbox: String, val revision: String?, val sessionId: String?,
-        val pluginTools: List<JsonObject>
+        val pluginTools: List<JsonObject>, val providerOverride: Pair<Boolean, String?>
     )
 
     data class CompactTarget(val sessionId: String, val threadId: String) {
@@ -104,13 +104,19 @@ class CodexBackend(
         approvalPolicy: String = "on-request",
         sandboxMode: String = "workspace-write",
         sessionId: String? = null,
-        pluginTools: List<JsonObject> = emptyList()
+        pluginTools: List<JsonObject> = emptyList(),
+        providerOverride: Pair<Boolean, String?> = false to null
     ): CodexSession {
         return clientMutex.withLock {
             val profile = runtimeProfile ?: engine.selectedProfile()
-            val launch = providerStore?.launchConfig()
+            val selection = if (providerOverride.first) providerOverride else false to null
+            require(selection.second == null || providerStore != null) { "供应商不存在" }
+            val launch = providerStore?.launchConfig(selection)
+            val args = if (selection.first && launch == null) {
+                listOf("-c", "model_provider=\"openai\"")
+            } else launch?.args.orEmpty()
             val config = SessionConfig(projectPath, cwd, model ?: launch?.model, effort,
-                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList())
+                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection)
             session?.let {
                 if (sessionConfig == config && client?.runningIn(profile) == true) return@withLock it
             }
@@ -118,12 +124,12 @@ class CodexBackend(
             val created = CodexAppServerClient(
                 engine = engine,
                 projectPath = projectPath,
-                programArgs = (launch?.args.orEmpty()) + listOf("app-server", "--listen", "stdio://"),
+                programArgs = args + listOf("app-server", "--listen", "stdio://"),
                 extraEnv = launch?.env.orEmpty(),
                 runtimeProfile = profile,
                 pluginTools = config.pluginTools
             )
-            val s = CodexSession(created, cwd = cwd, model = model ?: launch?.model,
+            val s = CodexSession(created, cwd = cwd, model = config.model,
                 effort = effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode)
             try {
                 s.start()
@@ -156,7 +162,9 @@ class CodexBackend(
         } catch (_: Exception) {
             return@withLock false
         }
-        if (clientRevision == launch?.revision && client?.runningIn(profile) == true) return@withLock true
+        if (sessionConfig?.providerOverride?.first != true && clientRevision == launch?.revision &&
+            client?.runningIn(profile) == true
+        ) return@withLock true
         close()
         val c = CodexAppServerClient(
             engine = engine,

@@ -1,0 +1,17 @@
+<resources>
+    <string name="cmp_title">Session model</string>
+    <string name="cmp_search">Search providers or models</string>
+    <string name="cmp_current">Current</string>
+    <string name="cmp_manual">Enter model ID</string>
+    <string name="cmp_use">Use</string>
+    <string name="cmp_default">Official default</string>
+    <string name="cmp_fetch">Fetch models</string>
+    <string name="cmp_empty">The provider returned no models</string>
+    <string name="cmp_none">No matches. Clear search to fetch models or enter an ID.</string>
+    <string name="cmp_test">Test</string>
+    <string name="cmp_busy">Requesting…</string>
+    <string name="cmp_failed">Request failed. Check settings or retry.</string>
+    <string name="cmp_ok">Passed · %1$d ms</string>
+    <string name="cmp_confirm">Send a test request to %2$s via %1$s? Charges may apply. Chat content will not be sent.</string>
+    <string name="cmp_cancel">Cancel</string>
+</resources>

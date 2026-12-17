@@ -23,6 +23,7 @@ import javax.inject.Singleton
 class MessagePersistenceUseCase @Inject constructor(
     private val agentMessageDao: AgentMessageDao,
     private val agentDatabase: AgentDatabase,
+    private val sessionUseCase: SessionUseCase,
     private val pluginObservations: PluginObservationEvents
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -133,6 +134,7 @@ class MessagePersistenceUseCase @Inject constructor(
                 isContextExcluded = isContextExcluded
             )
         )
+        if (role == MessageRole.USER && !isCompacted) sessionUseCase.fillSessionTitle(sessionId)
         if (workspaceRef != null) pluginObservations.messagesChanged(sessionId, workspaceRef)
     }
 

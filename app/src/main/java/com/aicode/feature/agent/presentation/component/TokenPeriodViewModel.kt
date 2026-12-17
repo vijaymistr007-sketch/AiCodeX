@@ -21,6 +21,8 @@ internal data class TokenPeriods(val today: Long, val week: Long, val month: Lon
 internal class TokenPeriodViewModel @Inject constructor(
     private val records: LlmCallRecordDao
 ) : ViewModel() {
+    fun sessionTotals(id: String?) = records.sessionTotals(id)
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val totals = flow {
         while (true) {

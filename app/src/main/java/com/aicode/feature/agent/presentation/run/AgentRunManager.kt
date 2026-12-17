@@ -909,7 +909,10 @@ class AgentRunManager @Inject constructor(
         releaseKeepalive()
     }
 
+    private val sessionModels = SessionModelStore(context)
+
     fun clearSessionRuntimeState(sessionId: String) {
+        sessionModels.save(sessionId, null)
         clearContextUsage(sessionId)
         streamingAssistantStore.clearSession(sessionId)
         _queuedRequests.update { it - sessionId }
@@ -1046,13 +1049,15 @@ class AgentRunManager @Inject constructor(
                 } catch (_: Exception) {
                     emptyList()
                 }
+                val selection = sessionModels.read(sessionId)
                 val codex = codexBackend.open(
                     pluginTools = pluginTools,
                     sessionId = sessionId,
                     projectPath = cwd.ifBlank { null },
                     cwd = cwd.ifBlank { null },
-                    model = agentEngineSettings.model().ifBlank { null },
-                    effort = agentEngineSettings.effort().ifBlank { null }
+                    model = (selection?.model ?: agentEngineSettings.model()).ifBlank { null },
+                    effort = (selection?.effort ?: agentEngineSettings.effort()).ifBlank { null },
+                    providerOverride = selection.providerOverride,
                 )
                 val text = StringBuilder()
                 val reasoning = CodexSummary()
@@ -1335,7 +1340,7 @@ class AgentRunManager @Inject constructor(
                 val startedAt = System.currentTimeMillis()
                 var usageStatus = "error"
                 try {
-                    val turnId = codex.startTurn(request, images = inputImages.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } })
+                    val turnId = codex.startTurn(request, fast = selection?.fast == true, images = inputImages.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } })
                     expectedTurn.complete(turnId)
                     val end = withTimeoutOrNull(30 * 60 * 1000L) { done.await() }
                     when {

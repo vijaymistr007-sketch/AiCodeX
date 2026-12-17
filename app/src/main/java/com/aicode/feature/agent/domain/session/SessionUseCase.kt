@@ -23,6 +23,8 @@ class SessionUseCase @Inject constructor(
     companion object {
         private const val TAG = "SessionUseCase"
         const val TITLE_MAX = 20
+        private const val NEW_SESSION = "新会话"
+        private val DEFAULT_TITLES = listOf("", NEW_SESSION, "新对话", "New Chat", "New Session")
         /** 工具占位行前缀：标记「执行中、结果未回」的孤儿，UI 与回放据此识别。 */
         const val PENDING_TOOL_MARKER = "[running]"
         /** 历史版本 emoji 前缀；冷启动收尾与回放仍需识别。 */
@@ -44,6 +46,7 @@ class SessionUseCase @Inject constructor(
             }
             if (n > 0) FileLogger.i(TAG, "冷启动收尾 $n 条残留「执行中」工具行为已中断")
         }.onFailure { FileLogger.e(TAG, "回收残留执行中工具行失败", it) }
+        chatSessionDao.defaultTitleSessionIds(DEFAULT_TITLES).forEach { fillSessionTitle(it) }
     }
 
     fun newSessionEntity(
@@ -55,7 +58,7 @@ class SessionUseCase @Inject constructor(
         val now = System.currentTimeMillis()
         return ChatSessionEntity(
             id = UUID.randomUUID().toString(),
-            title = "新会话",
+            title = NEW_SESSION,
             workspacePath = workspacePath,
             createdAt = now,
             updatedAt = now,
@@ -119,9 +122,17 @@ class SessionUseCase @Inject constructor(
     }
 
     fun deriveTitle(request: String): String {
-        val clean = request.trim().replace(Regex("\\s+"), " ")
-        return if (clean.length <= TITLE_MAX) clean.ifBlank { "新对话" }
-        else clean.take(TITLE_MAX) + "…"
+        val clean = request.trim().replace(Regex("[\\s\\p{Z}]+"), " ")
+        if (clean.codePointCount(0, clean.length) <= TITLE_MAX) return clean
+        return clean.substring(0, clean.offsetByCodePoints(0, TITLE_MAX)) + "…"
+    }
+
+    suspend fun fillSessionTitle(sessionId: String) {
+        val first = chatSessionDao.firstTitleMessage(sessionId, DEFAULT_TITLES) ?: return
+        val title = deriveTitle(first)
+        if (title.isNotBlank() && title !in DEFAULT_TITLES) {
+            chatSessionDao.fillDefaultTitle(sessionId, title, DEFAULT_TITLES)
+        }
     }
 
     /** 删除会话及其全部子代理会话（消息 + 会话记录一并删除）。返回被删除的会话 id 列表。 */

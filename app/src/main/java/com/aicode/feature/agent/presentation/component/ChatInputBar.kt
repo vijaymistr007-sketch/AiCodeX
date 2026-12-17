@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -167,7 +168,8 @@ internal fun ChatInputBar(
     tokenUsage: TokenUsageSummary? = null,
     onCompact: (() -> Unit)? = null,
     todoItems: List<TodoItem> = emptyList(),
-    sessionId: String = "",
+    sessionId: String,
+    modelSwitchEnabled: Boolean,
     onTodoExpandedChange: (Boolean) -> Unit = {},
     forceCollapseDashboard: Boolean = false,
     /** 消息列表正在滚动时内容区淡出到 40%，停止滚动恢复；用于长列表阅读时降低底部干扰（同 git 页 tab 栏）。 */
@@ -378,7 +380,9 @@ internal fun ChatInputBar(
                         onClick = { showAttachmentSheet = true }
                     )
                     Box(Modifier.weight(1f).padding(horizontal = Spacing.sm)) {
-                        ChatModelSwitch(enabled = !isBusy)
+                        if (sessionId.isNotBlank()) key(sessionId) {
+                            ChatModelSwitch(sessionId, enabled = modelSwitchEnabled && !isBusy)
+                        }
                     }
                     if (tokenUsage != null) {
                         Row(
