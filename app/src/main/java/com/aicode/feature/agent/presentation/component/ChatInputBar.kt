@@ -668,8 +668,6 @@ internal fun SendButton(
 }
 
 @Composable
-
-@Composable
 internal fun StatusBanner(state: AgentUIState) {
     // 退出动画期间 state 已不是 Error，when 会走 else 渲染空内容，横幅的淡出就变成了瞬间消失；
     // 拿最后一次的错误文本兜住整段退场。
@@ -773,8 +771,6 @@ private fun ErrorBubble(message: String) {
  * 计划审查面板：AI 从 PLAN 模式切回 BUILD 时弹出，展示计划摘要供用户批准或继续反馈。
  * 风格与 ToolPermissionPanel / AskUserQuestionPanel 一致。
  */
-@Composable
-
 /**
  * 会话持续目标（goal）的常驻卡片：置于输入框上方，显示目标文本、状态与暂停/恢复、清除操作。
  * 样式与输入框卡片一致（圆角 + 描边）。
@@ -867,4 +863,5 @@ private fun GoalBannerRow(
             }
         }
     }
+}
 }

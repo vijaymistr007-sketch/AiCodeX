@@ -308,15 +308,9 @@ class AIEditorApp : Application(), Configuration.Provider {
     @Inject
     lateinit var remoteRepository: com.aicode.feature.workspace.domain.repository.RemoteRepository
 
-    /** 模型元数据服务：启动即异步从本仓库拉取模型目录（12h 缓存，失败静默，兜底内置数据）。 */
-    @Inject
-
     /** 可下载镜像目录：启动即异步从仓库 data 分支拉取最新版本清单（12h 缓存，失败静默，兜底内置 assets）。 */
     @Inject
     lateinit var containerImageCatalog: com.aicode.feature.agent.domain.container.ContainerImageCatalog
-
-    /** 提供商级代理注册表：启动即构建 provider→代理 索引，供 AppProxy 按 target host 分派。 */
-    @Inject
 
     /** 进程级 AI 执行器：启动即接管运行态与订阅，Activity 被回收后任务继续。 */
     @Inject
@@ -389,10 +383,6 @@ class AIEditorApp : Application(), Configuration.Provider {
         // 启动即把旧版明文的 git 凭据文件迁移为编码格式。
         appScope.launch {
             fileCredentialRepository.migrateToEncoded()
-        }
-        // 启动即异步刷新本仓库模型元数据（12h 缓存；失败静默，resolve 兜底内置 assets 数据）。
-        appScope.launch {
-            modelMetadataService.refreshFromNetworkIfStale()
         }
         // 启动即异步刷新仓库 providers.json 预设（12h 缓存；失败静默，兜底本地磁盘与内置 assets）。
         appScope.launch {

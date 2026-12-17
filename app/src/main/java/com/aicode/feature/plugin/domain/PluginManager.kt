@@ -345,20 +345,6 @@ class PluginManager internal constructor(
         return _plugins.value.flatMap { it.content.hooks }
     }
 
-    /** 当前生效的插件 MCP server：插件启用即可用。 */
-    fun activeMcpServers(): List<PluginMcpServer> {
-        ensureLoaded()
-        return _plugins.value
-            .filter { it.isActive }
-            .flatMap { it.content.mcp }
-    }
-
-    /** 全部插件声明的 MCP server，不论插件是否启用；供设置页展示。 */
-    fun allMcpServers(): List<PluginMcpServer> {
-        ensureLoaded()
-        return _plugins.value.flatMap { it.content.mcp }
-    }
-
     /** 读取并校验 [input] 中的插件包，通过后暂存等待 [install]。同一时刻只保留一个待确认的暂存包。 */
     suspend fun preview(input: InputStream, development: Boolean = false): PluginPreviewResult = withContext(Dispatchers.IO) {
         try {

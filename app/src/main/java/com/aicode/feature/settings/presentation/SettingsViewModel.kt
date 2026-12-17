@@ -66,9 +66,6 @@ import com.aicode.feature.settings.data.repository.BackgroundSettingsRepository
 import com.aicode.feature.workspace.domain.RemoteAgentConfigIdentityChangedException
 import com.aicode.feature.workspace.domain.model.RemoteConnection
 import com.aicode.feature.workspace.domain.repository.RemoteRepository
-import com.aicode.feature.settings.domain.model.DashboardContext
-import com.aicode.feature.settings.domain.model.modelMetadataKey
-import com.aicode.feature.settings.domain.model.ProviderDashboardResult
 import com.aicode.feature.settings.domain.model.ProxyType
 import com.aicode.R
 import com.aicode.core.theme.ThemePackSlot
@@ -755,7 +752,6 @@ class SettingsViewModel @Inject constructor(
             }
 
             launch {
-            launch {
                 permissionRulesRepository.globalRulesFlow.collectLatest {
                     _globalRules.value = it
                 }
@@ -773,8 +769,6 @@ class SettingsViewModel @Inject constructor(
                 }
             }
 
-            launch {
-                combine(
         }
     }
 
@@ -1607,4 +1601,5 @@ private fun String.hasExtension(exts: Set<String>): Boolean {
     val dot = lastIndexOf('.')
     if (dot < 0 || dot == length - 1) return false
     return substring(dot + 1).lowercase() in exts
+}
 }

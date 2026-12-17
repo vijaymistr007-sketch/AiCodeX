@@ -45,6 +45,7 @@ import com.aicode.feature.settings.data.repository.StartupSessionMode
 import com.aicode.feature.agent.domain.model.AgentImage
 import com.aicode.feature.agent.domain.model.AgentMessage
 import com.aicode.feature.agent.domain.model.AgentMode
+import com.aicode.feature.agent.domain.model.ContextUsage
 import com.aicode.feature.agent.domain.model.GoalStatus
 import com.aicode.feature.agent.domain.model.ChatSession
 import com.aicode.feature.agent.domain.model.ReasoningEffort
@@ -57,7 +58,6 @@ import com.aicode.feature.plugin.domain.session.ExternalSessionGroup
 import com.aicode.feature.plugin.domain.session.ExternalSessionMessage
 import com.aicode.feature.plugin.domain.session.ExternalSessionPage
 import com.aicode.feature.plugin.domain.session.ExternalSessionSummary
-import com.aicode.feature.plugin.runtime.ExternalSessionQuestionService
 import com.aicode.feature.plugin.runtime.ExternalSessionService
 import com.aicode.feature.plugin.runtime.ExternalSessionStore
 import com.aicode.feature.plugin.runtime.ExternalSessionWatchApply
@@ -264,6 +264,20 @@ class AIAgentViewModel @Inject constructor(
     ) { id, states ->
         if (id == null) AgentUIState.Idle else (states[id] ?: AgentUIState.Idle)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AgentUIState.Idle)
+
+    val pendingCodexApproval = codexApprovalManager.pendingRequest
+
+    val queuedRequests: StateFlow<List<QueuedRequest>> = combine(_currentSessionId, agentRunManager.queuedRequests) { id, queues ->
+        if (id == null) emptyList() else queues[id] ?: emptyList()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val isCancelling: StateFlow<Boolean> = combine(
+        _currentSessionId, agentRunManager.cancellingSessions
+    ) { id, sessions ->
+        id != null && id in sessions
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val contextUsages: StateFlow<Map<String, ContextUsage>> = MutableStateFlow(emptyMap())
 
     private val _messageLimit = MutableStateFlow<Map<String, Int>>(emptyMap())
     private val defaultLimit = 30

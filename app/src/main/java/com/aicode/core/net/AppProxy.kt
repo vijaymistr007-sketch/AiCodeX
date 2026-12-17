@@ -36,9 +36,6 @@ object AppProxy {
     @Volatile
     private var appContext: Context? = null
 
-    /** 提供商级代理注册表（DI 注入后注册）：按目标 host 分派 provider 专属代理。 */
-    @Volatile
-
     /** 在 Application.attachBaseContext 中调用（早于 OkHttpClient 首次构建）。 */
     fun applyGlobal(context: Context) {
         // attachBaseContext 阶段 getApplicationContext() 可能为 null（Application 尚未完全

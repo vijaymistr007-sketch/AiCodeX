@@ -355,6 +355,8 @@ fun AIChatPanel(
     }
 
     val isBusy = agentState is AgentUIState.Loading || agentState is AgentUIState.Streaming
+    val canUploadFiles = projectRoot.isNotBlank()
+    val canUploadImages = projectRoot.isNotBlank()
     val rewindUsage = (rewindContextUsage as? RewindContextUsage.Ready)?.takeIf {
         it.workspaceRef == currentSession?.workspaceRef && it.workspacePath == currentSession?.workspacePath
     }?.estimate?.usage

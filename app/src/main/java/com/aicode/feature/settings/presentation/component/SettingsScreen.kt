@@ -818,6 +818,129 @@ fun SettingsScreen(
                 SettingsSection.CodexSessions -> CodexSessionsSection()
                 SettingsSection.CodexProvider -> CodexProviderSection()
                 SettingsSection.CodexAccount -> CodexAccountSection()
+                SettingsSection.Container -> ContainerSection(
+                    profiles = containerProfiles,
+                    activeProfileId = activeProfileId,
+                    defaultContainerId = defaultContainerId,
+                    osMap = containerOsMap,
+                    showAddSheetExternal = showContainerAddSheet,
+                    onDismissAddSheet = { showContainerAddSheet = false },
+                    onSelect = { viewModel.setActiveContainerProfile(it) },
+                    pluginBackends = pluginExecutionBackends,
+                    activeBackendId = activeBackendId,
+                    onSelectPluginBackend = { viewModel.setActiveExecutionBackend(it) },
+                    onSetDefaultContainer = { viewModel.setDefaultContainerId(it) },
+                    onSaveCustom = { viewModel.saveCustomContainerProfile(it) },
+                    onEditCustom = { viewModel.editCustomContainerProfile(it) },
+                    onDeleteProfile = { viewModel.deleteContainerProfile(it) },
+                    onResetProfile = { profile ->
+                        // 重置与切换容器同等破坏性：rootfs 整体删掉，AI 会话与终端标签必须全部停掉，
+                        // 否则它们会继续读写正在被删的目录。
+                        onStopAllAndCloseTerminal()
+                        viewModel.resetContainer(profile)
+                    },
+                    resetState = containerReset,
+                    onRestoreBuiltin = { viewModel.restoreBuiltinAlpine() },
+                    remoteConnections = remoteConnections,
+                    onReorder = { fromIndex, toIndex ->
+                        viewModel.reorderContainerProfiles(fromIndex, toIndex)
+                    }
+                )
+                SettingsSection.ContainerDownloads -> ContainerImageDownloadSection(
+                    catalog = imageCatalog,
+                    imageVersions = imageVersions,
+                    state = imageDownload,
+                    downloadedImages = downloadedImages,
+                    sourceUnavailableIds = sourceUnavailableIds,
+                    selectedSourceName = viewModel.sourceDisplayName(selectedImageSource, languageTag),
+                    selection = selectionFor(SettingsSection.ContainerDownloads),
+                    onDownload = { entry -> viewModel.startContainerImageDownload(entry, selectedImageSource) },
+                    onCancel = { viewModel.cancelContainerImageDownload() },
+                    onImport = { entryId, fileUri -> viewModel.importDownloadedImage(entryId, fileUri) },
+                    onDelete = { entryId -> viewModel.deleteDownloadedImage(entryId) },
+                    onBatchDelete = { ids -> viewModel.deleteDownloadedImages(ids) }
+                )
+                SettingsSection.Proxy -> ProxySection(
+                    config = proxyConfig,
+                    testState = proxyTestState,
+                    onTestProxy = viewModel::testProxy,
+                    onSetEnabled = viewModel::setProxyEnabled,
+                    onSetType = viewModel::setProxyType,
+                    onSetHost = viewModel::setProxyHost,
+                    onSetPort = viewModel::setProxyPort,
+                    onSetUsername = viewModel::setProxyUsername,
+                    onSetPassword = viewModel::setProxyPassword,
+                    onSetNoProxy = viewModel::setProxyNoProxy
+                )
+                SettingsSection.Log -> LogSection(
+                    current = logLevel,
+                    onOpenLevelSheet = { showLogLevelSheet = true },
+                    state = logViewerState,
+                    onSelectSource = { logViewer.selectLogSource(it) },
+                    onSelectFile = { logViewer.selectLogFile(it) },
+                    onDeleteFile = { logViewer.deleteLogFile(it) },
+                    onSelectLevelFilter = { logViewer.setLogLevelFilter(it) },
+                    onSelectTagFilter = { logViewer.setLogTagFilter(it) },
+                    onClearMcpFilter = { logViewer.refreshLogs(filterServerName = null) },
+                    onLoadEarlier = { logViewer.loadEarlierLogs() },
+                    onLoadAiDetail = { logViewer.loadAiBlockDetail(it) },
+                    onRefresh = { logViewer.refreshLogs(silent = true) }
+                )
+                SettingsSection.Permissions -> PermissionsSection(
+                    projectName = currentProjectName,
+                    projectRules = projectRules,
+                    globalRules = globalRules,
+                    disableSafetyInterception = disableSafetyInterception,
+                    onToggleSafetyInterception = { viewModel.setDisableSafetyInterception(it) },
+                    onDeleteProject = { viewModel.deleteProjectRule(it) },
+                    onPromote = { viewModel.promoteRuleToGlobal(it) },
+                    onDeleteGlobal = { viewModel.deleteGlobalRule(it) }
+                )
+                SettingsSection.AppPermissions -> {
+                    val shizukuViewModel: ShizukuViewModel =
+                        androidx.hilt.navigation.compose.hiltViewModel()
+                    val shizukuState by shizukuViewModel.state.collectAsStateWithLifecycle()
+                    AppPermissionsSection(
+                        shizukuState = shizukuState,
+                        onRequestShizukuPermission = { shizukuViewModel.requestPermission() },
+                        onOpenShizuku = { shizukuViewModel.openShizukuApp() },
+                        onRefreshShizuku = { shizukuViewModel.refresh() }
+                    )
+                }
+                SettingsSection.BackgroundRun -> BackgroundRunSection(
+                    keepaliveEnabled = keepaliveEnabled,
+                    onToggleKeepalive = { viewModel.setKeepaliveEnabled(it) },
+                    screenOnEnabled = screenOnEnabled,
+                    onToggleScreenOn = { viewModel.setScreenOnEnabled(it) },
+                    agentSoundEnabled = agentSoundEnabled,
+                    onToggleAgentSound = { viewModel.setAgentSoundEnabled(it) },
+                    liveNotificationEnabled = liveNotificationEnabled,
+                    onToggleLiveNotification = { viewModel.setLiveNotificationEnabled(it) },
+                    approvalNotificationEnabled = approvalNotificationEnabled,
+                    onToggleApprovalNotification = { viewModel.setApprovalNotificationEnabled(it) }
+                )
+                SettingsSection.Storage -> storageViewModel?.let { StorageSectionHost(viewModel = it) }
+                SettingsSection.SessionManagement -> sessionManagementViewModel?.let { vm ->
+                    SessionManagementSectionHost(
+                        viewModel = vm,
+                        selection = selectionFor(SettingsSection.SessionManagement),
+                        onOpenDetail = { section = SettingsSection.SessionDetail },
+                        onOpenInChat = onOpenSessionInWorkspace,
+                        onFollowMovedSession = onFollowMovedSession,
+                        onStopAllAndCloseTerminal = onStopAllAndCloseTerminal,
+                        onSessionsMutated = onSessionsMutated
+                    )
+                }
+                SettingsSection.SessionDetail -> sessionManagementViewModel?.let { vm ->
+                    SessionDetailSectionHost(
+                        viewModel = vm,
+                        onOpenInChat = onOpenSessionInWorkspace,
+                        onFollowMovedSession = onFollowMovedSession,
+                        onStopAllAndCloseTerminal = onStopAllAndCloseTerminal,
+                        onSessionsMutated = onSessionsMutated,
+                        onDeletedNavigateBack = { section = SettingsSection.SessionManagement }
+                    )
+                }
                 SettingsSection.RemoteServers -> {} // 已在上方 early return 处理
                 SettingsSection.Backup -> {} // 已在上方 early return 处理
                 SettingsSection.Plugins -> PluginsSection(

@@ -169,42 +169,6 @@ internal fun SettingsMenu(
             )
             SettingsDivider()
             SettingsRow(
-                icon = FeatherIcons.Cloud,
-                iconKey = "settings.providers",
-                title = stringResource(SettingsSection.Providers.titleRes),
-                onClick = { onOpen(SettingsSection.Providers) },
-                modifier = Modifier.onboardingTarget(OnboardingStep.CONFIG_PROVIDER)
-            )
-            SettingsDivider()
-            SettingsRow(
-                icon = FeatherIcons.Cpu,
-                iconKey = "settings.defaultModels",
-                title = stringResource(SettingsSection.DefaultModels.titleRes),
-                onClick = { onOpen(SettingsSection.DefaultModels) }
-            )
-            SettingsDivider()
-            SettingsRow(
-                icon = FeatherIcons.Box,
-                iconKey = "settings.mcp",
-                title = stringResource(SettingsSection.Mcp.titleRes),
-                onClick = { onOpen(SettingsSection.Mcp) }
-            )
-            SettingsDivider()
-            SettingsRow(
-                icon = FeatherIcons.Book,
-                iconKey = "settings.skills",
-                title = stringResource(SettingsSection.Skills.titleRes),
-                onClick = { onOpen(SettingsSection.Skills) }
-            )
-            SettingsDivider()
-            SettingsRow(
-                icon = FeatherIcons.Users,
-                iconKey = "settings.subAgents",
-                title = stringResource(SettingsSection.SubAgents.titleRes),
-                onClick = { onOpen(SettingsSection.SubAgents) }
-            )
-            SettingsDivider()
-            SettingsRow(
                 icon = FeatherIcons.Package,
                 iconKey = "settings.plugins",
                 title = stringResource(SettingsSection.Plugins.titleRes),
@@ -218,12 +182,6 @@ internal fun SettingsMenu(
                 }
             )
             SettingsDivider()
-            SettingsRow(
-                icon = FeatherIcons.MessageSquare,
-                iconKey = "settings.prompts",
-                title = stringResource(SettingsSection.Prompts.titleRes),
-                onClick = { onOpen(SettingsSection.Prompts) }
-            )
             PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_AI, pluginLanguageTag, onOpenPluginPage)
         }
 
@@ -287,13 +245,6 @@ internal fun SettingsMenu(
                 iconKey = "settings.sessionManagement",
                 title = stringResource(SettingsSection.SessionManagement.titleRes),
                 onClick = { onOpen(SettingsSection.SessionManagement) }
-            )
-            SettingsDivider()
-            SettingsRow(
-                icon = FeatherIcons.BarChart2,
-                iconKey = "settings.tokenStats",
-                title = stringResource(SettingsSection.TokenStats.titleRes),
-                onClick = { onOpen(SettingsSection.TokenStats) }
             )
             SettingsDivider()
             SettingsRow(

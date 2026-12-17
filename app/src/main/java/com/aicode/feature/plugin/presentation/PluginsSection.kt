@@ -74,7 +74,6 @@ import com.aicode.core.ui.FloatingTabItem
 import com.aicode.feature.plugin.domain.InstalledPlugin
 import com.aicode.feature.plugin.domain.PluginContent
 import com.aicode.feature.plugin.domain.PluginInstallOrigin
-import com.aicode.feature.plugin.domain.PluginMcpServer
 import com.aicode.feature.plugin.domain.PluginStatus
 import com.aicode.feature.plugin.runtime.PluginRuntimeStatus
 import com.aicode.feature.settings.presentation.component.LazyGroupItem
@@ -113,22 +112,6 @@ internal fun currentLanguageTag(): String = LocalConfiguration.current.locales[0
 internal fun InstalledPlugin.displayName(languageTag: String): String =
     manifest?.name?.resolve(languageTag) ?: id
 
-@Composable
-internal fun mcpDescription(server: PluginMcpServer): String {
-    val transport = stringResource(
-        when {
-            server.config.isStdio -> R.string.plugins_mcp_transport_stdio
-            server.config.isSse -> R.string.plugins_mcp_transport_sse
-            else -> R.string.plugins_mcp_transport_http
-        }
-    )
-    val target = if (server.config.isStdio) {
-        (listOfNotNull(server.config.command) + server.config.args).joinToString(" ")
-    } else {
-        server.config.url.orEmpty()
-    }
-    return if (target.isBlank()) transport else "$transport · $target"
-}
 
 /**
  * 设置 → 插件：底部 tab 切换「已安装」「开发中」（开启开发者侧载时）与「插件商店」。
@@ -793,22 +776,6 @@ internal fun pluginCapabilityGroups(content: PluginContent, languageTag: String)
 @Composable
 internal fun pluginContentItems(content: PluginContent, languageTag: String): List<PluginContentItem> {
     val items = mutableListOf<PluginContentItem>()
-    content.skills.forEach { entry ->
-        items += PluginContentItem(
-            FeatherIcons.BookOpen,
-            entry.localId,
-            entry.skill.description,
-            PluginContentCategory.SKILLS
-        )
-    }
-    content.agents.forEach { entry ->
-        items += PluginContentItem(
-            FeatherIcons.Users,
-            entry.localId,
-            entry.definition.description,
-            PluginContentCategory.AGENTS
-        )
-    }
     content.workspaceTools.forEach { entry ->
         items += PluginContentItem(
             FeatherIcons.Tool,
@@ -852,14 +819,6 @@ internal fun pluginContentItems(content: PluginContent, languageTag: String): Li
             entry.event,
             entry.handler,
             PluginContentCategory.HOOKS
-        )
-    }
-    content.mcp.forEach { entry ->
-        items += PluginContentItem(
-            FeatherIcons.Server,
-            entry.originalName,
-            mcpDescription(entry),
-            PluginContentCategory.MCP
         )
     }
     content.executionBackends.forEach { entry ->

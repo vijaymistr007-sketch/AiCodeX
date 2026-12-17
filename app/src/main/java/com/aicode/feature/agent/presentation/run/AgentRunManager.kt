@@ -27,6 +27,7 @@ import com.aicode.feature.agent.domain.container.BackendExecutionContext
 import com.aicode.feature.agent.domain.model.AgentImage
 import com.aicode.feature.agent.domain.model.AgentMessage
 import com.aicode.feature.agent.domain.model.AgentMode
+import com.aicode.feature.agent.domain.model.ContextUsageEstimate
 import com.aicode.feature.agent.domain.model.GoalStatus
 import com.aicode.feature.agent.domain.session.AgentChatRequest
 import com.aicode.feature.agent.domain.session.AgentChatRequestBus
@@ -459,6 +460,7 @@ class AgentRunManager @Inject constructor(
                     agentLiveNotificationManager.update(running)
                 }
         }
+    }
 
     private fun setAgentState(sessionId: String, state: AgentUIState) {
         _agentStates.update { it + (sessionId to state) }
@@ -1339,36 +1341,25 @@ class AgentRunManager @Inject constructor(
         // 会话忙时保持原有「入队」语义，等占用方结束后再解析固定的工作区上下文。
         if (isSessionBusy(sessionId)) return null
         // AiCodeX 只使用 Codex 引擎：把这一轮交给外部 `codex app-server`，与自带引擎共用会话 / 消息表。
-        if (agentEngineSettings.current() == AgentEngine.CODEX) {
-            return launchCodexTurn(
-                request = request,
-                projectRoot = projectRoot,
-                sessionId = sessionId,
-                persistUserMessage = persistUserMessage,
-                isAutoTrigger = isAutoTrigger,
-                inputImages = inputImages
-            )
-        }
-        // LAZY job 在 start() 前 isActive 为 false，登记与启动必须在同一把锁内完成，其他入口才不会在空档里误判空闲。
-        synchronized(sessionJobs) {
-            if (isSessionBusy(sessionId)) {
-                job.cancel()
-                return null
-            }
-            sessionJobs[sessionId] = job
-            trackLocalJob(sessionId, job)
-            _rewindContextUsages.update { it - sessionId }
-            streamingAssistantStore.startRun(sessionId, runToken)
-            job.invokeOnCompletion {
-                val removed = sessionJobs.remove(sessionId, job)
-                _cancellingSessions.update { it - sessionId }
-                streamingAssistantStore.finishRun(sessionId, runToken)
-                if (removed) processNextInQueue(sessionId)
-            }
-            job.start()
-        }
-        return job
+        return launchCodexTurn(
+            request = request,
+            projectRoot = projectRoot,
+            sessionId = sessionId,
+            persistUserMessage = persistUserMessage,
+            isAutoTrigger = isAutoTrigger,
+            inputImages = inputImages
+        )
     }
 
-
+    private companion object {
+        const val TAG = "AgentRunManager"
+        const val AGENT_COMPLETE_CHANNEL = "agent_complete"
+        const val AGENT_COMPLETE_NOTIFICATION_ID = 100
+        const val MAX_SUBAGENT_CARDS = 50
+        const val MAX_GOAL_EMPTY_TURNS = 3
+        const val MAX_GOAL_CHARS = 2000
+        const val KEEPALIVE_TIMEOUT_MS = 60 * 60 * 1000L
+        const val WAKE_LOCK_RENEW_MARGIN_MS = 10 * 60 * 1000L
+        val TASK_NOTIFICATION_TITLE_REGEX = Regex("<title>([^<]+)</title>")
+    }
 }
