@@ -25,7 +25,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 
-internal data class CodexCliRelease(val version: String, val notes: String, val available: Boolean)
+data class CodexCliRelease(val version: String, val notes: String, val available: Boolean)
 
 private const val BUNDLED = "0.130.0" // scripts/prepare-codex.py
 private const val MAX_BINARY = 512L * 1024 * 1024
@@ -88,7 +88,7 @@ internal data class CodexPackage(
     }
 }
 
-internal class CodexCliUpdater @Inject constructor(private val installer: ContainerInstaller) {
+class CodexCliUpdater @Inject internal constructor(private val installer: ContainerInstaller) {
     private val client = OkHttpClient.Builder().followSslRedirects(false)
         .callTimeout(15, TimeUnit.MINUTES).readTimeout(60, TimeUnit.SECONDS)
         .addNetworkInterceptor { chain ->
