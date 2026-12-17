@@ -19,6 +19,8 @@ import com.aicode.feature.agent.data.remote.anthropic.AnthropicApi
 import com.aicode.feature.agent.data.remote.gemini.GeminiApi
 import com.aicode.feature.agent.data.remote.openai.ChatCompletionRequestConverterFactory
 import com.aicode.feature.agent.data.remote.openai.OpenAIApi
+import com.aicode.feature.agent.domain.codex.CodexBackend
+import com.aicode.feature.agent.domain.codex.CodexProviderStore
 import com.aicode.feature.agent.domain.container.CommandEngine
 import com.aicode.feature.agent.domain.container.DelegatingCommandEngine
 import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
@@ -482,4 +484,11 @@ object AgentModule {
             context
         )
     }
+
+    @Provides
+    @Singleton
+    fun provideCodexBackend(
+        engine: LinuxContainerEngine,
+        providerStore: CodexProviderStore
+    ): CodexBackend = CodexBackend(engine = engine, providerStore = providerStore)
 }

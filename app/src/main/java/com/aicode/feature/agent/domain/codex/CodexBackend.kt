@@ -1,0 +1,459 @@
+package com.aicode.feature.agent.domain.codex
+
+import com.aicode.core.util.FileLogger
+import com.aicode.feature.agent.domain.container.ContainerProfile
+import com.aicode.feature.agent.domain.container.LinuxContainerEngine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * Codex 后端：把 `codex app-server` 作为 AiCodeX 的一个 Agent 引擎。
+ *
+ * 对外只暴露三件事：
+ * - [detect]：容器里有没有装 codex、版本是多少；
+ * - [open]：为一个会话打开 [CodexSession]（同一 projectPath 复用）；
+ * - [close]：结束会话并释放子进程。
+ */
+class CodexBackend(
+    private val engine: LinuxContainerEngine,
+    private val runtimeProfile: ContainerProfile = ContainerProfile.BUILTIN_ALPINE,
+    private val providerStore: CodexProviderStore? = null
+) {
+
+    private companion object {
+        const val TAG = "CodexBackend"
+    }
+
+    /** 检测结果。 */
+    data class Detection(
+        val installed: Boolean,
+        val version: String? = null,
+        val error: String? = null
+    )
+
+    private val _detection = MutableStateFlow<Detection?>(null)
+    val detection: StateFlow<Detection?> = _detection.asStateFlow()
+
+    private val clientMutex = Mutex()
+    private var client: CodexAppServerClient? = null
+    private var session: CodexSession? = null
+    private var currentProjectPath: String? = null
+
+    /** 在容器里探测 codex 是否可用。 */
+    suspend fun detect(projectPath: String? = null): Detection {
+        val result = runCatching {
+            engine.runCommandSyncWithExit(
+                command = "command -v codex >/dev/null 2>&1 && codex --version 2>/dev/null || echo __MISSING__",
+                projectPath = projectPath,
+                timeoutMs = 30_000L
+            )
+        }.getOrElse { e ->
+            val d = Detection(installed = false, error = e.message)
+            _detection.value = d
+            return d
+        }
+        val out = result.output.trim()
+        val d = if (out.contains("__MISSING__") || out.isEmpty()) {
+            Detection(installed = false, error = "容器里没有 codex，请先在终端执行 npm i -g @openai/codex")
+        } else {
+            Detection(installed = true, version = out.lineSequence().firstOrNull { it.isNotBlank() }?.trim())
+        }
+        _detection.value = d
+        FileLogger.i(TAG, "codex 检测: installed=${d.installed} version=${d.version} error=${d.error}")
+        return d
+    }
+
+    /** 打开（或复用）一个 Codex 会话。projectPath 变化时重建子进程。 */
+    suspend fun open(
+        projectPath: String?,
+        cwd: String? = projectPath,
+        model: String? = null,
+        effort: String? = null,
+        approvalPolicy: String = "on-request",
+        sandboxMode: String = "workspace-write"
+    ): CodexSession {
+        session?.let { if (currentProjectPath == projectPath) return it }
+        val (c, launch) = clientMutex.withLock {
+            close()
+            val launch = providerStore?.launchConfig()
+            val created = CodexAppServerClient(
+                engine = engine,
+                projectPath = projectPath,
+                programArgs = (launch?.args.orEmpty()) + listOf("app-server", "--listen", "stdio://"),
+                extraEnv = launch?.env.orEmpty(),
+                runtimeProfile = runtimeProfile
+            ).also { client = it }
+            created to launch
+        }
+        val s = CodexSession(
+            client = c,
+            cwd = cwd,
+            model = model ?: launch?.model,
+            effort = effort,
+            approvalPolicy = approvalPolicy,
+            sandboxMode = sandboxMode
+        )
+        s.start()
+        session = s
+        currentProjectPath = projectPath
+        return s
+    }
+
+    /** 当前 app-server 的事件流（含登录完成等账号事件）。 */
+    fun events(): Flow<CodexEvent> = client?.events ?: emptyFlow()
+
+    /** 确保 app-server 客户端已创建并启动（账号设置页等不依赖会话的场景）。 */
+    suspend fun ensureClient(projectPath: String? = null): Boolean = clientMutex.withLock {
+        if (client != null) return@withLock true
+        val launch = runCatching { providerStore?.launchConfig() }.getOrNull()
+        val c = CodexAppServerClient(
+            engine = engine,
+            projectPath = projectPath,
+            programArgs = (launch?.args.orEmpty()) + listOf("app-server", "--listen", "stdio://"),
+            extraEnv = launch?.env.orEmpty(),
+            runtimeProfile = runtimeProfile
+        )
+        client = c
+        runCatching { c.start() }.isSuccess
+    }
+
+    /** 在容器里安装 Codex CLI（缺 npm 时先装 nodejs/npm，再 npm i -g @openai/codex）。 */
+    suspend fun install(projectPath: String? = null): Detection {
+        val result = runCatching {
+            engine.runCommandSyncWithExit(
+                command = "command -v npm >/dev/null 2>&1 || (command -v apk >/dev/null 2>&1 && apk add --no-cache nodejs npm) || (command -v apt-get >/dev/null 2>&1 && apt-get update && apt-get install -y nodejs npm); npm i -g @openai/codex",
+                projectPath = projectPath,
+                timeoutMs = 600_000L
+            )
+        }.getOrNull()
+        val d = detect(projectPath)
+        if (!d.installed && result != null) {
+            return d.copy(error = result.output.trim().takeLast(500).ifBlank { d.error })
+        }
+        return d
+    }
+
+    /** 读取当前登录账号（account/read）。 */
+    suspend fun accountRead(refreshToken: Boolean = false): JsonObject? {
+        val c = client ?: return null
+        return runCatching {
+            c.request(CodexMethods.ACCOUNT_READ, buildJsonObject { put("refreshToken", refreshToken) })
+        }.getOrNull()
+    }
+
+    /** 开始登录（account/login/start）。type: chatgptDeviceCode / chatgpt / apiKey。 */
+    suspend fun loginStart(type: String = "chatgptDeviceCode", apiKey: String? = null): JsonObject? {
+        val c = client ?: return null
+        return runCatching {
+            c.request(
+                CodexMethods.ACCOUNT_LOGIN_START,
+                buildJsonObject {
+                    put("type", type)
+                    apiKey?.let { put("apiKey", it) }
+                }
+            )
+        }.getOrNull()
+    }
+
+    /** 取消登录（account/login/cancel）。 */
+    suspend fun loginCancel(loginId: String): Boolean {
+        val c = client ?: return false
+        return runCatching {
+            c.request(CodexMethods.ACCOUNT_LOGIN_CANCEL, buildJsonObject { put("loginId", loginId) })
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 退出登录（account/logout）。 */
+    suspend fun logout(): Boolean {
+        val c = client ?: return false
+        return runCatching {
+            c.request(CodexMethods.ACCOUNT_LOGOUT, buildJsonObject {})
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 读取账号额度（account/rateLimits/read）。 */
+    suspend fun rateLimits(): JsonObject? {
+        val c = client ?: return null
+        return runCatching {
+            c.request(CodexMethods.ACCOUNT_RATE_LIMITS, buildJsonObject {})
+        }.getOrNull()
+    }
+
+    /** 一个可选的 Codex 模型。 */
+    data class CodexModel(
+        val id: String,
+        val displayName: String,
+        val efforts: List<String> = emptyList(),
+        val defaultEffort: String? = null
+    )
+
+    /** 拉取 Codex 可用模型列表（model/list）。 */
+    suspend fun listModels(): List<CodexModel> {
+        val c = client ?: return emptyList()
+        val result = runCatching {
+            c.request(CodexMethods.MODEL_LIST, buildJsonObject { put("limit", 50) })
+        }.getOrNull() ?: return emptyList()
+        val data = result["data"] as? JsonArray ?: return emptyList()
+        return data.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = (obj["id"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+            val name = (obj["displayName"] as? JsonPrimitive)?.content ?: id
+            val efforts = (obj["supportedReasoningEfforts"] as? JsonArray)?.mapNotNull { e ->
+                (e as? JsonPrimitive)?.content
+                    ?: ((e as? JsonObject)?.get("reasoningEffort") as? JsonPrimitive)?.content
+            } ?: emptyList()
+            CodexModel(
+                id = id,
+                displayName = name,
+                efforts = efforts,
+                defaultEffort = (obj["defaultReasoningEffort"] as? JsonPrimitive)?.content
+            )
+        }
+    }
+
+    /** 一个 Codex 线程摘要。 */
+    data class CodexThread(val id: String, val title: String = "", val updatedAt: Long = 0)
+
+    /** 列出 Codex 线程（thread/list）。 */
+    suspend fun listThreads(limit: Int = 50): List<CodexThread> {
+        val c = client ?: return emptyList()
+        val result = runCatching {
+            c.request(CodexMethods.THREAD_LIST, buildJsonObject { put("limit", limit) })
+        }.getOrNull() ?: return emptyList()
+        val data = result["data"] as? JsonArray ?: return emptyList()
+        return data.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = (obj["id"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+            CodexThread(
+                id = id,
+                title = (obj["title"] as? JsonPrimitive)?.content ?: (obj["name"] as? JsonPrimitive)?.content ?: "",
+                updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
+            )
+        }
+    }
+
+    /** 恢复一个已有线程（thread/resume）。 */
+    suspend fun resumeThread(threadId: String): Boolean {
+        val c = client ?: return false
+        return runCatching {
+            c.request(CodexMethods.THREAD_RESUME, buildJsonObject { put("threadId", threadId) })
+            session?.let { /* 复用现有 session，线程 id 由服务端维护 */ }
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 分叉当前线程（thread/fork）。 */
+    suspend fun forkThread(threadId: String): String? {
+        val c = client ?: return null
+        val result = runCatching {
+            c.request(CodexMethods.THREAD_FORK, buildJsonObject { put("threadId", threadId) })
+        }.getOrNull() ?: return null
+        return (result["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
+    }
+
+    /** 压缩当前线程上下文（thread/compact/start）。 */
+    suspend fun compact(): Boolean {
+        val c = client ?: return false
+        val tid = session?.threadId ?: return false
+        return runCatching {
+            c.request(CodexMethods.THREAD_COMPACT, buildJsonObject { put("threadId", tid) })
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 对当前线程发起代码审查（review/start）。target：uncommittedChanges / baseBranch / commit / custom。 */
+    suspend fun review(target: String = "uncommittedChanges", branch: String? = null, sha: String? = null): Boolean {
+        val c = client ?: return false
+        val tid = session?.threadId ?: return false
+        return runCatching {
+            c.request(
+                CodexMethods.REVIEW_START,
+                buildJsonObject {
+                    put("threadId", tid)
+                    put("delivery", "inline")
+                    put(
+                        "target",
+                        buildJsonObject {
+                            put("type", target)
+                            branch?.let { put("branch", it) }
+                            sha?.let { put("sha", it) }
+                        }
+                    )
+                }
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 归档线程（thread/archive）。 */
+    suspend fun archiveThread(threadId: String): Boolean {
+        val c = client ?: return false
+        return runCatching {
+            c.request(CodexMethods.THREAD_ARCHIVE, buildJsonObject { put("threadId", threadId) })
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 删除线程（thread/delete）。 */
+    suspend fun deleteThread(threadId: String): Boolean {
+        val c = client ?: return false
+        return runCatching {
+            c.request(CodexMethods.THREAD_DELETE, buildJsonObject { put("threadId", threadId) })
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 取消归档线程（thread/unarchive）。 */
+    suspend fun unarchiveThread(threadId: String): Boolean {
+        val c = client ?: return false
+        return runCatching {
+            c.request("thread/unarchive", buildJsonObject { put("threadId", threadId) })
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 回退线程历史到 beforeTurnId 之前（thread/revert）。 */
+    suspend fun revert(beforeTurnId: String): Boolean {
+        val c = client ?: return false
+        val tid = session?.threadId ?: return false
+        return runCatching {
+            c.request(
+                "thread/revert",
+                buildJsonObject {
+                    put("threadId", tid)
+                    put("beforeTurnId", beforeTurnId)
+                }
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 线程 shell 命令（thread/shellCommand，在沙箱外以完整权限运行）。 */
+    suspend fun shellCommand(command: String, timeoutMs: Long = 30_000L): Boolean {
+        val c = client ?: return false
+        val tid = session?.threadId ?: return false
+        return runCatching {
+            c.request(
+                CodexMethods.THREAD_SHELL_COMMAND,
+                buildJsonObject {
+                    put("threadId", tid)
+                    put("command", command)
+                    put("timeoutMs", timeoutMs)
+                }
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 读取账号信息（account/read）。 */
+    suspend fun account(): JsonObject? {
+        val c = client ?: return null
+        return runCatching { c.request("account/read", buildJsonObject {}) }.getOrNull()
+    }
+
+    /** 读取配置（config/read）。 */
+    suspend fun configRead(): JsonObject? {
+        val c = client ?: return null
+        return runCatching { c.request("config/read", buildJsonObject {}) }.getOrNull()
+    }
+
+    /** 写单个配置项（config/value/write）。 */
+    suspend fun configWrite(key: String, value: String): Boolean {
+        val c = client ?: return false
+        return runCatching {
+            c.request(
+                "config/value/write",
+                buildJsonObject {
+                    put("keyPath", key)
+                    put("value", value)
+                }
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    /** MCP server 状态（mcpServerStatus/list）。 */
+    suspend fun mcpStatus(): JsonObject? {
+        val c = client ?: return null
+        return runCatching { c.request("mcpServerStatus/list", buildJsonObject {}) }.getOrNull()
+    }
+
+    /** 调 MCP 工具（mcpServer/tool/call）。 */
+    suspend fun mcpToolCall(server: String, tool: String, arguments: JsonObject): JsonObject? {
+        val c = client ?: return null
+        return runCatching {
+            c.request(
+                "mcpServer/tool/call",
+                buildJsonObject {
+                    put("server", server)
+                    put("tool", tool)
+                    put("arguments", arguments)
+                }
+            )
+        }.getOrNull()
+    }
+
+    /** 后台终端列表（thread/backgroundTerminals/list）。 */
+    suspend fun backgroundTerminals(): JsonObject? {
+        val c = client ?: return null
+        val tid = session?.threadId ?: return null
+        return runCatching {
+            c.request("thread/backgroundTerminals/list", buildJsonObject { put("threadId", tid) })
+        }.getOrNull()
+    }
+
+    /** 终止后台终端（thread/backgroundTerminals/terminate）。 */
+    suspend fun terminateBackgroundTerminal(processId: String): Boolean {
+        val c = client ?: return false
+        val tid = session?.threadId ?: return false
+        return runCatching {
+            c.request(
+                "thread/backgroundTerminals/terminate",
+                buildJsonObject {
+                    put("threadId", tid)
+                    put("processId", processId)
+                }
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 模糊文件搜索（fuzzyFileSearch）。 */
+    suspend fun fuzzySearch(query: String): JsonObject? {
+        val c = client ?: return null
+        return runCatching {
+            c.request("fuzzyFileSearch", buildJsonObject { put("query", query) })
+        }.getOrNull()
+    }
+
+    /** 中断当前 turn（停止按钮）。 */
+    suspend fun interrupt() {
+        session?.interrupt()
+    }
+
+    /** 往当前 turn 追加输入（运行中插话）。返回是否成功送达。 */
+    suspend fun steer(text: String): Boolean {
+        val s = session ?: return false
+        return runCatching { s.steer(text); true }.getOrDefault(false)
+    }
+
+    /** 关闭会话与子进程。 */
+    fun close() {
+        session = null
+        currentProjectPath = null
+        client?.close()
+        client = null
+    }
+}

@@ -18,6 +18,10 @@ import com.aicode.feature.agent.data.local.dao.ChatSessionDao
 import com.aicode.feature.agent.data.local.dao.LlmCallRecordDao
 import com.aicode.feature.agent.data.local.entity.ChatSessionEntity
 import com.aicode.feature.agent.domain.checkpoint.CheckpointManager
+import com.aicode.feature.agent.domain.codex.CodexApprovalManager
+import com.aicode.feature.agent.domain.codex.CodexBackend
+import com.aicode.feature.agent.domain.codex.CodexEvent
+import com.aicode.feature.agent.domain.codex.PendingCodexApproval
 import com.aicode.feature.agent.domain.command.SlashCommandContext
 import com.aicode.feature.agent.domain.command.SlashCommandRegistry
 import com.aicode.feature.agent.domain.command.SlashCommandRegistry.ResolvedCommand
@@ -81,6 +85,8 @@ import com.aicode.feature.agent.presentation.notification.AgentApprovalNotificat
 import com.aicode.feature.agent.presentation.notification.AgentApprovalNotificationManager.ApprovalKind
 import com.aicode.feature.agent.presentation.notification.AgentLiveNotificationManager
 import com.aicode.feature.agent.presentation.component.toolRunningLabelRes
+import com.aicode.feature.settings.data.repository.AgentEngine
+import com.aicode.feature.settings.data.repository.AgentEngineSettingsRepository
 import com.aicode.feature.settings.data.repository.AgentSoundSettingsRepository
 import com.aicode.feature.plugin.runtime.PluginObservationEvents
 import com.aicode.feature.settings.data.repository.ApprovalNotificationSettingsRepository
@@ -101,6 +107,7 @@ import com.aicode.feature.workspace.domain.model.WorkspaceRef
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -128,6 +135,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -145,6 +159,16 @@ sealed interface RewindContextUsage {
         val workspacePath: String
     ) : RewindContextUsage
 }
+
+/** Codex 一轮中正在执行的工具项：把增量输出实时刷新到同一条 TOOL 消息。 */
+private class CodexToolState(
+    val itemId: String,
+    val msgId: String,
+    val toolName: String,
+    val toolArgs: String,
+    val output: StringBuilder = StringBuilder(),
+    var lastFlushMs: Long = 0L
+)
 
 /** 一次会话运行固定下来的执行后端与工作区。 */
 private data class RunContext(
@@ -197,6 +221,9 @@ class AgentRunManager @Inject constructor(
     private val agentDefinitionRepository: AgentDefinitionRepository,
     private val pluginObservations: PluginObservationEvents,
     private val workspaceRepository: WorkspaceRepository,
+    private val agentEngineSettings: AgentEngineSettingsRepository,
+    private val codexBackend: CodexBackend,
+    private val codexApprovalManager: CodexApprovalManager,
     @ApplicationContext private val context: Context
 ) {
 
@@ -1368,6 +1395,8 @@ class AgentRunManager @Inject constructor(
 
     fun stopAgentSession(sessionId: String) {
         if (sessionId in rewindingSessions.value) return
+        // Codex 引擎：先让 app-server 中断当前 turn，再走通用的 job 取消收尾。
+        scope.launch { codexBackend.interrupt() }
         val job = sessionJobs[sessionId] ?: return
         if (!job.isActive) return
         val isExternal = sessionId in externalSessionIds
@@ -1801,6 +1830,369 @@ class AgentRunManager @Inject constructor(
             }.filterNot { it.name == if (goalActive) "planMode" else "goalStatus" }
         }
 
+    /**
+     * Codex 引擎的一轮：把请求交给 `codex app-server`，把流式文本与工具调用落成消息。
+     * 与自带引擎共用会话 / 消息表，UI 不需要区分。
+     */
+    private fun launchCodexTurn(
+        request: String,
+        projectRoot: String,
+        sessionId: String,
+        persistUserMessage: Boolean,
+        isAutoTrigger: Boolean,
+        inputImages: List<AgentImage> = emptyList()
+    ): Job? {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val userMsgId = UUID.randomUUID().toString()
+            try {
+                if (persistUserMessage && !isAutoTrigger) {
+                    messagePersistenceUseCase.persist(sessionId, MessageRole.USER, request, id = userMsgId)
+                    messagePersistenceUseCase.invalidateHistory(sessionId)
+                    sessionUseCase.touch(sessionId, messagePersistenceUseCase.nextTimestamp())
+                }
+                setAgentState(sessionId, AgentUIState.Streaming)
+                val session = sessionUseCase.getSessionById(sessionId)
+                val cwd = projectRoot.ifBlank { session?.workspacePath.orEmpty() }
+                val codex = codexBackend.open(
+                    projectPath = cwd.ifBlank { null },
+                    cwd = cwd.ifBlank { null },
+                    model = agentEngineSettings.model().ifBlank { null },
+                    effort = agentEngineSettings.effort().ifBlank { null }
+                )
+                val text = StringBuilder()
+                val reasoning = StringBuilder()
+                val agentMessageDeltaItems = mutableSetOf<String>()
+                val reasoningDeltaItems = mutableSetOf<String>()
+                var persistedToolMessage = false
+                val activeTools = mutableMapOf<String, CodexToolState>()
+                val done = CompletableDeferred<CodexEvent>()
+
+                fun itemIdOf(item: JsonObject): String =
+                    (item["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: UUID.randomUUID().toString()
+
+                fun itemTypeOf(item: JsonObject): String =
+                    (item["type"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+                fun strOf(item: JsonObject, key: String): String =
+                    (item[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+                fun commandArgs(command: String): String =
+                    buildJsonObject { put("command", command) }.toString()
+
+                fun changePaths(changes: JsonElement?): List<String> = when (changes) {
+                    is JsonArray -> changes.mapNotNull { el ->
+                        val obj = el as? JsonObject ?: return@mapNotNull null
+                        (obj["path"] as? JsonPrimitive)?.contentOrNull
+                            ?: (obj["file"] as? JsonPrimitive)?.contentOrNull
+                            ?: (obj["filename"] as? JsonPrimitive)?.contentOrNull
+                    }
+                    is JsonObject -> changes.keys.toList()
+                    else -> emptyList()
+                }
+
+                fun fileChangeArgs(paths: List<String>): String = buildJsonObject {
+                    if (paths.isNotEmpty()) put("path", paths.first())
+                    if (paths.size > 1) put("paths", paths.joinToString(", "))
+                }.toString()
+
+                fun describeFileChanges(changes: JsonElement?): String {
+                    val lines = mutableListOf<String>()
+                    fun add(path: String, kind: String, diff: String?) {
+                        val label = kind.ifBlank { "update" }
+                        if (path.isNotBlank()) lines.add("$label $path") else if (!diff.isNullOrBlank()) lines.add(label)
+                        if (!diff.isNullOrBlank()) lines.add(diff.trimEnd())
+                    }
+                    when (changes) {
+                        is JsonArray -> changes.forEach { el ->
+                            val obj = el as? JsonObject ?: return@forEach
+                            val path = (obj["path"] as? JsonPrimitive)?.contentOrNull
+                                ?: (obj["file"] as? JsonPrimitive)?.contentOrNull
+                                ?: (obj["filename"] as? JsonPrimitive)?.contentOrNull
+                                ?: ""
+                            val kind = (obj["kind"] as? JsonPrimitive)?.contentOrNull
+                                ?: (obj["type"] as? JsonPrimitive)?.contentOrNull
+                                ?: ""
+                            val diff = (obj["diff"] as? JsonPrimitive)?.contentOrNull
+                            add(path, kind, diff)
+                        }
+                        is JsonObject -> changes.forEach { (path, value) ->
+                            val obj = value as? JsonObject
+                            val kind = (obj?.get("kind") as? JsonPrimitive)?.contentOrNull
+                                ?: (obj?.get("type") as? JsonPrimitive)?.contentOrNull
+                                ?: ""
+                            val diff = (obj?.get("diff") as? JsonPrimitive)?.contentOrNull
+                            add(path, kind, diff)
+                        }
+                        else -> Unit
+                    }
+                    return lines.joinToString("\n")
+                }
+
+                fun extractReasoningText(item: JsonObject): String {
+                    val parts = mutableListOf<String>()
+                    fun collect(el: JsonElement?) {
+                        when (el) {
+                            is JsonArray -> el.forEach { collect(it) }
+                            is JsonObject -> {
+                                val t = (el["text"] as? JsonPrimitive)?.contentOrNull
+                                if (!t.isNullOrBlank()) parts.add(t) else collect(el["content"])
+                            }
+                            is JsonPrimitive -> el.contentOrNull?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+                            else -> Unit
+                        }
+                    }
+                    collect(item["summary"])
+                    collect(item["content"])
+                    collect(item["text"])
+                    return parts.joinToString("\n").trim()
+                }
+
+                suspend fun startToolItem(item: JsonObject, toolName: String, toolArgs: String) {
+                    val itemId = itemIdOf(item)
+                    if (activeTools.containsKey(itemId)) return
+                    val msgId = "tool_$itemId"
+                    activeTools[itemId] = CodexToolState(itemId, msgId, toolName, toolArgs)
+                    messagePersistenceUseCase.persist(
+                        sessionId,
+                        MessageRole.TOOL,
+                        "${SessionUseCase.PENDING_TOOL_MARKER} $toolName",
+                        id = msgId,
+                        toolCallId = itemId,
+                        toolName = toolName,
+                        toolArgs = toolArgs,
+                        isError = false
+                    )
+                    setRunningTool(sessionId, msgId, RunningToolOutput(msgId, "", toolName, toolArgs))
+                    persistedToolMessage = true
+                }
+
+                suspend fun finalizeActiveTools() {
+                    val leftovers = activeTools.values.toList()
+                    activeTools.clear()
+                    leftovers.forEach { state ->
+                        messagePersistenceUseCase.persist(
+                            sessionId,
+                            MessageRole.TOOL,
+                            state.output.toString(),
+                            id = state.msgId,
+                            toolCallId = state.itemId,
+                            toolName = state.toolName,
+                            toolArgs = state.toolArgs,
+                            isError = false
+                        )
+                        removeRunningTool(sessionId, state.msgId)
+                    }
+                }
+
+                val collector = launch {
+                    codex.events().collect { ev ->
+                        when (ev) {
+                            is CodexEvent.AgentMessageDelta -> {
+                                agentMessageDeltaItems.add(ev.itemId)
+                                text.append(ev.delta)
+                            }
+                            is CodexEvent.ReasoningDelta -> {
+                                reasoningDeltaItems.add(ev.itemId)
+                                reasoning.append(ev.delta)
+                            }
+                            is CodexEvent.ItemStarted -> {
+                                val item = ev.item
+                                when (itemTypeOf(item)) {
+                                    "commandExecution" -> {
+                                        val command = strOf(item, "command")
+                                        startToolItem(item, "codex.exec", commandArgs(command))
+                                    }
+                                    "fileChange" -> {
+                                        val paths = changePaths(item["changes"])
+                                        startToolItem(item, "codex.fileChange", fileChangeArgs(paths))
+                                    }
+                                }
+                            }
+                            is CodexEvent.CommandOutputDelta -> {
+                                val state = activeTools[ev.itemId] ?: run {
+                                    val msgId = "tool_${ev.itemId}"
+                                    val created = CodexToolState(ev.itemId, msgId, "codex.exec", "")
+                                    activeTools[ev.itemId] = created
+                                    messagePersistenceUseCase.persist(
+                                        sessionId,
+                                        MessageRole.TOOL,
+                                        "${SessionUseCase.PENDING_TOOL_MARKER} codex.exec",
+                                        id = msgId,
+                                        toolCallId = ev.itemId,
+                                        toolName = "codex.exec",
+                                        toolArgs = "",
+                                        isError = false
+                                    )
+                                    setRunningTool(sessionId, msgId, RunningToolOutput(msgId, "", "codex.exec", ""))
+                                    persistedToolMessage = true
+                                    created
+                                }
+                                state.output.append(ev.delta)
+                                val now = System.currentTimeMillis()
+                                if (now - state.lastFlushMs >= 100L) {
+                                    state.lastFlushMs = now
+                                    setRunningTool(
+                                        sessionId,
+                                        state.msgId,
+                                        RunningToolOutput(state.msgId, state.output.toString(), state.toolName, state.toolArgs)
+                                    )
+                                }
+                            }
+                            is CodexEvent.ItemCompleted -> {
+                                val item = ev.item
+                                val itemId = itemIdOf(item)
+                                when (itemTypeOf(item)) {
+                                    "commandExecution" -> {
+                                        val state = activeTools.remove(itemId)
+                                        val command = strOf(item, "command").ifBlank { state?.toolArgs.orEmpty() }
+                                        val output = strOf(item, "aggregatedOutput")
+                                            .ifBlank { strOf(item, "output") }
+                                            .ifBlank { state?.output?.toString().orEmpty() }
+                                        val exitCode = (item["exitCode"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                                        val msgId = state?.msgId ?: "tool_$itemId"
+                                        val content = output.ifBlank {
+                                            exitCode?.let { "exit code: $it" }.orEmpty()
+                                        }
+                                        messagePersistenceUseCase.persist(
+                                            sessionId,
+                                            MessageRole.TOOL,
+                                            content,
+                                            id = msgId,
+                                            toolCallId = itemId,
+                                            toolName = "codex.exec",
+                                            toolArgs = commandArgs(command),
+                                            isError = exitCode != null && exitCode != 0
+                                        )
+                                        removeRunningTool(sessionId, msgId)
+                                        persistedToolMessage = true
+                                    }
+                                    "fileChange" -> {
+                                        val state = activeTools.remove(itemId)
+                                        val changes = item["changes"]
+                                        val paths = changePaths(changes)
+                                        val summary = describeFileChanges(changes).ifBlank { changes?.toString().orEmpty() }
+                                        val msgId = state?.msgId ?: "tool_$itemId"
+                                        messagePersistenceUseCase.persist(
+                                            sessionId,
+                                            MessageRole.TOOL,
+                                            summary,
+                                            id = msgId,
+                                            toolCallId = itemId,
+                                            toolName = "codex.fileChange",
+                                            toolArgs = fileChangeArgs(paths),
+                                            isError = false
+                                        )
+                                        removeRunningTool(sessionId, msgId)
+                                        persistedToolMessage = true
+                                    }
+                                    "reasoning" -> {
+                                        if (itemId !in reasoningDeltaItems) {
+                                            val reasoningText = extractReasoningText(item)
+                                            if (reasoningText.isNotEmpty() && !reasoning.contains(reasoningText)) {
+                                                if (reasoning.isNotEmpty()) reasoning.append("\n\n")
+                                                reasoning.append(reasoningText)
+                                            }
+                                        }
+                                    }
+                                    "agentMessage" -> {
+                                        if (itemId !in agentMessageDeltaItems) {
+                                            val msgText = strOf(item, "text")
+                                            if (msgText.isNotEmpty() && !text.contains(msgText)) {
+                                                if (text.isNotEmpty()) text.append("\n\n")
+                                                text.append(msgText)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            is CodexEvent.TurnCompleted -> done.complete(ev)
+                            is CodexEvent.TurnFailed -> done.complete(ev)
+                            is CodexEvent.Notice -> {
+                                FileLogger.w(TAG, "Codex notice: ${ev.message}")
+                            }
+                            is CodexEvent.ApprovalRequested -> {
+                                val req = ev.request
+                                val auto = agentEngineSettings.autoApprove()
+                                if (auto) {
+                                    codex.respondApproval(req.id, approved = true)
+                                } else {
+                                    val pending = PendingCodexApproval(
+                                        id = req.id,
+                                        sessionId = sessionId,
+                                        method = req.method,
+                                        title = when (req.method) {
+                                            "item/commandExecution/requestApproval" -> "Codex 请求执行命令"
+                                            "item/fileChange/requestApproval" -> "Codex 请求修改文件"
+                                            "item/permissions/requestApproval" -> "Codex 请求权限"
+                                            else -> "Codex 请求审批"
+                                        },
+                                        detail = req.params.toString()
+                                    )
+                                    val decision = codexApprovalManager.awaitApproval(pending)
+                                    codex.respondApprovalDecision(req.id, decision)
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+                try {
+                    codex.startTurn(request, images = inputImages.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } })
+                    val end = withTimeoutOrNull(30 * 60 * 1000L) { done.await() }
+                    when {
+                        end is CodexEvent.TurnFailed -> {
+                            setAgentState(sessionId, AgentUIState.Error(end.message))
+                        }
+                        end == null -> {
+                            setAgentState(sessionId, AgentUIState.Error("Codex 轮次超时"))
+                        }
+                        else -> {
+                            val content = text.toString().trim()
+                            val reasoningText = reasoning.toString().trim()
+                            if (content.isNotEmpty() || reasoningText.isNotEmpty()) {
+                                messagePersistenceUseCase.persist(
+                                    sessionId,
+                                    MessageRole.ASSISTANT,
+                                    content,
+                                    reasoning = reasoningText.ifBlank { null }
+                                )
+                            }
+                            if (content.isNotEmpty() || reasoningText.isNotEmpty() || persistedToolMessage) {
+                                messagePersistenceUseCase.invalidateHistory(sessionId)
+                            }
+                            setAgentState(sessionId, AgentUIState.Result(WorkflowStatus.SUCCESS))
+                        }
+                    }
+                } finally {
+                    withContext(NonCancellable) {
+                        collector.cancelAndJoin()
+                        finalizeActiveTools()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                FileLogger.e(TAG, "Codex 轮次失败", e)
+                setAgentState(sessionId, AgentUIState.Error(e.message ?: "Codex 轮次失败"))
+            }
+        }
+        synchronized(sessionJobs) {
+            if (isSessionBusy(sessionId)) {
+                job.cancel()
+                return null
+            }
+            sessionJobs[sessionId] = job
+            trackLocalJob(sessionId, job)
+            job.invokeOnCompletion {
+                val removed = sessionJobs.remove(sessionId, job)
+                if (removed) processNextInQueue(sessionId)
+            }
+            job.start()
+        }
+        return job
+    }
+
     fun executeAgentRequestStream(
         request: String,
         modelRequest: String = request,
@@ -1828,6 +2220,17 @@ class AgentRunManager @Inject constructor(
         }
         if (resolvedCommand != null) {
             return launchResolvedCommand(resolvedCommand, request, sessionId)
+        }
+        // AiCodeX 只使用 Codex 引擎：把这一轮交给外部 `codex app-server`，与自带引擎共用会话 / 消息表。
+        if (agentEngineSettings.current() == AgentEngine.CODEX) {
+            return launchCodexTurn(
+                request = request,
+                projectRoot = projectRoot,
+                sessionId = sessionId,
+                persistUserMessage = persistUserMessage,
+                isAutoTrigger = isAutoTrigger,
+                inputImages = inputImages
+            )
         }
         val runToken = Any()
         val job = scope.launch(start = CoroutineStart.LAZY) {

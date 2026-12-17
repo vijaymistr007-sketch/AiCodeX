@@ -167,6 +167,11 @@ internal enum class SettingsSection(@param:StringRes val titleRes: Int) {
     Providers(R.string.settings_providers),
     ProviderEditor(R.string.settings_provider_editor),
     DefaultModels(R.string.settings_default_models),
+    AgentEngine(R.string.settings_agent_engine),
+    CodexPrompt(R.string.settings_codex_prompt),
+    CodexSessions(R.string.settings_codex_sessions),
+    CodexProvider(R.string.codex_provider_title),
+    CodexAccount(R.string.codex_login_title),
     Mcp(R.string.settings_mcp),
     Skills(R.string.settings_skills),
     Prompts(R.string.prompts_title),
@@ -222,6 +227,10 @@ private fun SettingsSection.depth(): Int = when (this) {
     SettingsSection.PluginStoreDetail,
     SettingsSection.PluginDevDetail,
     SettingsSection.ContainerDownloads,
+    SettingsSection.CodexPrompt,
+    SettingsSection.CodexSessions,
+    SettingsSection.CodexProvider,
+    SettingsSection.CodexAccount,
     SettingsSection.Log -> 2
     else -> 1
 }
@@ -594,6 +603,10 @@ fun SettingsScreen(
         SettingsSection.SessionDetail -> SettingsSection.SessionManagement
         SettingsSection.PluginPage -> if (expanded) null else SettingsSection.Menu
         SettingsSection.ContainerDownloads -> SettingsSection.Container
+        SettingsSection.CodexPrompt,
+        SettingsSection.CodexSessions,
+        SettingsSection.CodexProvider,
+        SettingsSection.CodexAccount -> SettingsSection.AgentEngine
         else -> if (expanded) null else SettingsSection.Menu
     }
 
@@ -1449,6 +1462,16 @@ fun SettingsScreen(
                     onBatchDelete = { ids -> viewModel.deleteProviders(ids) },
                     onBatchSetEnabled = { ids, enabled -> viewModel.setProvidersEnabled(ids, enabled) }
                 )
+                SettingsSection.AgentEngine -> AgentEngineSection(
+                    onOpenAccount = { section = SettingsSection.CodexAccount },
+                    onOpenProviders = { section = SettingsSection.CodexProvider },
+                    onOpenPrompt = { section = SettingsSection.CodexPrompt },
+                    onOpenSessions = { section = SettingsSection.CodexSessions }
+                )
+                SettingsSection.CodexPrompt -> CodexPromptSection()
+                SettingsSection.CodexSessions -> CodexSessionsSection()
+                SettingsSection.CodexProvider -> CodexProviderSection()
+                SettingsSection.CodexAccount -> CodexAccountSection()
                 SettingsSection.DefaultModels -> DefaultModelsSection(
                     providers = providers,
                     visionProviderId = visionProviderId,

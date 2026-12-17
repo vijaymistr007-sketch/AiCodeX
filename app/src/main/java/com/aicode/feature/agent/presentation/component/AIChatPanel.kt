@@ -289,6 +289,7 @@ fun AIChatPanel(
         ?: stringResource(R.string.chat_status_thinking)
     val pendingPermission by viewModel.pendingToolPermission.collectAsStateWithLifecycle()
     val pendingPermissionSessionTitle by viewModel.pendingToolPermissionSessionTitle.collectAsStateWithLifecycle()
+    val pendingCodexApproval by viewModel.pendingCodexApproval.collectAsStateWithLifecycle()
     val pendingQuestion by viewModel.pendingUserQuestion.collectAsStateWithLifecycle()
     val activeExternalSession by viewModel.activeExternalSession.collectAsStateWithLifecycle()
     val externalPendingQuestions by viewModel.externalPendingQuestions.collectAsStateWithLifecycle()
@@ -1389,11 +1390,11 @@ fun AIChatPanel(
                             preparingTool = preparingTool,
                             isBusy = isBusy,
                             isCompacting = isCompacting,
-                            awaitingUserInput = pendingPermission != null || hasPendingUserQuestion,
+                            awaitingUserInput = pendingPermission != null || pendingCodexApproval != null || hasPendingUserQuestion,
                         )
                         val showThinking = !showReasoning && !showStreaming && !isCompacting &&
                             (isBusy || pluginThinkingLabel != null) &&
-                            pendingPermission == null && !hasPendingUserQuestion
+                            pendingPermission == null && pendingCodexApproval == null && !hasPendingUserQuestion
                         val showQueued = requestQueueState != null && isBusy && !isCompacting && !showStreaming && !showReasoning
                         val showRetrying = retryState != null && isBusy && !isCompacting && !showStreaming && !showReasoning
                         val showKeySwitched = keySwitchState != null && isBusy && !isCompacting && !showStreaming && !showReasoning
@@ -1594,7 +1595,7 @@ fun AIChatPanel(
                 todoItems = currentTodoItems,
                 sessionId = currentSessionId.orEmpty(),
                 onTodoExpandedChange = { todoExpanded = it },
-                forceCollapseDashboard = pendingPermission != null || hasPendingUserQuestion || planApproval != null || imeVisible,
+                forceCollapseDashboard = pendingPermission != null || pendingCodexApproval != null || hasPendingUserQuestion || planApproval != null || imeVisible,
                 onDashboardExpandedChange = { dashboardExpanded = it },
                 onRefreshDashboard = {
                     activeProvider?.let {
@@ -1655,6 +1656,29 @@ fun AIChatPanel(
                         sessionTitle = pendingPermissionSessionTitle,
                         forceCollapse = dashboardCollapseActive,
                         isScrolling = listState.isScrollInProgress
+                    )
+                }
+            }
+
+            // Codex 审批面板：自动审批关闭时弹出，用户选 accept / decline / cancel。
+            val codexApprovalForPanel = rememberLastNonNull(pendingCodexApproval)
+            AnimatedVisibility(
+                visible = pendingCodexApproval != null,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = with(LocalDensity.current) { floatingLayerHeightPx.toDp() } + Spacing.xs),
+                enter = fadeIn(tween(220)) +
+                        slideInVertically(tween(220)) { it / 3 } +
+                        scaleIn(initialScale = 0.96f, animationSpec = tween(220)),
+                exit = fadeOut(tween(160)) +
+                       slideOutVertically(tween(160)) { it / 3 } +
+                       scaleOut(targetScale = 0.96f, animationSpec = tween(160))
+            ) {
+                codexApprovalForPanel?.let { request ->
+                    CodexApprovalPanel(
+                        request = request,
+                        onDecision = { decision -> viewModel.resolveCodexApproval(request.id, decision) }
                     )
                 }
             }

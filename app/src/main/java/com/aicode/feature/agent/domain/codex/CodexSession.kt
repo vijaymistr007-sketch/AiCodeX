@@ -1,0 +1,201 @@
+package com.aicode.feature.agent.domain.codex
+
+import com.aicode.core.util.FileLogger
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * 一个 Codex 线程（thread）的会话封装。
+ *
+ * 生命周期：initialize → initialized → thread/start → turn/start → 事件流 → turn/completed。
+ * 线程 id 由服务端返回，后续 turn 都挂在这个线程上。
+ */
+class CodexSession(
+    private val client: CodexAppServerClient,
+    private val cwd: String?,
+    private val model: String? = null,
+    private val effort: String? = null,
+    private val approvalPolicy: String = "on-request",
+    private val sandboxMode: String = "workspace-write"
+) {
+
+    private companion object {
+        const val TAG = "CodexSession"
+    }
+
+    @Volatile var threadId: String? = null
+        private set
+
+    @Volatile var activeTurnId: String? = null
+        private set
+
+    /** 初始化 app-server 并建立线程。幂等。 */
+    suspend fun start(): String {
+        threadId?.let { return it }
+        client.start()
+        // initialize：客户端信息 + 能力
+        client.request(
+            CodexMethods.INITIALIZE,
+            buildJsonObject {
+                put(
+                    "clientInfo",
+                    buildJsonObject {
+                        put("name", "aicodex")
+                        put("version", "1.0.0")
+                    }
+                )
+            }
+        )
+        client.notify(CodexMethods.INITIALIZED, buildJsonObject {})
+        val params = buildJsonObject {
+            cwd?.let { put("cwd", it) }
+            model?.let { put("model", it) }
+            put("approvalPolicy", approvalPolicy)
+            put("sandbox", sandboxMode)
+        }
+        val result = client.request(CodexMethods.THREAD_START, params)
+        val id = (result["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
+            ?: throw CodexException(message = "thread/start 未返回 thread.id")
+        threadId = id
+        FileLogger.i(TAG, "线程已建立 threadId=$id")
+        return id
+    }
+
+    /** 在已建立的线程上开一轮，返回 turnId。 */
+    suspend fun startTurn(text: String, images: List<String> = emptyList()): String {
+        val tid = start()
+        val input = buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("type", "text")
+                    put("text", text)
+                }
+            )
+            for (path in images) {
+                add(
+                    buildJsonObject {
+                        put("type", "localImage")
+                        put("path", path)
+                    }
+                )
+            }
+        }
+        val params = buildJsonObject {
+            put("threadId", tid)
+            put("input", input)
+            cwd?.let { put("cwd", it) }
+            put("approvalPolicy", approvalPolicy)
+            put(
+                "sandboxPolicy",
+                buildJsonObject {
+                    put("type", "workspaceWrite")
+                    cwd?.let { put("writableRoots", buildJsonArray { add(JsonPrimitive(it)) }) }
+                    put("networkAccess", true)
+                }
+            )
+            model?.let { put("model", it) }
+            effort?.let { put("effort", it) }
+        }
+        val result = client.request(CodexMethods.TURN_START, params)
+        val turnId = (result["turn"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
+            ?: throw CodexException(message = "turn/start 未返回 turn.id")
+        activeTurnId = turnId
+        FileLogger.i(TAG, "turn 已开始 turnId=$turnId")
+        return turnId
+    }
+
+    /** 中断当前 turn。 */
+    suspend fun interrupt() {
+        val tid = threadId ?: return
+        val turnId = activeTurnId ?: return
+        runCatching {
+            client.request(
+                CodexMethods.TURN_INTERRUPT,
+                buildJsonObject {
+                    put("threadId", tid)
+                    put("turnId", turnId)
+                }
+            )
+        }.onFailure { FileLogger.w(TAG, "中断 turn 失败: ${it.message}") }
+    }
+
+    /** 往当前 turn 追加输入（steer）。 */
+    suspend fun steer(text: String) {
+        val tid = threadId ?: return
+        val turnId = activeTurnId ?: return
+        client.request(
+            CodexMethods.TURN_STEER,
+            buildJsonObject {
+                put("threadId", tid)
+                put("expectedTurnId", turnId)
+                put(
+                    "input",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("type", "text")
+                                put("text", text)
+                            }
+                        )
+                    }
+                )
+            }
+        )
+    }
+
+    /** 应答服务端审批请求。decision 取值：accept / acceptForSession / decline / cancel。 */
+    fun respondApproval(id: Long, approved: Boolean) {
+        respondApprovalDecision(id, if (approved) CodexApprovalDecision.ACCEPT else CodexApprovalDecision.DECLINE)
+    }
+
+    /** 应答服务端审批请求（带完整决定）。 */
+    fun respondApprovalDecision(id: Long, decision: CodexApprovalDecision) {
+        client.respondToServerRequest(
+            id,
+            buildJsonObject {
+                put("decision", decision.wire)
+            }
+        )
+    }
+
+    /** 只保留本线程的事件。 */
+    fun events(): Flow<CodexEvent> = client.events.filter { event ->
+        when (event) {
+            is CodexEvent.ThreadStarted -> event.threadId == threadId
+            is CodexEvent.TurnStarted -> event.threadId == threadId
+            is CodexEvent.AgentMessageDelta -> event.threadId == threadId
+            is CodexEvent.ReasoningDelta -> event.threadId == threadId
+            is CodexEvent.CommandOutputDelta -> event.threadId == threadId
+            is CodexEvent.ItemStarted -> event.threadId == threadId
+            is CodexEvent.ItemCompleted -> event.threadId == threadId
+            is CodexEvent.TurnCompleted -> event.threadId == threadId
+            is CodexEvent.TurnFailed -> event.threadId == threadId
+            is CodexEvent.Notice -> true
+            is CodexEvent.ApprovalRequested -> true
+            is CodexEvent.LoginCompleted -> false
+            is CodexEvent.AccountUpdated -> false
+        }
+    }
+
+    /** 只保留本线程的助手文本增量。 */
+    fun agentTextDeltas(): Flow<String> = events()
+        .filter { it is CodexEvent.AgentMessageDelta }
+        .map { (it as CodexEvent.AgentMessageDelta).delta }
+
+    /** 等待当前 turn 结束（completed / failed / interrupted）。 */
+    suspend fun awaitTurnEnd(): CodexEvent {
+        val tid = threadId
+        val turnId = activeTurnId
+        return events().first {
+            (it is CodexEvent.TurnCompleted && it.threadId == tid && (turnId == null || it.turnId == turnId)) ||
+                (it is CodexEvent.TurnFailed && it.threadId == tid && (turnId == null || it.turnId == turnId))
+        }
+    }
+}

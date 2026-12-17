@@ -617,7 +617,8 @@ private fun toolIcon(toolName: String?): ImageVector = when (toolName?.lowercase
     "viewimage", "generateimage" -> FeatherIcons.Image
     "search", "websearch" -> FeatherIcons.Search
     "webfetch", "browser" -> FeatherIcons.Globe
-    "bash", "terminal" -> FeatherIcons.Terminal
+    "bash", "terminal", "codex.exec" -> FeatherIcons.Terminal
+    "codex.filechange" -> FeatherIcons.Edit3
     "shizuku" -> FeatherIcons.Smartphone
     "askuserquestion" -> FeatherIcons.HelpCircle
     "todo" -> FeatherIcons.Check
@@ -661,7 +662,8 @@ internal fun toolRunningLabelRes(toolName: String?, toolArgs: String? = null): I
         "webfetch" -> R.string.chat_status_fetching_page
         "browser" -> R.string.chat_status_browsing_web
         // 终端
-        "bash" -> R.string.chat_status_running_command
+        "bash", "codex.exec" -> R.string.chat_status_running_command
+        "codex.filechange" -> R.string.chat_status_editing_file
         "terminal" -> if (action == null || action == "start") {
             R.string.chat_status_running_command
         } else {

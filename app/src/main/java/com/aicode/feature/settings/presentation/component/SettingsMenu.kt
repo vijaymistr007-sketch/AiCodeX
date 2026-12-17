@@ -162,6 +162,13 @@ internal fun SettingsMenu(
         SettingsGroupHeader(text = stringResource(R.string.settings_category_ai))
         SettingsGroup {
             SettingsRow(
+                icon = FeatherIcons.Terminal,
+                iconKey = "settings.agentEngine",
+                title = stringResource(SettingsSection.AgentEngine.titleRes),
+                onClick = { onOpen(SettingsSection.AgentEngine) }
+            )
+            SettingsDivider()
+            SettingsRow(
                 icon = FeatherIcons.Cloud,
                 iconKey = "settings.providers",
                 title = stringResource(SettingsSection.Providers.titleRes),

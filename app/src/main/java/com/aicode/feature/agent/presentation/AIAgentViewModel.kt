@@ -20,6 +20,9 @@ import com.aicode.core.util.GitIgnoreMatcher
 import com.aicode.core.util.toUserMessage
 import com.aicode.feature.agent.data.local.dao.AgentMessageDao
 import com.aicode.feature.agent.domain.checkpoint.CheckpointManager
+import com.aicode.feature.agent.domain.codex.CodexApprovalDecision
+import com.aicode.feature.agent.domain.codex.CodexApprovalManager
+import com.aicode.feature.agent.domain.codex.CodexBackend
 import com.aicode.feature.agent.data.local.dao.CheckpointDao
 import com.aicode.feature.agent.data.local.dao.ChatSessionDao
 import com.aicode.feature.agent.data.local.dao.TodoItemDao
@@ -231,6 +234,8 @@ class AIAgentViewModel @Inject constructor(
     private val externalSessionService: ExternalSessionService,
     private val externalSessionQuestionService: ExternalSessionQuestionService,
     private val pluginObservations: PluginObservationEvents,
+    private val codexApprovalManager: CodexApprovalManager,
+    private val codexBackend: CodexBackend,
     @param:ApplicationContext private val context: Context
 ) : ViewModel(), SlashCommandContext {
 
@@ -1798,6 +1803,9 @@ class AIAgentViewModel @Inject constructor(
 
     val pendingToolPermission = toolPermissionManager.pendingRequest
 
+    /** Codex 引擎的审批请求（自动审批关闭时弹出）。 */
+    val pendingCodexApproval = codexApprovalManager.pendingRequest
+
     /** 当前展示的授权弹窗所属会话标题（多会话并行时供弹窗标注归属）。会话不存在时回退空串。 */
     val pendingToolPermissionSessionTitle: StateFlow<String> = combine(
         toolPermissionManager.pendingRequest,
@@ -2179,6 +2187,13 @@ class AIAgentViewModel @Inject constructor(
         if ((inputImages.isNotEmpty() || inputAttachments.isNotEmpty()) && currentSessionRejectsAttachments()) {
             return EnqueueAgentRequestResult.AttachmentsUnsupported
         }
+        // Codex 引擎：会话正在跑时把新输入作为 steer 追加到当前 turn，而不是排队。
+        val sid = targetSessionId ?: _currentSessionId.value
+        if (sid != null && agentRunManager.isSessionRunning(sid) &&
+            kotlinx.coroutines.runBlocking { codexBackend.steer(request) }
+        ) {
+            return EnqueueAgentRequestResult.Accepted
+        }
         agentRunManager.enqueueAgentRequest(
             request = request,
             modelRequest = modelRequest,
@@ -2245,6 +2260,25 @@ class AIAgentViewModel @Inject constructor(
 
     fun resolveToolPermission(id: String, choice: PermissionChoice) {
         toolPermissionManager.resolve(id, choice)
+    }
+
+    fun resolveCodexApproval(id: Long, decision: CodexApprovalDecision) {
+        codexApprovalManager.resolve(id, decision)
+    }
+
+    /** Codex 代码审查（review/start，未提交改动）。 */
+    fun codexReview() {
+        viewModelScope.launch { codexBackend.review() }
+    }
+
+    /** Codex 上下文压缩（thread/compact/start）。 */
+    fun codexCompact() {
+        viewModelScope.launch { codexBackend.compact() }
+    }
+
+    /** Codex 线程 shell 命令（thread/shellCommand）。 */
+    fun codexShell(command: String) {
+        viewModelScope.launch { codexBackend.shellCommand(command) }
     }
 
     fun resolveUserQuestion(id: String, answer: UserQuestionAnswer) {
