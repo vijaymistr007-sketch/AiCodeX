@@ -4,6 +4,6 @@
     <item>
         <bitmap
             android:src="@drawable/splash_bg"
-            android:gravity="centerCrop" />
+            android:gravity="fill" />
     </item>
 </layer-list>

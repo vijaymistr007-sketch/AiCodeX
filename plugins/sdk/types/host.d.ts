@@ -1329,63 +1329,6 @@ export interface HostMethodMap {
   'host.terminal.list': { params: NoParams; result: TerminalTab[] };
 
   // 会话
-  'host.chat.listSessions': {
-    params: { includeSubagents?: boolean; limit?: number };
-    result: ChatSessionListResult;
-  };
-  'host.chat.createSession': {
-    params: { title?: string; mode?: ChatMode };
-    result: ChatSessionResult;
-  };
-  'host.chat.listMessages': {
-    params: { sessionId: string; limit?: number; before?: number; after?: number };
-    result: ChatMessageListResult;
-  };
-  'host.chat.sendMessage': {
-    params: { sessionId: string; text: string };
-    result: ChatAcceptedResult;
-  };
-  'host.chat.setDraft': {
-    params: { text: string; sessionId?: string; append?: boolean };
-    result: ChatDraftAcceptedResult;
-  };
-  'host.chat.stop': { params: { sessionId: string }; result: ChatAcceptedResult };
-  'host.chat.openSession': { params: { sessionId: string }; result: ChatAcceptedResult };
-  'host.chat.getSession': { params: { sessionId: string }; result: ChatSessionResult };
-  'host.chat.renameSession': {
-    params: { sessionId: string; title: string };
-    result: OkResult;
-  };
-  'host.chat.pinSession': {
-    params: { sessionId: string; pinned: boolean };
-    result: OkResult;
-  };
-  'host.chat.deleteSession': {
-    params: { sessionId: string };
-    result: ChatAcceptedResult;
-  };
-  'host.chat.getRunState': { params: { sessionId: string }; result: ChatRunStateResult };
-  'host.chat.waitForRun': {
-    params: { sessionId: string; timeoutMs?: number };
-    result: ChatWaitForRunResult;
-  };
-  'host.chat.listApprovals': {
-    params: { sessionId: string };
-    result: ChatApprovalsResult;
-  };
-  'host.chat.resolveToolApproval': {
-    params: { sessionId: string; requestId: string; choice: ApprovalChoice };
-    result: OkResult;
-  };
-  'host.chat.resolveQuestion': {
-    params: { sessionId: string; requestId: string; answers: UserQuestionAnswer[] };
-    result: OkResult;
-  };
-  'host.chat.resolvePlanApproval': {
-    params: { sessionId: string; requestId: string; choice: PlanApprovalChoice };
-    result: OkResult;
-  };
-
   // 工作流附件（仅进程侧; 句柄绑定本轮与声明该能力的工作流）
   'host.workflows.readAttachment': {
     params: { attachmentId: string; turnId: string; offset?: number; maxBytes?: number };
@@ -1393,60 +1336,7 @@ export interface HostMethodMap {
   };
 
   // 模型句柄（需清单声明 contributes.modelAccess）
-  'host.model.listProviders': {
-    params: NoParams;
-    result: { providers: ModelProviderInfo[] };
-  };
-  'host.model.listModels': {
-    params: { providerId: string };
-    result: { providerId: string; models: ModelInfo[] };
-  };
-  'host.model.create': { params: ModelCreateOptions; result: { handle: ModelHandle } };
-  'host.model.close': { params: { handleId: string }; result: OkResult };
-  'host.model.start': { params: ModelStartOptions; result: { streamId: string } };
-  'host.model.read': { params: ModelReadOptions; result: ModelReadResult };
-  'host.model.cancel': { params: { streamId: string }; result: OkResult };
-
   // 本插件运行时注册的提供商
-  'host.providers.register': {
-    params: {
-      providerId: string;
-      name: string;
-      format: 'openai' | 'anthropic' | 'gemini';
-      baseUrl: string;
-      options?: { useResponseApi?: boolean; useResponseWebSocket?: boolean };
-    };
-    result: ProviderRegisterResult;
-  };
-  'host.providers.unregister': {
-    params: { providerId: string };
-    result: { providerId: string; removed: boolean };
-  };
-  'host.providers.setBaseUrl': {
-    params: { providerId: string; baseUrl: string };
-    result: { providerId: string; baseUrl: string };
-  };
-  'host.providers.listModels': {
-    params: { providerId: string };
-    result: ProviderModelsResult;
-  };
-  'host.providers.addModel': {
-    params: { providerId: string; model: string } & ProviderModelMetadata;
-    result: ProviderModelsResult;
-  };
-  'host.providers.deleteModel': {
-    params: { providerId: string; model: string };
-    result: ProviderModelsResult & { removed: boolean };
-  };
-  'host.providers.setModelContext': {
-    params: { providerId: string; model: string; contextTokens: number };
-    result: { providerId: string; model: string; contextTokens: number };
-  };
-  'host.providers.setApiKey': {
-    params: { providerId: string; apiKey: string };
-    result: { providerId: string; hasKey: boolean };
-  };
-
   // 剪贴板、分享与打开链接
   'host.clipboard.read': { params: NoParams; result: { text: string } };
   'host.clipboard.write': { params: { text: string }; result: OkResult };
@@ -1466,26 +1356,8 @@ export interface HostMethodMap {
   'host.secrets.list': { params: NoParams; result: { keys: string[] } };
 
   // 宿主工具目录与执行；只允许内置 / MCP 工具
-  'host.tools.list': {
-    params: { includeSchema?: boolean };
-    result: ToolsListResult;
-  };
   'host.permissions.request': { params: PermissionRequest; result: PermissionDecision };
   'host.permissions.cancel': { params: { requestId: string }; result: { cancelled: boolean } };
-  'host.tools.execute': {
-    params: {
-      name: string;
-      arguments?: Record<string, unknown>;
-    } & ToolExecuteOptions;
-    result: ToolExecuteResult;
-  };
-  'host.tools.pending': { params: { sessionId?: string }; result: ToolsPendingResult };
-  'host.tools.resolve': {
-    params: { requestId: string; choice: ApprovalChoice };
-    result: OkResult;
-  };
-  'host.mcp.status': { params: NoParams; result: McpStatusResult };
-
   // 网络与端口
   'host.http.request': { params: HttpRequestOptions; result: HttpResponse };
   'host.ports.forward': { params: PortForwardOptions; result: PortForwardInfo };
@@ -1532,14 +1404,6 @@ export interface HostMethodMap {
     result: OkResult;
   };
   // 外部会话原生问答（仅进程侧）
-  'host.sessions.requestQuestion': {
-    params: ExternalSessionQuestionRequestParams;
-    result: ExternalSessionQuestionResult | ExternalSessionQuestionReplayResult;
-  };
-  'host.sessions.cancelQuestion': {
-    params: ExternalSessionQuestionCancelParams;
-    result: ExternalSessionQuestionCancelResult;
-  };
 }
 
 /**
