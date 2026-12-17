@@ -73,6 +73,7 @@ import com.aicode.feature.workspace.domain.model.Workspace
 import com.aicode.feature.workspace.domain.model.WorkspaceRef
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CoroutineStart
@@ -98,6 +99,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -870,10 +872,8 @@ class AgentRunManager @Inject constructor(
         val jobs = sessionJobs.values.filter { it.isActive }
         _queuedRequests.value = emptyMap()
         goalEmptyTurnCounts.clear()
-        activeSubIds.forEach { id ->
-            if (_subAgentCards.value.containsKey(id)) {
-                markSubAgentFinished(id, SubAgentCardStatus.STOPPED)
-            }
+        _subAgentCards.value.keys.forEach { id ->
+            markSubAgentFinished(id, SubAgentCardStatus.STOPPED)
         }
         jobs.forEach { it.cancel() }
         sessionJobs.clear()

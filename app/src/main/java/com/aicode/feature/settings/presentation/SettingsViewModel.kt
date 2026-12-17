@@ -571,7 +571,6 @@ class SettingsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             launch {
-            launch {
                 logSettingsRepository.levelFlow.collectLatest {
                     _logLevel.value = it
                 }
@@ -1601,5 +1600,4 @@ private fun String.hasExtension(exts: Set<String>): Boolean {
     val dot = lastIndexOf('.')
     if (dot < 0 || dot == length - 1) return false
     return substring(dot + 1).lowercase() in exts
-}
 }

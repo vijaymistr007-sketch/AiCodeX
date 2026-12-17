@@ -251,6 +251,8 @@ fun AIChatPanel(
     val sessionInputTokens = currentSession?.totalInputTokens ?: 0
     val sessionOutputTokens = currentSession?.totalOutputTokens ?: 0
     val sessionLastInputTokens = currentSession?.lastInputTokens ?: 0
+    val subAgentCards by viewModel.subAgentCards.collectAsStateWithLifecycle()
+    val contextUsages by viewModel.contextUsages.collectAsStateWithLifecycle()
     val rewindContextUsages by viewModel.rewindContextUsages.collectAsStateWithLifecycle()
     val rewindContextUsage = rewindContextUsages[currentSessionId]
     val messagesReady = messagesState.loaded && messagesState.sessionId == currentSessionId

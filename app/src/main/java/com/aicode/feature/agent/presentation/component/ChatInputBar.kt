@@ -441,6 +441,7 @@ internal fun ChatInputBar(
         )
     }
 }
+}
 
 /**
  * 全屏输入框：底部输入框被高度上限截断、框内滚动时，点右上角「展开」进入这里，
@@ -863,5 +864,4 @@ private fun GoalBannerRow(
             }
         }
     }
-}
 }
