@@ -1,6 +1,22 @@
 package com.aicode.feature.settings.presentation.component
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
+import com.aicode.core.theme.Radius
+import com.aicode.feature.settings.presentation.codexModelId
+import com.aicode.feature.settings.presentation.filterCodexModels
+import androidx.compose.runtime.key
+import com.aicode.feature.settings.presentation.validCodexUrl
+import compose.icons.feathericons.Eye
+import compose.icons.feathericons.EyeOff
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -165,10 +181,12 @@ fun CodexProviderSection(
             models = models,
             querying = querying,
             queryError = queryError,
+            elapsedMs = viewModel.elapsedMs.collectAsStateWithLifecycle().value,
             message = message,
             onQuery = viewModel::queryModels,
-            onSave = { name, baseUrl, model, apiKey, onSaved ->
-                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, onSaved)
+            clearQuery = viewModel::clearQuery,
+            onSave = { name, baseUrl, model, apiKey, seconds, onSaved ->
+                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, seconds, onSaved)
             },
             onImportKeys = { text ->
                 currentEditing?.let { viewModel.importKeys(it.id, text) }
@@ -220,9 +238,11 @@ private fun CodexProviderEditorSheet(
     models: List<String>,
     querying: Boolean,
     queryError: String?,
+    elapsedMs: Long?,
     message: String?,
     onQuery: (String, String) -> Unit,
-    onSave: (String, String, String, String, () -> Unit) -> Unit,
+    clearQuery: () -> Unit,
+    onSave: (String, String, String, String, Int?, () -> Unit) -> Unit,
     onImportKeys: (String) -> Unit,
     onSelectKey: (String) -> Unit,
     onDeleteKey: (String) -> Unit,
@@ -235,6 +255,22 @@ private fun CodexProviderEditorSheet(
     var apiKey by remember(provider?.id) { mutableStateOf("") }
     var importText by remember(provider?.id) { mutableStateOf("") }
 
+    var timeout by remember(provider?.id) { mutableStateOf(provider?.streamIdleSeconds?.toString().orEmpty()) }
+    val seconds = timeout.trim().toIntOrNull()
+    val badTimeout = timeout.isNotBlank() && (seconds == null || seconds <= 0)
+    var search by remember(provider?.id, models) { mutableStateOf("") }
+    var modelTab by remember { mutableStateOf(false) }
+    var attempted by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
+    val changed = provider != null && baseUrl.trim().trimEnd('/') != provider.baseUrl
+    val badName = name.isBlank() || name.trim().any { it.isISOControl() }
+    val badUrl = !validCodexUrl(baseUrl)
+    val badKey = ((provider == null || changed) && apiKey.isBlank()) || apiKey.trim().any { it.isISOControl() }
+    val badModel = !codexModelId.matches(model.trim())
+    val canQuery = !badUrl && !badKey && apiKey.isNotBlank()
+    val configScroll = rememberScrollState()
+    val modelScroll = rememberScrollState()
+
     AdaptiveModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -244,7 +280,6 @@ private fun CodexProviderEditorSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
@@ -255,37 +290,48 @@ private fun CodexProviderEditorSheet(
                 ),
                 style = MaterialTheme.typography.titleMedium
             )
-            AppTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = stringResource(R.string.codex_provider_name),
-                placeholder = stringResource(R.string.codex_provider_name_hint)
-            )
-            AppTextField(
-                value = baseUrl,
-                onValueChange = { baseUrl = it },
-                label = stringResource(R.string.codex_provider_url),
-                placeholder = stringResource(R.string.codex_provider_url_hint)
-            )
+            val focus = LocalFocusManager.current
+            TabRow(selectedTabIndex = if (modelTab) 1 else 0, containerColor = MaterialTheme.semanticColors.cardSurface) {
+                listOf(R.string.cxedit_config, R.string.cxedit_models).forEachIndexed { index, label ->
+                    Tab(
+                        selected = modelTab == (index == 1),
+                        onClick = {
+                            focus.clearFocus()
+                            visible = false
+                            modelTab = index == 1
+                        },
+                        text = { Text(stringResource(label)) }
+                    )
+                }
+            }
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(if (modelTab) modelScroll else configScroll),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
+            if (modelTab) {
             AppTextField(
                 value = model,
+                isError = attempted && badModel,
                 onValueChange = { model = it },
                 label = stringResource(R.string.codex_provider_model_id),
                 placeholder = stringResource(R.string.codex_provider_model_hint)
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-            ) {
+            if (attempted && badModel) CodexFieldError(R.string.cxedit_invalid_model)
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 AgentActionButton(
                     text = if (querying) stringResource(R.string.codex_provider_querying)
-                    else stringResource(R.string.codex_provider_query),
+                    else stringResource(R.string.cxcheck_action),
                     onClick = { onQuery(baseUrl, apiKey) },
-                    enabled = !querying && baseUrl.isNotBlank() && apiKey.isNotBlank()
+                    enabled = !querying && canQuery
                 )
-                if (provider != null && apiKey.isBlank()) {
+                Text(
+                    stringResource(R.string.cxcheck_scope),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.semanticColors.subtleText
+                )
+                if (!canQuery) {
                     Text(
-                        text = stringResource(R.string.codex_provider_query_need_key),
+                        text = stringResource(R.string.cxedit_query_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.semanticColors.subtleText
                     )
@@ -301,7 +347,29 @@ private fun CodexProviderEditorSheet(
                     color = MaterialTheme.colorScheme.error
                 )
             }
+            if (!querying && elapsedMs != null && canQuery) {
+                Text(
+                    stringResource(R.string.cxcheck_result, models.size, elapsedMs),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                val membership = when {
+                    model.isBlank() -> R.string.cxcheck_unset
+                    model.trim() in models -> R.string.cxcheck_listed
+                    else -> R.string.cxcheck_missing
+                }
+                Text(stringResource(membership), style = MaterialTheme.typography.bodySmall)
+            }
             if (models.isNotEmpty()) {
+                val matches = remember(models, search) { filterCodexModels(models, search) }
+                AppTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = stringResource(R.string.cxprovider_search),
+                    placeholder = stringResource(R.string.cxprovider_search_hint)
+                )
+                if (matches.isEmpty()) {
+                    Text(stringResource(R.string.cxprovider_no_match), style = MaterialTheme.typography.bodySmall)
+                } else {
                 Text(
                     text = stringResource(R.string.codex_provider_choose_model),
                     style = MaterialTheme.typography.labelLarge,
@@ -310,15 +378,17 @@ private fun CodexProviderEditorSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(Radius.mdLarge))
+                        .padding(Spacing.sm)
                         .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(key(search) { rememberScrollState() })
                 ) {
-                    models.forEach { item ->
+                    matches.forEach { item ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { model = item }
-                                .padding(vertical = Spacing.xs),
+                                .clickable { focus.clearFocus(); model = item }
+                                .padding(vertical = Spacing.md),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -337,25 +407,68 @@ private fun CodexProviderEditorSheet(
                         }
                     }
                 }
+                }
             }
+            } else {
+            Text(stringResource(R.string.cxedit_basic), style = MaterialTheme.typography.labelLarge)
+            AppTextField(
+                value = name,
+                onValueChange = { name = it },
+                isError = attempted && badName,
+                label = stringResource(R.string.codex_provider_name),
+                placeholder = stringResource(R.string.codex_provider_name_hint)
+            )
+            if (attempted && badName) CodexFieldError(R.string.cxedit_invalid_name)
             AppTextField(
                 value = apiKey,
-                onValueChange = { apiKey = it },
+                onValueChange = { apiKey = it; clearQuery() },
+                isError = attempted && badKey,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { visible = !visible }) {
+                        Icon(if (visible) FeatherIcons.EyeOff else FeatherIcons.Eye,
+                            stringResource(if (visible) R.string.cxedit_hide else R.string.cxedit_show))
+                    }
+                },
                 label = stringResource(R.string.codex_provider_keys),
                 placeholder = stringResource(
-                    if (provider == null) R.string.codex_provider_single_key
+                    if (provider == null || changed) R.string.codex_provider_single_key
                     else R.string.codex_provider_keep_hint
                 ),
-                visualTransformation = PasswordVisualTransformation()
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation()
             )
-            if (provider != null && baseUrl.trim().trimEnd('/') != provider.baseUrl) {
+            if (attempted && badKey) CodexFieldError(R.string.cxedit_invalid_key)
+            AppTextField(
+                value = baseUrl,
+                onValueChange = { baseUrl = it; clearQuery() },
+                isError = attempted && badUrl,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                label = stringResource(R.string.cxedit_url),
+                placeholder = stringResource(R.string.codex_provider_url_hint)
+            )
+            if (attempted && badUrl) CodexFieldError(R.string.cxedit_invalid_url)
+            Text("Codex CLI  ·  OpenAI Responses API", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            AppTextField(
+                value = timeout,
+                onValueChange = { timeout = it },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                label = stringResource(R.string.cxprovider_idle),
+                placeholder = stringResource(R.string.cxprovider_default),
+                isError = badTimeout
+            )
+            if (badTimeout) CodexFieldError(R.string.cxprovider_invalid)
+            Text(stringResource(R.string.cxprovider_scope), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.semanticColors.subtleText)
+            if (changed || provider == null) {
                 Text(
-                    text = stringResource(R.string.codex_provider_reset_hint),
+                    text = stringResource(if (changed) R.string.cxedit_reset else R.string.cxedit_multi),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.semanticColors.subtleText
                 )
             }
-            if (provider != null) {
+            if (provider != null && !changed) {
+                SettingsDivider()
                 Text(
                     text = stringResource(R.string.codex_keys_title),
                     style = MaterialTheme.typography.labelLarge,
@@ -389,7 +502,7 @@ private fun CodexProviderEditorSheet(
                                     Text(stringResource(R.string.codex_keys_switch))
                                 }
                             }
-                            TextButton(onClick = { onDeleteKey(key.id) }) {
+                            TextButton(enabled = provider.keys.size > 1, onClick = { onDeleteKey(key.id) }) {
                                 Text(
                                     text = stringResource(R.string.codex_keys_delete),
                                     color = MaterialTheme.colorScheme.error
@@ -403,6 +516,8 @@ private fun CodexProviderEditorSheet(
                     onValueChange = { importText = it },
                     label = stringResource(R.string.codex_keys_batch),
                     placeholder = stringResource(R.string.codex_keys_import_hint),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     singleLine = false,
                     minLines = 3,
                     maxLines = 6
@@ -418,6 +533,13 @@ private fun CodexProviderEditorSheet(
                     enabled = importText.isNotBlank()
                 )
             }
+            if (provider != null) {
+                TextButton(onClick = onDeleteProvider, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.codex_provider_delete), color = MaterialTheme.colorScheme.error)
+                }
+            }
+            }
+            }
             message?.let {
                 Text(
                     text = it,
@@ -426,7 +548,17 @@ private fun CodexProviderEditorSheet(
                 )
             }
             Button(
-                onClick = { onSave(name, baseUrl, model, apiKey) { onDismiss() } },
+                onClick = {
+                    focus.clearFocus()
+                    visible = false
+                    attempted = true
+                    when {
+                        badName || badUrl || badKey || badTimeout -> modelTab = false
+                        badModel -> modelTab = true
+                        else -> onSave(name, baseUrl, model, apiKey, seconds, onDismiss)
+                    }
+                },
+                shape = RoundedCornerShape(Radius.mdLarge),
                 enabled = !busy,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -434,17 +566,11 @@ private fun CodexProviderEditorSheet(
             ) {
                 Text(stringResource(R.string.codex_provider_save_use))
             }
-            if (provider != null) {
-                TextButton(
-                    onClick = onDeleteProvider,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = stringResource(R.string.codex_provider_delete),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
         }
     }
+}
+
+@Composable
+private fun CodexFieldError(label: Int) {
+    Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 }

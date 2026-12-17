@@ -300,6 +300,8 @@
     <string name="theme_mode_section">Appearance mode</string>
     <string name="theme_follow_system">Follow system</string>
     <string name="theme_preset_section">Color theme</string>
+    <string name="theme_preset_codex">Codex</string>
+    <string name="theme_preset_blue">Default Blue</string>
     <string name="theme_preset_default">Default Blue</string>
     <string name="theme_preset_coffee">Coffee</string>
     <string name="theme_preset_graphite">Graphite</string>
@@ -646,6 +648,35 @@
     <string name="chat_no_remote_connection">Not connected to remote server</string>
     <string name="chat_placeholder">How can I help you?</string>
     <string name="chat_input_hint">Describe what you need, and I\'ll help you write, modify, or explain code</string>
+    <string name="chat_welcome_subtitle">OpenAI\'s coding agent</string>
+    <string name="chat_welcome_access">Full access</string>
+    <string name="chat_quick_project_title">Explain this project</string>
+    <string name="chat_quick_project_desc">Structure, entry points, and how it runs</string>
+    <string name="chat_quick_bug_title">Find and fix a bug</string>
+    <string name="chat_quick_bug_desc">Reproduce, fix, then verify</string>
+    <string name="chat_quick_test_title">Add some tests</string>
+    <string name="chat_quick_test_desc">Target the least-tested areas</string>
+    <string name="chat_quick_diff_title">Review recent changes</string>
+    <string name="chat_quick_diff_desc">Commits and local changes</string>
+    <string name="chat_quick_tip">Long-press send while generating to interject, queue, or stop</string>
+    <string name="chat_quick_prompt_project">Explain this project: structure, entry points, and how to run it</string>
+    <string name="chat_quick_prompt_bug">Find and fix a bug: reproduce it, fix it, then verify</string>
+    <string name="chat_quick_prompt_test">Add some tests to this project, targeting the least-tested areas</string>
+    <string name="chat_quick_prompt_diff">Review recent changes: check commits and local modifications</string>
+    <string name="token_panel_open">Token usage</string>
+    <string name="token_panel_title">Token usage</string>
+    <string name="token_panel_session_total">Session total</string>
+    <string name="token_panel_context">Context usage</string>
+    <string name="token_panel_cache">Cache</string>
+    <string name="token_panel_uncached">Uncached input</string>
+    <string name="token_panel_cache_read">Cache read</string>
+    <string name="token_panel_output">Output</string>
+    <string name="token_panel_stats">Session stats</string>
+    <string name="token_panel_turns_steps">%1$d turns · %2$d steps</string>
+    <string name="token_panel_calls">Calls</string>
+    <string name="token_panel_model_time">Model time</string>
+    <string name="token_panel_ttft">Avg first token (TTFT)</string>
+    <string name="token_panel_tps">Output speed (TPS)</string>
     <string name="chat_navigator_current_turn">Current</string>
     <string name="chat_navigator_empty_preview">(Attachment only)</string>
 
@@ -1076,7 +1107,7 @@
     <string name="editor_binary_unsupported">Binary file, opening not supported</string>
 
     <!-- Chat Input Bar -->
-    <string name="chat_input_placeholder">Type a message to chat with AI…</string>
+    <string name="chat_input_placeholder">Message Codex…</string>
     <string name="chat_queue_hint">AI is busy, press enter to queue the message</string>
     <string name="chat_input_expand">Expand input box</string>
     <string name="chat_mention_loading">Loading files…</string>
@@ -1107,6 +1138,7 @@
 
     <!-- Checkpoint & Rewind -->
     <string name="checkpoint_rewind_title">Checkpoint &amp; Rewind</string>
+    <string name="checkpoint_restore_blocked">Could not safely restore code. Conversation kept. Check the snapshot and file changes.</string>
     <string name="checkpoint_target_prompt">Target message: %1$s</string>
     <string name="checkpoint_restore_code_and_conversation">Restore code and conversation</string>
     <string name="checkpoint_restore_code_and_conversation_desc">Revert both code and conversation before this checkpoint</string>

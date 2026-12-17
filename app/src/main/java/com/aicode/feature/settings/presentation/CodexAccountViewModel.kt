@@ -8,6 +8,10 @@ import com.aicode.feature.agent.domain.codex.CodexBackend
 import com.aicode.feature.agent.domain.codex.CodexEvent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,11 +77,46 @@ class CodexAccountViewModel @Inject constructor(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    enum class Probe { IDLE, CHECKING, FAILED, INVALID_ACCOUNT, VERIFIED }
+
+    private val _probe = MutableStateFlow(Probe.IDLE)
+    val probe = _probe.asStateFlow()
+    private var observer: Job? = null
+    private var revision = 0L
+
     init {
+        refresh()
+    }
+
+    private suspend fun connect() {
+        observer?.cancel()
+        try {
+            check(codexBackend.ensureClient())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            updateAccount(null, Probe.FAILED)
+            throw e
+        }
+        observer = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { collectEvents() }
+    }
+
+    private fun runAction(failure: Int, refreshing: Boolean = false, action: suspend () -> Unit) {
+        if (_busy.value) return
+        _busy.value = true
+        _loading.value = refreshing
+        _message.value = null
         viewModelScope.launch {
-            codexBackend.ensureClient()
-            launch { collectEvents() }
-            refreshInternal()
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _message.value = context.getString(failure)
+            } finally {
+                _loading.value = false
+                _busy.value = false
+            }
         }
     }
 
@@ -85,6 +124,8 @@ class CodexAccountViewModel @Inject constructor(
         codexBackend.events().collect { event ->
             when (event) {
                 is CodexEvent.LoginCompleted -> {
+                    val pending = _login.value ?: return@collect
+                    if (event.loginId != null && event.loginId != pending.loginId) return@collect
                     if (event.success) {
                         _login.value = null
                         _message.value = context.getString(R.string.codex_login_login_success)
@@ -98,7 +139,7 @@ class CodexAccountViewModel @Inject constructor(
                     }
                 }
                 is CodexEvent.AccountUpdated -> {
-                    _account.value = parseAccount(event.account)
+                    if (event.account == null) refreshAccount() else updateAccount(parseAccount(event.account))
                 }
                 else -> {}
             }
@@ -106,30 +147,60 @@ class CodexAccountViewModel @Inject constructor(
     }
 
     fun refresh() {
-        viewModelScope.launch { refreshInternal() }
+        runAction(R.string.codex_account_read_failed, refreshing = true) { refreshInternal() }
     }
 
-    private suspend fun refreshInternal() {
-        _loading.value = true
-        val detection = codexBackend.detect()
+    private suspend fun refreshInternal(install: Boolean = false) {
+        observer?.cancel()
+        updateAccount(null, Probe.IDLE)
+        _detection.value = null
+        val detection = if (install) codexBackend.install() else codexBackend.detect()
         _detection.value = detection
+        if (install) _message.value = context.getString(
+            if (detection.installed) R.string.codex_login_install_success else R.string.codex_account_install_error
+        )
         if (detection.installed) {
-            codexBackend.ensureClient()
+            _probe.value = Probe.CHECKING
+            connect()
             refreshAccount()
         } else {
-            _account.value = null
+            _login.value = null
         }
-        _loading.value = false
     }
 
     private suspend fun refreshAccount() {
-        _account.value = parseAccount(codexBackend.accountRead())
+        val request = ++revision
+        val raw = try {
+            codexBackend.accountRead()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (request != revision) return
+        val value = raw?.get("account")
+        if (value !== kotlinx.serialization.json.JsonNull &&
+            (value !is JsonObject || value.isEmpty())
+        ) {
+            updateAccount(null, if (raw == null) Probe.FAILED else Probe.INVALID_ACCOUNT)
+            _message.value = context.getString(R.string.codex_account_read_failed)
+            return
+        }
+        updateAccount(parseAccount(value as? JsonObject, raw))
+    }
+
+    private fun updateAccount(account: CodexAccountInfo?, result: Probe = Probe.VERIFIED) {
+        revision++
+        _probe.value = result
+        if (_account.value != account) _rateLimits.value = null
+        _account.value = account
+        if (account != null) _login.value = null
     }
 
     fun login() {
-        viewModelScope.launch {
-            _busy.value = true
-            codexBackend.ensureClient()
+        if (_probe.value != Probe.VERIFIED || _login.value != null || _account.value != null) return
+        runAction(R.string.codex_login_login_failed) {
+            connect()
             val info = parseLogin(codexBackend.loginStart("chatgptDeviceCode"))
             if (info == null) {
                 _message.value = context.getString(R.string.codex_login_login_failed)
@@ -137,63 +208,52 @@ class CodexAccountViewModel @Inject constructor(
                 _login.value = info
                 _message.value = null
             }
-            _busy.value = false
         }
     }
 
     fun cancelLogin() {
-        val loginId = _login.value?.loginId
-        viewModelScope.launch {
-            _busy.value = true
+        val pending = _login.value ?: return
+        val loginId = pending.loginId
+        runAction(R.string.codex_login_cancel_failed) {
             val ok = if (loginId != null) codexBackend.loginCancel(loginId) else true
-            _login.value = null
+            if (_login.value != pending) return@runAction
+            if (ok) _login.value = null
             _message.value = context.getString(
                 if (ok) R.string.codex_login_cancel_success else R.string.codex_login_cancel_failed
             )
-            _busy.value = false
         }
     }
 
     fun logout() {
-        viewModelScope.launch {
-            _busy.value = true
-            codexBackend.ensureClient()
+        runAction(R.string.codex_login_logout_failed) {
+            connect()
             val ok = codexBackend.logout()
             if (ok) {
-                _account.value = null
-                _rateLimits.value = null
+                updateAccount(null)
                 _message.value = context.getString(R.string.codex_login_logout_success)
             } else {
                 _message.value = context.getString(R.string.codex_login_logout_failed)
             }
-            _busy.value = false
         }
     }
 
     fun refreshRateLimits() {
-        viewModelScope.launch {
-            _busy.value = true
-            codexBackend.ensureClient()
+        runAction(R.string.codex_login_quota_failed) {
+            val account = _account.value ?: return@runAction
+            connect()
             val raw = codexBackend.rateLimits()
-            _rateLimits.value = parseRateLimits(raw)
+            if (_account.value != account) return@runAction
+            val limits = parseRateLimits(raw)
+            if (limits != null) _rateLimits.value = limits
             _message.value = context.getString(
-                if (raw == null) R.string.codex_login_quota_failed else R.string.codex_login_quota_updated
+                if (limits == null) R.string.codex_login_quota_failed else R.string.codex_login_quota_updated
             )
-            _busy.value = false
         }
     }
 
     fun install() {
-        viewModelScope.launch {
-            _busy.value = true
-            val detection = codexBackend.install()
-            _detection.value = detection
-            _message.value = if (detection.installed) {
-                context.getString(R.string.codex_login_install_success)
-            } else {
-                context.getString(R.string.codex_login_install_failed, detection.error ?: "")
-            }
-            _busy.value = false
+        runAction(R.string.codex_account_install_error, refreshing = true) {
+            refreshInternal(install = true)
         }
     }
 
@@ -201,26 +261,29 @@ class CodexAccountViewModel @Inject constructor(
         _message.value = null
     }
 
-    private fun parseAccount(raw: JsonObject?): CodexAccountInfo? {
-        val account = raw?.get("account") as? JsonObject ?: return null
+    private fun parseAccount(account: JsonObject?, envelope: JsonObject? = null): CodexAccountInfo? {
+        account ?: return null
         return CodexAccountInfo(
             email = account.str("email") ?: account.str("emailAddress"),
             planType = account.str("planType") ?: account.str("plan_type")
-                ?: raw?.str("planType") ?: raw?.str("plan_type"),
+                ?: envelope?.str("planType") ?: envelope?.str("plan_type"),
             type = account.str("type") ?: account.str("accountType")
         )
     }
 
-    private fun parseLogin(raw: JsonObject?): CodexLoginInfo? {
-        if (raw == null) return null
-        val root = (raw["login"] as? JsonObject) ?: raw
-        val loginId = root.str("loginId") ?: root.str("login_id") ?: root.str("id")
-        val authUrl = root.str("authUrl") ?: root.str("auth_url")
-            ?: root.str("verificationUrl") ?: root.str("verification_url")
-        val deviceCode = root.str("deviceCode") ?: root.str("device_code")
-            ?: root.str("userCode") ?: root.str("user_code")
-        if (loginId == null && authUrl == null && deviceCode == null) return null
-        return CodexLoginInfo(loginId = loginId, authUrl = authUrl, deviceCode = deviceCode)
+    internal companion object {
+        fun parseLogin(raw: JsonObject?): CodexLoginInfo? {
+            fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)
+                ?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            if (raw == null) return null
+            val root = (raw["login"] as? JsonObject) ?: raw
+            val loginId = root.str("loginId") ?: root.str("login_id") ?: root.str("id") ?: return null
+            val authUrl = root.str("authUrl") ?: root.str("auth_url")
+                ?: root.str("verificationUrl") ?: root.str("verification_url") ?: return null
+            val deviceCode = root.str("userCode") ?: root.str("user_code")
+                ?: root.str("deviceCode") ?: root.str("device_code") ?: return null
+            return CodexLoginInfo(loginId, authUrl, deviceCode)
+        }
     }
 
     private fun parseRateLimits(raw: JsonObject?): CodexRateLimits? {
@@ -251,7 +314,7 @@ class CodexAccountViewModel @Inject constructor(
     }
 
     private fun JsonObject.str(key: String): String? =
-        (this[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
     private fun JsonObject.int(key: String): Int? =
         (this[key] as? JsonPrimitive)?.content?.toIntOrNull()

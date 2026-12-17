@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.aicode.R
+import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.Check
@@ -67,13 +68,13 @@ internal object ChatStyle {
     val hairline = 1.dp
 
     /** 用户药丸圆角。 */
-    val bubbleCorner = 14.dp
+    val bubbleCorner = Radius.xl
 
     /** 代码卡/差异卡圆角。 */
-    val cardCorner = 10.dp
+    val cardCorner = Radius.mdLarge
 
     /** 行内小面板（指令、结果）圆角。 */
-    val panelCorner = 8.dp
+    val panelCorner = Radius.sm
 
     /** 工具行最小高度：保证指腹可点，布局紧凑不松散。 */
     val toolRowMinHeight = 32.dp
@@ -87,11 +88,11 @@ internal object ChatStyle {
 
 /** 用户消息底色：浅色主题下即主题容器色（默认蓝即参考图那种淡蓝），深色下自动变深。 */
 @Composable
-internal fun chatUserBubbleColor(): Color = MaterialTheme.colorScheme.primaryContainer
+internal fun chatUserBubbleColor(): Color = MaterialTheme.colorScheme.surfaceVariant
 
 /** 用户消息文字：压在浅药丸上的深色文字，不再用白字反白。 */
 @Composable
-internal fun chatUserBubbleTextColor(): Color = MaterialTheme.colorScheme.onPrimaryContainer
+internal fun chatUserBubbleTextColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant
 
 /** 1px 细线：扁平风格里唯一的分组手段。 */
 @Composable

@@ -1,0 +1,9 @@
+<resources>
+    <string name="cxprovider_idle">Stream idle timeout (seconds)</string>
+    <string name="cxprovider_default">Leave blank to use CLI settings</string>
+    <string name="cxprovider_invalid">Enter an integer from 1 to 2147483647 or leave blank.</string>
+    <string name="cxprovider_scope">Only limits the wait for the next stream event. It does not limit total request time or affect model queries.</string>
+    <string name="cxprovider_search">Search models</string>
+    <string name="cxprovider_search_hint">Enter part of a model ID</string>
+    <string name="cxprovider_no_match">No matching models. Try another keyword.</string>
+</resources>

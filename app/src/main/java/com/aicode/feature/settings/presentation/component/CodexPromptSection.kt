@@ -1,6 +1,10 @@
 package com.aicode.feature.settings.presentation.component
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -35,10 +39,28 @@ fun CodexPromptSection(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
+            .padding(horizontal = Spacing.lg)
             .padding(bottom = Spacing.xl)
     ) {
-        SettingsGroupHeader(text = stringResource(R.string.settings_codex_prompt))
+        SettingsGroupHeader(stringResource(R.string.cx_templates))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            for ((title, body) in listOf(
+                R.string.cx_implement to R.string.cx_implement_text,
+                R.string.cx_review to R.string.cx_review_text,
+                R.string.cx_debug to R.string.cx_debug_text
+            )) {
+                val template = stringResource(body)
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(Spacing.xs),
+                    enabled = !loading && !saving && !text.contains(template),
+                    onClick = { viewModel.update(if (text.isBlank()) template else "$text\n\n$template") }
+                ) { Text(stringResource(title)) }
+            }
+        }
+        SettingsGroupHeader("~/.codex/AGENTS.md")
         SettingsGroup {
             Column(modifier = Modifier.padding(Spacing.md)) {
                 AppTextField(

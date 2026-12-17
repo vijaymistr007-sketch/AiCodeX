@@ -1,0 +1,9 @@
+<resources>
+    <string name="cxcheck_action">测试连接并查询模型</string>
+    <string name="cxcheck_scope">仅检查 GET /models 和列表查询耗时，不发送对话。不能据此确认密钥有效或模型可调用。</string>
+    <string name="cxcheck_result">模型列表可达 · %1$d 个模型 · %2$d ms</string>
+    <string name="cxcheck_listed">本次列表已列出当前模型。</string>
+    <string name="cxcheck_missing">本次列表未列出当前模型，不代表不可调用。</string>
+    <string name="cxcheck_unset">未填写模型 ID，仅检查了列表。</string>
+    <string name="cxcheck_failure">未能获取有效模型列表 · %1$d ms。请检查地址、密钥和接口格式。</string>
+</resources>

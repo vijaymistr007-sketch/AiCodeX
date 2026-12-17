@@ -1,0 +1,5 @@
+<resources>
+    <string name="token_period_global">全部会话</string>
+    <string name="token_period_week">本周（周一起）</string>
+    <string name="token_period_month">本月</string>
+</resources>

@@ -1,0 +1,9 @@
+<resources>
+    <string name="codex_check_cli">容器内 Codex CLI</string>
+    <string name="codex_check_missing">未检测到可用的 CLI，请检查容器和 PATH</string>
+    <string name="codex_check_version">CLI 版本</string>
+    <string name="codex_check_connection">本地 app-server 连接</string>
+    <string name="codex_check_ok">已连接</string>
+    <string name="codex_check_failed">未确认连接，请检查容器后刷新</string>
+    <string name="codex_check_idle">尚未检查</string>
+</resources>

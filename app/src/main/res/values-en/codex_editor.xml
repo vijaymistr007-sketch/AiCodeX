@@ -1,0 +1,15 @@
+<resources>
+    <string name="cxedit_config">Configuration</string>
+    <string name="cxedit_models">Models</string>
+    <string name="cxedit_basic">Basic information</string>
+    <string name="cxedit_url">Base URL</string>
+    <string name="cxedit_show">Show key</string>
+    <string name="cxedit_hide">Hide key</string>
+    <string name="cxedit_invalid_url">Enter a valid HTTPS URL. HTTP is only allowed for loopback addresses.</string>
+    <string name="cxedit_invalid_name">Enter a valid provider name</string>
+    <string name="cxedit_invalid_model">Enter a valid model ID or select one from the list</string>
+    <string name="cxedit_invalid_key">Enter a single valid API key</string>
+    <string name="cxedit_reset">Saving a new URL replaces all existing keys. Enter a new API key.</string>
+    <string name="cxedit_multi">After saving, edit this provider to import or switch keys.</string>
+    <string name="cxedit_query_hint">Enter a valid Base URL and key in Configuration to fetch models, or type a model ID here.</string>
+</resources>

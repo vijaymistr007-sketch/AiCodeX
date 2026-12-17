@@ -1,0 +1,9 @@
+<resources>
+    <string name="cxcheck_action">Test connection and list models</string>
+    <string name="cxcheck_scope">Only GET /models and its query time are checked. No chat request is sent. This cannot confirm key validity or model access.</string>
+    <string name="cxcheck_result">Model list reachable · %1$d models · %2$d ms</string>
+    <string name="cxcheck_listed">Current model listed in this response.</string>
+    <string name="cxcheck_missing">Current model not listed. It may still be callable.</string>
+    <string name="cxcheck_unset">No model ID entered. Only the list was checked.</string>
+    <string name="cxcheck_failure">No valid model list received · %1$d ms. Check the URL, key and API format.</string>
+</resources>

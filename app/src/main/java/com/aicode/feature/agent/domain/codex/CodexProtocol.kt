@@ -3,6 +3,8 @@ package com.aicode.feature.agent.domain.codex
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 /**
  * Codex app-server 协议常量与报文模型。
@@ -43,10 +45,12 @@ object CodexMethods {
     const val THREAD_CLOSED = "thread/closed"
     const val TURN_STARTED = "turn/started"
     const val TURN_COMPLETED = "turn/completed"
+    const val TOKEN_USAGE_UPDATED = "thread/tokenUsage/updated"
     const val ITEM_STARTED = "item/started"
     const val ITEM_COMPLETED = "item/completed"
     const val ITEM_AGENT_MESSAGE_DELTA = "item/agentMessage/delta"
-    const val ITEM_REASONING_DELTA = "item/reasoning/delta"
+    const val SUMMARY_DELTA = "item/reasoning/summaryTextDelta"
+    const val SUMMARY_PART = "item/reasoning/summaryPartAdded"
     const val ITEM_COMMAND_OUTPUT_DELTA = "item/commandExecution/outputDelta"
     const val ITEM_FILE_CHANGE_DELTA = "item/fileChange/outputDelta"
     const val ERROR = "error"
@@ -112,6 +116,40 @@ data class CodexServerRequest(
     val params: JsonObject
 )
 
+data class CodexTokenUsage(
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val cachedInputTokens: Long,
+    val cacheWriteInputTokens: Long = 0
+) {
+    operator fun minus(other: CodexTokenUsage) = CodexTokenUsage(
+        inputTokens - other.inputTokens, outputTokens - other.outputTokens,
+        cachedInputTokens - other.cachedInputTokens, cacheWriteInputTokens - other.cacheWriteInputTokens
+    )
+
+    fun valid() = inputTokens >= 0 && outputTokens >= 0 &&
+        cachedInputTokens in 0L..inputTokens && cacheWriteInputTokens >= 0
+}
+
+internal fun parseTokenUsage(params: JsonObject): CodexEvent.TokenUsageUpdated? {
+    fun id(key: String) = (params[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+    val usage = params["tokenUsage"] as? JsonObject ?: return null
+    fun breakdown(key: String): CodexTokenUsage? {
+        val obj = usage[key] as? JsonObject ?: return null
+        fun count(name: String) = (obj[name] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+        return CodexTokenUsage(
+            count("inputTokens") ?: return null,
+            count("outputTokens") ?: return null,
+            count("cachedInputTokens") ?: return null,
+            if ("cacheWriteInputTokens" in obj) count("cacheWriteInputTokens") ?: return null else 0L
+        ).takeIf { it.valid() }
+    }
+    return CodexEvent.TokenUsageUpdated(
+        id("threadId") ?: return null, id("turnId") ?: return null,
+        breakdown("total") ?: return null, breakdown("last") ?: return null
+    )
+}
+
 /** 解析后的 Codex 事件，供 UI / 会话层消费。 */
 sealed interface CodexEvent {
     /** 线程已启动。 */
@@ -123,8 +161,8 @@ sealed interface CodexEvent {
     /** 助手文本增量。 */
     data class AgentMessageDelta(val threadId: String, val itemId: String, val delta: String) : CodexEvent
 
-    /** 思考过程增量。 */
-    data class ReasoningDelta(val threadId: String, val itemId: String, val delta: String) : CodexEvent
+    /** 公开摘要；空增量表示新段开始。 */
+    data class ReasoningDelta(val threadId: String, val itemId: String, val delta: String, val summaryIndex: Int?) : CodexEvent
 
     /** 命令输出增量。 */
     data class CommandOutputDelta(val threadId: String, val itemId: String, val delta: String) : CodexEvent
@@ -138,8 +176,12 @@ sealed interface CodexEvent {
     /** 一轮完成。 */
     data class TurnCompleted(val threadId: String, val turnId: String, val status: String) : CodexEvent
 
+    data class TokenUsageUpdated(
+        val threadId: String, val turnId: String, val total: CodexTokenUsage, val last: CodexTokenUsage
+    ) : CodexEvent
+
     /** 一轮失败。 */
-    data class TurnFailed(val threadId: String, val turnId: String, val message: String) : CodexEvent
+    data class TurnFailed(val threadId: String, val turnId: String, val message: String, val interrupted: Boolean = false) : CodexEvent
 
     /** 非致命错误 / 警告。 */
     data class Notice(val message: String) : CodexEvent

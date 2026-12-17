@@ -21,7 +21,7 @@ class CodexSession(
     private val client: CodexAppServerClient,
     private val cwd: String?,
     private val model: String? = null,
-    private val effort: String? = null,
+    internal val effort: String? = null,
     private val approvalPolicy: String = "on-request",
     private val sandboxMode: String = "workspace-write"
 ) {
@@ -29,6 +29,11 @@ class CodexSession(
     private companion object {
         const val TAG = "CodexSession"
     }
+
+    internal var resolvedModel = model
+        private set
+
+    internal fun takeUsage(turnId: String) = threadId?.let { client.usageLedger.take(it, turnId) }
 
     @Volatile var threadId: String? = null
         private set
@@ -63,6 +68,7 @@ class CodexSession(
         val result = client.request(CodexMethods.THREAD_START, params)
         val id = (result["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
             ?: throw CodexException(message = "thread/start 未返回 thread.id")
+        resolvedModel = (result["model"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: model
         threadId = id
         FileLogger.i(TAG, "线程已建立 threadId=$id")
         return id
@@ -102,6 +108,7 @@ class CodexSession(
             )
             model?.let { put("model", it) }
             effort?.let { put("effort", it) }
+            put("summary", "auto")
         }
         val result = client.request(CodexMethods.TURN_START, params)
         val turnId = (result["turn"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
@@ -170,13 +177,15 @@ class CodexSession(
         when (event) {
             is CodexEvent.ThreadStarted -> event.threadId == threadId
             is CodexEvent.TurnStarted -> event.threadId == threadId
+            is CodexEvent.TokenUsageUpdated -> event.threadId == threadId
             is CodexEvent.AgentMessageDelta -> event.threadId == threadId
             is CodexEvent.ReasoningDelta -> event.threadId == threadId
             is CodexEvent.CommandOutputDelta -> event.threadId == threadId
             is CodexEvent.ItemStarted -> event.threadId == threadId
             is CodexEvent.ItemCompleted -> event.threadId == threadId
             is CodexEvent.TurnCompleted -> event.threadId == threadId
-            is CodexEvent.TurnFailed -> event.threadId == threadId
+            is CodexEvent.TurnFailed -> event.threadId == threadId ||
+                (event.threadId.isEmpty() && event.turnId.isEmpty())
             is CodexEvent.Notice -> true
             is CodexEvent.ApprovalRequested -> true
             is CodexEvent.LoginCompleted -> false
@@ -195,7 +204,33 @@ class CodexSession(
         val turnId = activeTurnId
         return events().first {
             (it is CodexEvent.TurnCompleted && it.threadId == tid && (turnId == null || it.turnId == turnId)) ||
-                (it is CodexEvent.TurnFailed && it.threadId == tid && (turnId == null || it.turnId == turnId))
+                (it is CodexEvent.TurnFailed && (it.threadId.isEmpty() ||
+                    (it.threadId == tid && (turnId == null || it.turnId == turnId))))
         }
     }
+}
+
+internal class CodexUsageLedger {
+    private val totals = mutableMapOf<String, CodexTokenUsage>()
+    private val pending = linkedMapOf<Pair<String, String>, CodexTokenUsage>()
+
+    @Synchronized
+    fun update(event: CodexEvent.TokenUsageUpdated) {
+        val previous = totals[event.threadId]
+        // 首次见到的线程可能带有历史，只确认最近一次调用。
+        val delta = if (previous == null) event.last else event.total - previous
+        if (!delta.valid()) return
+        totals[event.threadId] = event.total
+        if (delta.inputTokens == 0L && delta.outputTokens == 0L) return
+        val key = event.threadId to event.turnId
+        val old = pending[key] ?: CodexTokenUsage(0, 0, 0)
+        pending[key] = CodexTokenUsage(
+            old.inputTokens + delta.inputTokens, old.outputTokens + delta.outputTokens,
+            old.cachedInputTokens + delta.cachedInputTokens, old.cacheWriteInputTokens + delta.cacheWriteInputTokens
+        )
+        if (pending.size > 64) pending.remove(pending.keys.first())
+    }
+
+    @Synchronized
+    fun take(threadId: String, turnId: String): CodexTokenUsage? = pending.remove(threadId to turnId)
 }

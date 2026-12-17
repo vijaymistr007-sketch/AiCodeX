@@ -708,10 +708,10 @@ internal fun ReasoningBubble(
     scrollState: LazyListState = rememberLazyListState(),
     streamingCacheKey: String? = null,
 ) {
-    var localExpanded by remember { mutableStateOf(defaultExpanded) }
-    val expanded = expandedOverride ?: localExpanded
+    var localExpanded by remember(live, sessionKey) { mutableStateOf(live || defaultExpanded) }
+    val expanded = if (live) localExpanded else expandedOverride ?: localExpanded
     val toggleExpanded: (Boolean) -> Unit = { next ->
-        if (onExpandedChange != null) onExpandedChange(next) else localExpanded = next
+        if (!live && onExpandedChange != null) onExpandedChange(next) else localExpanded = next
     }
     val latestToggleExpanded by rememberUpdatedState(toggleExpanded)
     // 存绝对起始时间戳而非累加
@@ -741,14 +741,14 @@ internal fun ReasoningBubble(
     val effectiveDurationMs = durationMs?.takeIf { it > 0 } ?: elapsedMillis.takeIf { it > 0 }
     val formattedDuration = remember(effectiveDurationMs, live) {
         effectiveDurationMs?.let { ms ->
-            val sec = (ms / 1000.0).coerceAtLeast(0.1)
+            val sec = ms / 1000.0
             String.format(java.util.Locale.US, "%.1f", sec)
         }
     }
     // 折叠行文案：进行中显示实时耗时，完成后显示总耗时（拿不到耗时数据时只显示「思考完成」）。
     val label = when {
         live -> {
-            val secText = formattedDuration ?: "0.1"
+            val secText = formattedDuration ?: "0.0"
             stringResource(R.string.chat_thinking_running_time, secText)
         }
         formattedDuration != null -> stringResource(R.string.chat_thinking_done_time, formattedDuration)
@@ -762,7 +762,11 @@ internal fun ReasoningBubble(
                 .clickable { toggleExpanded(!expanded) },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ThinkingGlyph(tint = Brand.IconGray, iconSize = 16.dp)
+            if (live) {
+                TypingDots(color = MaterialTheme.colorScheme.primary, dotSize = Spacing.xs, announce = false)
+            } else {
+                ThinkingGlyph(tint = Brand.IconGray, iconSize = 16.dp)
+            }
             Spacer(Modifier.width(Spacing.sm))
             Text(
                 text = label,

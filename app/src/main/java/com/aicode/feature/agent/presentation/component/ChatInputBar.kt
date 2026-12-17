@@ -71,6 +71,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -103,6 +106,7 @@ import com.aicode.core.ui.ExpandableChevronIcon
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.AlertCircle
 import compose.icons.feathericons.ArrowUp
+import compose.icons.feathericons.BarChart2
 import compose.icons.feathericons.Check
 import compose.icons.feathericons.ChevronDown
 import compose.icons.feathericons.ChevronUp
@@ -119,6 +123,9 @@ import compose.icons.feathericons.Shield
 import kotlinx.coroutines.launch
 
 /** 输入框区域蒙版高度：盖住圆角容器，滚动内容滑入时被渐变遮罩；随键盘（IME）上移。 */
+/** Codex 风格等宽字体：用于模式标签等。 */
+private val CodexMono = FontFamily(Font(R.font.jetbrains_mono_nl))
+
 private val INPUT_BAR_MASK_HEIGHT = 110.dp
 
 /** 输入框高度上下限：超过上限后文本在框内滚动，右上角露出「展开」按钮。与 TextField 的 heightIn 一致。 */
@@ -161,6 +168,8 @@ internal fun ChatInputBar(
     tokenProgress: Float = 0f,
     tokenEstimated: Boolean = false,
     tokenEstimatePending: Boolean = false,
+    tokenUsage: TokenUsageSummary? = null,
+    onCompact: (() -> Unit)? = null,
     todoItems: List<TodoItem> = emptyList(),
     sessionId: String = "",
     onTodoExpandedChange: (Boolean) -> Unit = {},
@@ -174,6 +183,7 @@ internal fun ChatInputBar(
     val canSend = hasContent
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showFullScreenInput by remember { mutableStateOf(false) }
+    var showTokenUsage by remember(sessionId) { mutableStateOf(false) }
     // TextField 的 String 重载在整串替换时会保留旧 selection 下标（点快捷命令补全时光标会停在中间），
     // 这里自持 TextFieldValue：外部改值时把光标移到末尾。
     var inputFieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -277,15 +287,22 @@ internal fun ChatInputBar(
                 )
             }
 
+            if (!showFullScreenInput && inputFieldValue.text == value) {
+                ChatSlashMenu(inputFieldValue, dashboardBodyMaxHeight) { draft ->
+                    inputFieldValue = draft
+                    onValueChange(draft.text)
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.lg))
+                    .clip(RoundedCornerShape(Radius.xl))
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.98f))
                     .border(
                         1.dp,
                         MaterialTheme.colorScheme.outlineVariant,
-                        RoundedCornerShape(Radius.lg)
+                        RoundedCornerShape(Radius.xl)
                     )
                     .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
             ) {
@@ -310,7 +327,7 @@ internal fun ChatInputBar(
                             .onSizeChanged { inputFieldWidthPx = it.width },
                         placeholder = {
                             Text(
-                                stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_input_placeholder),
+                                stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_edit_dialog_hint),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
@@ -369,7 +386,7 @@ internal fun ChatInputBar(
                             AgentMode.BUILD -> semantic.successContainer to semantic.onSuccessContainer
                         }
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(Radius.sm),
                             color = modeColor,
                             modifier = Modifier
                                 .clickable {
@@ -383,21 +400,23 @@ internal fun ChatInputBar(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(46.dp)
-                                    .padding(vertical = 4.dp),
+                                    .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = currentMode.name,
+                                    maxLines = 1,
                                     style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = CodexMono,
                                         fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.4.sp,
                                         color = modeTextColor
                                     )
                                 )
                             }
                         }
-                        Spacer(Modifier.width(Spacing.xs))
-
+                        ChatModelSwitch(enabled = !isBusy)
+                    }
                     UploadIconButton(
                         enabled = !isBusy,
                         icon = FeatherIcons.Plus,
@@ -405,10 +424,18 @@ internal fun ChatInputBar(
                         contentDescription = stringResource(R.string.chat_add_attachment),
                         onClick = { showAttachmentSheet = true }
                     )
+                    if (tokenUsage != null) {
+                        UploadIconButton(
+                            enabled = true,
+                            icon = FeatherIcons.BarChart2,
+                            iconKey = "chat.tokenUsage",
+                            contentDescription = stringResource(R.string.token_panel_open),
+                            onClick = { showTokenUsage = true }
+                        )
+                    }
                     SendButton(canSend = canSend, hasContent = hasContent, isBusy = isBusy, tokenProgress = tokenProgress, tokenEstimated = tokenEstimated, tokenEstimatePending = tokenEstimatePending, onSend = onSend, onStop = onStop)
                 }
             }
-        }
         }
     }
 
@@ -436,8 +463,18 @@ internal fun ChatInputBar(
         FullScreenInputDialog(
             value = value,
             onValueChange = onValueChange,
-            placeholder = stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_input_placeholder),
+            placeholder = stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_edit_dialog_hint),
             onDismiss = { showFullScreenInput = false }
+        )
+    }
+
+    if (showTokenUsage && tokenUsage != null) {
+        TokenUsageSheet(
+            summary = tokenUsage,
+            pending = tokenEstimatePending,
+            estimated = tokenEstimated,
+            onCompact = onCompact,
+            onDismiss = { showTokenUsage = false }
         )
     }
 }
@@ -547,27 +584,34 @@ internal fun UploadIconButton(
     iconKey: String? = null,
     onClick: () -> Unit
 ) {
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.semanticColors.cardSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.size(36.dp)
     ) {
-        val tint = MaterialTheme.colorScheme.onSurfaceVariant
-        if (iconKey != null && enabled) {
-            ThemeIcon(
-                key = iconKey,
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(20.dp)
-            )
-        } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (enabled) tint else tint.copy(alpha = 0.38f),
-                modifier = Modifier.size(20.dp)
-            )
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.size(36.dp)
+        ) {
+            val tint = MaterialTheme.colorScheme.onSurfaceVariant
+            if (iconKey != null && enabled) {
+                ThemeIcon(
+                    key = iconKey,
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = if (enabled) tint else tint.copy(alpha = 0.38f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

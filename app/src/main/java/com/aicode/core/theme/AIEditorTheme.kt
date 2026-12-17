@@ -14,6 +14,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -138,6 +140,9 @@ object StorageUsagePalette {
     val Apk = Color(0xFF64748B)
 }
 
+/** Codex 风格等宽字体：标签与按钮文字使用等宽字体。 */
+private val CodexMono = FontFamily(Font(com.aicode.R.font.jetbrains_mono_nl))
+
 private val AppTypography = Typography().run {
     copy(
         headlineSmall = headlineSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
@@ -145,7 +150,11 @@ private val AppTypography = Typography().run {
         titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold),
         bodyLarge = bodyLarge.copy(lineHeight = 24.sp),
         bodyMedium = bodyMedium.copy(lineHeight = 21.sp),
-        labelLarge = labelLarge.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
+        labelLarge = labelLarge.copy(
+            fontFamily = CodexMono,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.sp
+        )
     )
 }
 

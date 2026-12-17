@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -137,16 +139,44 @@ internal fun SessionManagementSectionHost(
     onSessionsMutated: () -> Unit
 ) {
     val allBuckets by viewModel.allBuckets.collectAsStateWithLifecycle()
-    val filteredBuckets by viewModel.filteredBuckets.collectAsStateWithLifecycle()
+    val searchedBuckets by viewModel.filteredBuckets.collectAsStateWithLifecycle()
     val scopeFilter by viewModel.scopeFilter.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val messageHits by viewModel.messageSearchHits.collectAsStateWithLifecycle()
+    val searchHits by viewModel.messageSearchHits.collectAsStateWithLifecycle()
     val messageCounts by viewModel.messageCounts.collectAsStateWithLifecycle()
     val subSessionsByParent by viewModel.subSessionsByParent.collectAsStateWithLifecycle()
     val activeOrQueuedIds by viewModel.activeOrQueuedSessionIds.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val archive = remember(context) { context.getSharedPreferences("session_management", 0) }
+    var archived by remember(archive) {
+        mutableStateOf(archive.getStringSet("archived", emptySet()).orEmpty().toSet())
+    }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    val visibleIds = remember(allBuckets, scopeFilter, tab, archived) {
+        allBuckets.filter { bucket ->
+            val current = bucket.source.isCurrentBackend && bucket.isAvailable
+            when (scopeFilter) {
+                SessionScopeFilter.ALL -> true
+                SessionScopeFilter.CURRENT_ENV -> current
+                SessionScopeFilter.REMOTE_OR_OFFLINE -> !current
+            }
+        }.flatMap { it.sessions }.filter {
+            when (tab) {
+                1 -> it.isPinned && it.id !in archived
+                2 -> it.id in archived
+                else -> it.id !in archived
+            }
+        }.mapTo(mutableSetOf()) { it.id }
+    }
+    val filteredBuckets = remember(searchedBuckets, visibleIds) {
+        searchedBuckets.mapNotNull { bucket ->
+            val sessions = bucket.sessions.filter { it.id in visibleIds }.sortedByDescending { it.isPinned }
+            if (sessions.isEmpty()) null else bucket.copy(sessions = sessions)
+        }
+    }
+    val messageHits = remember(searchHits, visibleIds) { searchHits.filter { it.sessionId in visibleIds } }
     val runningBlockedText = stringResource(R.string.chat_move_running_blocked)
 
     var pendingMoveIds by remember { mutableStateOf<Set<String>?>(null) }
@@ -262,6 +292,8 @@ internal fun SessionManagementSectionHost(
         searchQuery = searchQuery,
         onSearchQueryChange = viewModel::updateSearchQuery,
         messageHits = messageHits,
+        tab = tab,
+        onTabChange = { tab = it },
         messageCounts = messageCounts,
         subSessionsByParent = subSessionsByParent,
         activeOrQueuedIds = activeOrQueuedIds,
@@ -313,6 +345,12 @@ internal fun SessionManagementSectionHost(
                 } else {
                     pendingMoveIds = setOf(session.id)
                 }
+            },
+            archived = session.id in archived,
+            onToggleArchive = {
+                menuSession = null
+                archived = if (session.id in archived) archived - session.id else archived + session.id
+                archive.edit().putStringSet("archived", archived).apply()
             },
             onTogglePin = {
                 menuSession = null
@@ -507,6 +545,8 @@ private fun SessionManagementContent(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     messageHits: List<SessionMessageSearchHit>,
+    tab: Int,
+    onTabChange: (Int) -> Unit,
     messageCounts: Map<String, Int>,
     subSessionsByParent: Map<String, List<ChatSession>>,
     activeOrQueuedIds: Set<String>,
@@ -545,6 +585,13 @@ private fun SessionManagementContent(
                     }
                 }
             }
+        )
+        Spacer(Modifier.height(Spacing.sm))
+        SegmentedTabs(
+            selected = tab,
+            labels = listOf(stringResource(R.string.session_mgmt_filter_all),
+                stringResource(R.string.chat_pin_session), stringResource(R.string.codex_archive)),
+            onSelect = onTabChange
         )
         Spacer(Modifier.height(Spacing.sm))
         SegmentedTabs(
@@ -981,6 +1028,8 @@ private fun ManagedSessionActionSheet(
     onViewContent: () -> Unit,
     onOpenInChat: (() -> Unit)?,
     onMoveToWorkspace: () -> Unit,
+    archived: Boolean,
+    onToggleArchive: () -> Unit,
     onTogglePin: () -> Unit,
     onRename: () -> Unit,
     onExport: () -> Unit,
@@ -997,6 +1046,7 @@ private fun ManagedSessionActionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = Spacing.xl)
         ) {
             Text(
@@ -1046,6 +1096,12 @@ private fun ManagedSessionActionSheet(
                 label = stringResource(if (session.isPinned) R.string.chat_unpin_session else R.string.chat_pin_session),
                 tint = MaterialTheme.colorScheme.onSurface,
                 onClick = onTogglePin
+            )
+            ManagedSheetActionRow(
+                icon = FeatherIcons.Folder,
+                label = stringResource(if (archived) R.string.codex_resume else R.string.codex_archive),
+                tint = MaterialTheme.colorScheme.onSurface,
+                onClick = onToggleArchive
             )
             ManagedSheetActionRow(
                 icon = FeatherIcons.Edit2,

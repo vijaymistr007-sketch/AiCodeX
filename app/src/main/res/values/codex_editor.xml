@@ -1,0 +1,15 @@
+<resources>
+    <string name="cxedit_config">配置</string>
+    <string name="cxedit_models">模型</string>
+    <string name="cxedit_basic">基本信息</string>
+    <string name="cxedit_url">Base URL</string>
+    <string name="cxedit_show">显示密钥</string>
+    <string name="cxedit_hide">隐藏密钥</string>
+    <string name="cxedit_invalid_url">请输入有效的 HTTPS 地址，仅回环地址允许 HTTP。</string>
+    <string name="cxedit_invalid_name">请输入有效的供应商名称</string>
+    <string name="cxedit_invalid_model">请输入有效的模型 ID，或从列表选择</string>
+    <string name="cxedit_invalid_key">请输入一把有效的 API Key</string>
+    <string name="cxedit_reset">保存新地址会替换全部原密钥，请重新输入 API Key。</string>
+    <string name="cxedit_multi">保存后可在编辑页批量导入、切换密钥。</string>
+    <string name="cxedit_query_hint">请在配置页填写有效的 Base URL 和密钥后拉取，也可直接手填模型 ID。</string>
+</resources>

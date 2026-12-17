@@ -12,7 +12,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import java.net.URI
 import javax.inject.Inject
 
 /** 「自定义供应商」设置页的 ViewModel：管理 Codex 供应商、多把 API Key 与模型查询。 */
@@ -46,11 +49,12 @@ class CodexProviderViewModel @Inject constructor(
         baseUrl: String,
         model: String,
         apiKey: String,
+        streamIdleSeconds: Int?,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _busy.value = true
-            runCatching { store.save(id, name, baseUrl, model, apiKey) }
+            runCatching { store.save(id, name, baseUrl, model, apiKey, streamIdleSeconds) }
                 .onSuccess {
                     _message.value = context.getString(R.string.codex_provider_saved)
                     onSuccess()
@@ -107,34 +111,44 @@ class CodexProviderViewModel @Inject constructor(
         }
     }
 
+    private val _elapsedMs = MutableStateFlow<Long?>(null)
+    val elapsedMs = _elapsedMs.asStateFlow()
+    private var queryJob: Job? = null
+
     fun queryModels(baseUrl: String, apiKey: String) {
-        if (baseUrl.isBlank()) {
-            _queryError.value = context.getString(R.string.codex_provider_url_required)
+        if (_querying.value) return
+        clearQuery()
+        if (!validCodexUrl(baseUrl)) {
+            _queryError.value = context.getString(R.string.cxedit_query_hint)
             return
         }
         if (apiKey.isBlank()) {
             _queryError.value = context.getString(R.string.codex_provider_key_required)
             return
         }
-        viewModelScope.launch {
-            _querying.value = true
-            _queryError.value = null
-            _models.value = emptyList()
-            runCatching { CodexProviderQuery.listModels(baseUrl, apiKey) }
-                .onSuccess { list ->
-                    _models.value = list
-                    if (list.isEmpty()) {
-                        _queryError.value = context.getString(R.string.codex_provider_no_models)
-                    }
-                }
-                .onFailure {
-                    _queryError.value = context.getString(R.string.codex_provider_query_failed, it.message ?: "")
-                }
+        _querying.value = true
+        queryJob = viewModelScope.launch {
+            val start = System.nanoTime()
+            val result = runCatching { CodexProviderQuery.listModels(baseUrl.trim().trimEnd('/'), apiKey.trim()) }
+            coroutineContext.ensureActive()
+            val elapsed = (System.nanoTime() - start) / 1_000_000L
+            result.onSuccess { list ->
+                _models.value = list
+            }.onFailure {
+                val status = (it as? com.aicode.feature.agent.domain.codex.CodexQueryRejected)
+                    ?.message?.takeIf { text -> text.startsWith("HTTP ") }
+                _queryError.value = context.getString(R.string.cxcheck_failure, elapsed) +
+                    (status?.let { code -> " ($code)" } ?: "")
+            }
+            if (result.isSuccess) _elapsedMs.value = elapsed
             _querying.value = false
         }
     }
 
     fun clearQuery() {
+        queryJob?.cancel()
+        queryJob = null
+        _elapsedMs.value = null
         _models.value = emptyList()
         _queryError.value = null
         _querying.value = false
@@ -143,4 +157,24 @@ class CodexProviderViewModel @Inject constructor(
     fun clearMessage() {
         _message.value = null
     }
+}
+
+internal val codexModelId = Regex("[A-Za-z0-9][A-Za-z0-9._:/+-]*")
+
+internal fun filterCodexModels(models: List<String>, query: String): List<String> {
+    val term = query.trim()
+    return if (term.isEmpty()) models else models.filter { it.contains(term, ignoreCase = true) }
+}
+
+internal fun validCodexUrl(input: String): Boolean {
+    val uri = runCatching { URI(input.trim()) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase() ?: return false
+    if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
+        uri.rawAuthority.endsWith(':') || (uri.port != -1 && uri.port !in 1..65535)
+    ) return false
+    val local = host in setOf("localhost", "[::1]", "[0:0:0:0:0:0:0:1]") ||
+        (host.startsWith("127.") && host.split('.').let { parts ->
+            parts.size == 4 && parts.all { it.toIntOrNull()?.toString() == it && it.toInt() in 0..255 }
+        })
+    return uri.scheme.equals("https", true) || (local && uri.scheme.equals("http", true))
 }

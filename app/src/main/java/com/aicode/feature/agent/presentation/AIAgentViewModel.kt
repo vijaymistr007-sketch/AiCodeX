@@ -101,6 +101,7 @@ import com.aicode.feature.agent.presentation.run.AgentRunManager
 import com.aicode.feature.agent.presentation.run.ReasoningDurationEvent
 import com.aicode.feature.agent.presentation.notification.AgentApprovalNotificationManager.ApprovalKind
 import com.aicode.feature.agent.presentation.component.RewindOption
+import com.aicode.feature.agent.presentation.run.runRewind
 import com.aicode.feature.agent.presentation.component.toolRunningLabelRes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -2089,8 +2090,22 @@ class AIAgentViewModel @Inject constructor(
     }
 
     /** Codex 上下文压缩（thread/compact/start）。 */
-    fun codexCompact() {
-        viewModelScope.launch { codexBackend.compact() }
+    val compactTarget = codexBackend.compactTarget
+
+    suspend fun codexCompact(target: CodexBackend.CompactTarget): Int {
+        val result = codexBackend.compact(target) {
+            val id = target.sessionId
+            val state = agentStates.value[id]
+            currentSessionId.value == id && activeExternalSession.value == null &&
+                state !is AgentUIState.Loading && state !is AgentUIState.Streaming &&
+                id !in agentRunManager.cancellingSessions.value &&
+                agentRunManager.compactingSessions.value[id] != true
+        }
+        return when (result) {
+            CodexBackend.CompactResult.Submitted -> R.string.token_compact_submitted
+            CodexBackend.CompactResult.Rejected -> R.string.token_compact_rejected
+            CodexBackend.CompactResult.Failed -> R.string.token_compact_failed
+        }
     }
 
     /** Codex 线程 shell 命令（thread/shellCommand）。 */
@@ -2846,17 +2861,30 @@ class AIAgentViewModel @Inject constructor(
         val sessionId = _currentSessionId.value ?: return@launch
         dismissRewindMenu()
 
+        if (_activeExternalSession.value != null) return@launch
+        fun blocked() = android.widget.Toast.makeText(
+            context, R.string.checkpoint_restore_blocked, android.widget.Toast.LENGTH_LONG
+        ).show()
+        val needsFiles = option != RewindOption.RESTORE_CONVERSATION
+        if (needsFiles && !agentRunManager.hasSnapshot(sessionId, messageId)) {
+            blocked()
+            return@launch
+        }
+        var restored = false
         agentRunManager.withSessionRewind(sessionId) {
             val target = agentMessageDao.getMessageById(messageId) ?: return@withSessionRewind
-            if (target.sessionId != sessionId || target.isCompactionMarker || target.isContextSummary) return@withSessionRewind
+            if (target.sessionId != sessionId || target.role != MessageRole.USER.name ||
+                target.isCompactionMarker || target.isContextSummary || _currentSessionId.value != sessionId ||
+                _activeExternalSession.value != null) return@withSessionRewind
 
-            if (option != RewindOption.RESTORE_CODE) {
+            restored = runRewind(option, { agentRunManager.restoreSnapshot(sessionId, messageId) }) {
                 messagePersistenceUseCase.rewindConversation(sessionId, target.timestamp)
                 if (_currentSessionId.value == sessionId && _activeExternalSession.value == null) {
                     onFillPrompt(target.content, target.toUIMessage().attachments)
                 }
             }
         }
+        if (needsFiles && !restored) blocked()
     }
 
     /** 重命名会话标题。仅更新 title，不改 updatedAt，列表顺序保持不变。 */

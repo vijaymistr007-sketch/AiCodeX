@@ -325,7 +325,7 @@ fun AIChatPanel(
     val reasoningExpansionOverrides = viewModel.reasoningExpansionOverrides
     val reasoningOverrideSnapshot = reasoningExpansionOverrides.toMap()
     // 「思考自动展开」偏好：没有手动展开/收起记录的思考卡片默认展开。
-    val autoExpandReasoning by viewModel.autoExpandReasoning.collectAsStateWithLifecycle()
+    val summariesEnabled = com.aicode.feature.settings.presentation.component.LocalShowReasoning.current
     // 正在执行的工具 id 集合：只让集合内容参与 remember key，避免实时输出逐字刷新导致整表重建。
     val runningToolIds by remember { derivedStateOf { runningTool.mapTo(HashSet()) { it.messageId } } }
     val scope = rememberCoroutineScope()
@@ -357,6 +357,19 @@ fun AIChatPanel(
     }
 
     val isBusy = agentState is AgentUIState.Loading || agentState is AgentUIState.Streaming
+    val compactTarget by viewModel.compactTarget.collectAsStateWithLifecycle()
+    val compactAction: (() -> Unit)? = compactTarget?.takeIf {
+        it.sessionId == currentSessionId && activeExternalSession == null && messagesReady &&
+            !isBusy && !isCancelling && !isCompacting
+    }?.let { target ->
+        {
+            scope.launch {
+                val feedback = viewModel.codexCompact(target)
+                Toast.makeText(context, feedback, Toast.LENGTH_LONG).show()
+            }
+            Unit
+        }
+    }
     val canUploadFiles = projectRoot.isNotBlank()
     val canUploadImages = projectRoot.isNotBlank()
     val rewindUsage = (rewindContextUsage as? RewindContextUsage.Ready)?.takeIf {
@@ -381,7 +394,7 @@ fun AIChatPanel(
             emptyMap()
         }
     }
-    SideEffect { turnKeyHistory.putAll(stableTurnKeys) }
+    LaunchedEffect(turnKeyHistory, stableTurnKeys) { turnKeyHistory.putAll(stableTurnKeys) }
     val activeTurnKey = if (isBusy) messages.lastOrNull()?.let { stableTurnKeys[it.id] } else null
     // 长会话里重建整张列表要遍历全部消息（拆轮、分组、拆块），在主线程上做会卡住每次落库与补载历史。
     // 超过阈值后改在后台算，算完前继续显示上一版（LazyColumn 与它的条数一直自洽）；
@@ -398,15 +411,24 @@ fun AIChatPanel(
         ))
     }
     val useAsyncItems = messages.size > ASYNC_CHAT_ITEMS_THRESHOLD
-    var asyncItems by remember { mutableStateOf<AsyncChatItems?>(null) }
+    val initialKey = remember(currentSessionId, useAsyncItems) { chatItemsKey }
+    var asyncItems by remember(currentSessionId, useAsyncItems) {
+        mutableStateOf(if (useAsyncItems) AsyncChatItems(currentSessionId, messages, buildItems()) else null)
+    }
     LaunchedEffect(chatItemsKey, useAsyncItems) {
-        if (!useAsyncItems) return@LaunchedEffect
+        if (!useAsyncItems || chatItemsKey === initialKey) return@LaunchedEffect
         val sessionId = currentSessionId
         val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { buildItems() }
         asyncItems = AsyncChatItems(sessionId, messages, built)
     }
     val readyAsyncItems = asyncItems?.takeIf { useAsyncItems && it.sessionId == currentSessionId }
-    val chatItems = readyAsyncItems?.items ?: remember(chatItemsKey) { buildItems() }
+    val allItems = readyAsyncItems?.items ?: remember(chatItemsKey) { buildItems() }
+    val chatItems = remember(allItems, summariesEnabled) {
+        allItems.filterNot { item ->
+            item.contentType == REASONING_CONTENT_TYPE &&
+                (!summariesEnabled || !item.message.reasoning.orEmpty().hasVisibleContent())
+        }
+    }
     val renderedMessages = readyAsyncItems?.messages ?: messages
     // 右侧消息导航条：用库里的全量用户消息（不是当前分页），刚打开会话就能覆盖全部轮次。
     val navigationAnchors by viewModel.navigationAnchors.collectAsStateWithLifecycle()
@@ -420,7 +442,10 @@ fun AIChatPanel(
         }
     }
     // 当前读到的那一轮 = 首个可见项之前最近的一条用户消息；只用于高亮与轮盘初始选中项。
-    val navigationCurrentIndex by remember(chatItems, listState, navigationMarkers) {
+    val markerIndices = remember(navigationMarkers) {
+        navigationMarkers.withIndex().associate { it.value.messageId to it.index }
+    }
+    val navigationCurrentIndex by remember(chatItems, listState, markerIndices) {
         derivedStateOf {
             val lastVisibleIndex = listState.firstVisibleItemIndex.coerceAtMost(chatItems.lastIndex)
             var currentId: String? = null
@@ -431,7 +456,7 @@ fun AIChatPanel(
                     break
                 }
             }
-            navigationMarkers.indexOfFirst { it.messageId == currentId }.takeIf { it >= 0 } ?: 0
+            currentId?.let { markerIndices[it] } ?: 0
         }
     }
     // 每轮任务的总耗时（用户发送 → 本轮 AI 收工）与 token 合计，都只挂在轮末助手气泡下方
@@ -440,6 +465,33 @@ fun AIChatPanel(
     }
     val turnUsages = remember(messages, isBusy) {
         computeTurnUsage(messages, lastTurnFinished = !isBusy)
+    }
+    val tokenUsageSummary = remember(
+        messages, sessionInputTokens, sessionOutputTokens, contextUsage,
+        taskDurations, turnUsages, sessionLastInputTokens
+    ) {
+        val cached = messages.sumOf { it.cachedInputTokens }
+        val turns = messages.count {
+            it.role == MessageRole.USER && !it.isCompactionMarker && !it.isContextSummary && !it.isBackgroundNotification
+        }
+        val steps = messages.count {
+            it.role == MessageRole.ASSISTANT && !it.isCompactionMarker && !it.isContextSummary
+        }
+        val ttfts = messages.mapNotNull { it.ttfbMillis }.filter { it > 0 }
+        val tpsList = turnUsages.values.mapNotNull { it.outputTokensPerSecond }.filter { it > 0 }
+        TokenUsageSummary(
+            totalInputTokens = sessionInputTokens,
+            totalOutputTokens = sessionOutputTokens,
+            cachedInputTokens = cached,
+            contextInputTokens = contextUsage?.inputTokens ?: sessionLastInputTokens,
+            contextBudget = contextUsage?.inputBudget ?: 0,
+            turnCount = turns,
+            stepCount = steps,
+            callCount = steps,
+            modelDurationMs = taskDurations.values.sum(),
+            avgTtftMs = ttfts.takeIf { it.isNotEmpty() }?.average()?.toInt(),
+            avgTps = tpsList.takeIf { it.isNotEmpty() }?.average()?.toInt()
+        )
     }
     val reasoningDurations = viewModel.reasoningDurations
     // 方案 A：每轮正常收尾的最终回复（包括历史所有轮次的回复）均挂操作行（复制/更多），
@@ -586,12 +638,15 @@ fun AIChatPanel(
     }
     val lastStreamingAssistant = streamingAssistants.lastOrNull()
     val displayStreamingText = lastStreamingAssistant?.content
-    val displayStreamingReasoning = lastStreamingAssistant?.reasoning
-    val showStreaming = streamingAssistants.any { it.content.hasVisibleContent() }
-    val showReasoning = streamingAssistants.any { it.reasoning.hasVisibleContent() }
+    val displayStreamingReasoning = lastStreamingAssistant?.reasoning?.takeIf { summariesEnabled }
+    val showStreaming = lastStreamingAssistant?.let { !it.settled && it.content.hasVisibleContent() } == true
+    val showReasoning = summariesEnabled && lastStreamingAssistant?.let {
+        !it.settled && it.reasoningEndMs == null && it.reasoning.hasVisibleContent() &&
+            !it.content.hasVisibleContent() && preparingTool == null && activeTool == null
+    } == true
     val renderedItemCount = chatItems.size + 1 + streamingAssistants.sumOf {
         (if (it.content.hasVisibleContent()) 1 else 0) +
-            (if (it.reasoning.hasVisibleContent()) 1 else 0)
+            (if (summariesEnabled && it.reasoning.hasVisibleContent()) 1 else 0)
     }
 
     // 打字机渲染进度：持有在 LazyColumn 之外，尾巴 item 滚出视口被 dispose 后进度不丢。
@@ -606,8 +661,7 @@ fun AIChatPanel(
     // 避免思考还没打完、正文已开始导致两者叠着慢慢打。
     val typewriterReasoningText = rememberTypewriterStreamingText(
         text = displayStreamingReasoning ?: "",
-        active = lastStreamingAssistant?.settled == false &&
-            lastStreamingAssistant.reasoningEndMs == null && displayStreamingText.isNullOrEmpty(),
+        active = showReasoning,
         sessionKey = lastStreamingAssistant?.messageId,
     ).text
 
@@ -971,7 +1025,7 @@ fun AIChatPanel(
                     cache = markdownCache,
                     durationMs = reasoningDurations[item.message.id],
                     expandedOverride = reasoningOverrideSnapshot[item.message.id],
-                    defaultExpanded = autoExpandReasoning,
+                    defaultExpanded = false,
                     onExpandedChange = {
                         viewModel.setReasoningExpanded(item.message.id, it)
                         onToolItemToggled()
@@ -1031,7 +1085,7 @@ fun AIChatPanel(
                     contentSlice = item.slice,
                     isChunkHeader = item.isChunkHeader,
                     isChunkFooter = item.isChunkFooter,
-                    reasoningVisible = item.reasoningVisible,
+                    reasoningVisible = summariesEnabled && item.reasoningVisible,
                     contentPadding = if (item.groupMember) ToolGroupMemberPadding else PaddingValues(0.dp),
                     onRewindClick = { viewModel.openRewindMenu(it) },
                     onMoreClick = { messageForMenu = it },
@@ -1039,7 +1093,7 @@ fun AIChatPanel(
                     onToolExpandedChange = { isExpanded -> viewModel.setToolExpanded(message.id, isExpanded) },
                     onToolToggle = onToolItemToggled,
                     reasoningExpandedOverride = reasoningOverrideSnapshot[message.id],
-                    reasoningDefaultExpanded = autoExpandReasoning,
+                    reasoningDefaultExpanded = false,
                     onReasoningExpandedChange = {
                         viewModel.setReasoningExpanded(message.id, it)
                         onToolItemToggled()
@@ -1069,7 +1123,6 @@ fun AIChatPanel(
         topBar = {
             ChatHeader(
                 sessionTitle = sessionTitle,
-                modelName = null,
                 inputTokens = sessionInputTokens,
                 outputTokens = sessionOutputTokens,
                 onOpenDrawer = {
@@ -1128,6 +1181,13 @@ fun AIChatPanel(
                         bottomReserve = with(LocalDensity.current) { inputBarReservePx.toDp() },
                         pluginEntries = welcomePluginEntries,
                         languageTag = pluginLanguageTag,
+                        workspaceName = currentWorkspace?.name,
+                        onQuickPrompt = { prompt ->
+                            val draft = viewModel.inputDraft.value
+                            if (!draft.endsWith(prompt)) {
+                                viewModel.updateInputDraft(if (draft.isBlank()) prompt else "$draft\n$prompt")
+                            }
+                        },
                         onPluginEntry = onPluginEntry,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -1167,10 +1227,9 @@ fun AIChatPanel(
                             RenderChatItem(item)
                         }
                         for (assistant in streamingAssistants) {
-                            if (assistant.reasoning.hasVisibleContent()) {
+                            if (summariesEnabled && assistant.reasoning.hasVisibleContent()) {
                                 item(key = "${assistant.messageId}#reasoning", contentType = REASONING_CONTENT_TYPE) {
-                                    val reasoningLive = !assistant.settled && assistant.reasoningEndMs == null &&
-                                        assistant.content.isEmpty() && preparingTool == null
+                                    val reasoningLive = assistant == lastStreamingAssistant && showReasoning
                                     ReasoningBubble(
                                         text = if (assistant == lastStreamingAssistant) typewriterReasoningText else assistant.reasoning,
                                         cache = markdownCache,
@@ -1184,7 +1243,7 @@ fun AIChatPanel(
                                         sessionKey = assistant.messageId,
                                         live = reasoningLive,
                                         expandedOverride = reasoningOverrideSnapshot[assistant.messageId],
-                                        defaultExpanded = autoExpandReasoning,
+                                        defaultExpanded = false,
                                         onExpandedChange = { expanded ->
                                             viewModel.setReasoningExpanded(assistant.messageId, expanded)
                                             onToolItemToggled()
@@ -1327,6 +1386,8 @@ fun AIChatPanel(
                 forceCollapseDashboard = pendingCodexApproval != null || imeVisible,
                 tokenEstimatePending = rewindContextUsage is RewindContextUsage.Calculating,
                 tokenEstimated = contextUsage?.estimated ?: false,
+                tokenUsage = tokenUsageSummary,
+                onCompact = compactAction,
                 tokenProgress = run {
                     val contextLimit = contextUsage?.inputBudget?.takeIf { it > 0 } ?: 0
                     if (contextLimit > 0) {

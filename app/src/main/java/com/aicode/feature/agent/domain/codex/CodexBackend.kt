@@ -21,12 +21,12 @@ import kotlinx.serialization.json.put
  *
  * 对外只暴露三件事：
  * - [detect]：容器里有没有装 codex、版本是多少；
- * - [open]：为一个会话打开 [CodexSession]（同一 projectPath 复用）；
+ * - [open]：为一个会话打开 [CodexSession]（同一会话且配置一致时复用）；
  * - [close]：结束会话并释放子进程。
  */
 class CodexBackend(
     private val engine: LinuxContainerEngine,
-    private val runtimeProfile: ContainerProfile = ContainerProfile.BUILTIN_ALPINE,
+    private val runtimeProfile: ContainerProfile? = null,
     private val providerStore: CodexProviderStore? = null
 ) {
 
@@ -47,11 +47,28 @@ class CodexBackend(
     private val clientMutex = Mutex()
     private var client: CodexAppServerClient? = null
     private var session: CodexSession? = null
-    private var currentProjectPath: String? = null
+    private data class SessionConfig(
+        val project: String?, val cwd: String?, val model: String?, val effort: String?,
+        val approval: String, val sandbox: String, val revision: String?, val sessionId: String?
+    )
+
+    data class CompactTarget(val sessionId: String, val threadId: String) {
+        fun matches(owner: String?, thread: String?): Boolean =
+            sessionId.isNotBlank() && threadId.isNotBlank() && sessionId == owner && threadId == thread
+    }
+
+    enum class CompactResult { Submitted, Rejected, Failed }
+
+    private val _compactTarget = MutableStateFlow<CompactTarget?>(null)
+    val compactTarget = _compactTarget.asStateFlow()
+
+    private var sessionConfig: SessionConfig? = null
+    private var clientRevision: String? = null
 
     /** 在容器里探测 codex 是否可用。 */
     suspend fun detect(projectPath: String? = null): Detection {
         val result = runCatching {
+            engine.selectedProfile()
             engine.runCommandSyncWithExit(
                 command = "command -v codex >/dev/null 2>&1 && codex --version 2>/dev/null || echo __MISSING__",
                 projectPath = projectPath,
@@ -63,7 +80,9 @@ class CodexBackend(
             return d
         }
         val out = result.output.trim()
-        val d = if (out.contains("__MISSING__") || out.isEmpty()) {
+        val d = if (result.exitCode == null) {
+            Detection(false, error = out.ifBlank { "容器未就绪或检测超时" })
+        } else if (result.exitCode != 0 || out.contains("__MISSING__") || out.isEmpty()) {
             Detection(installed = false, error = "容器里没有 codex，请先在终端执行 npm i -g @openai/codex")
         } else {
             Detection(installed = true, version = out.lineSequence().firstOrNull { it.isNotBlank() }?.trim())
@@ -80,33 +99,43 @@ class CodexBackend(
         model: String? = null,
         effort: String? = null,
         approvalPolicy: String = "on-request",
-        sandboxMode: String = "workspace-write"
+        sandboxMode: String = "workspace-write",
+        sessionId: String? = null
     ): CodexSession {
-        session?.let { if (currentProjectPath == projectPath) return it }
-        val (c, launch) = clientMutex.withLock {
-            close()
+        return clientMutex.withLock {
+            val profile = runtimeProfile ?: engine.selectedProfile()
             val launch = providerStore?.launchConfig()
+            val config = SessionConfig(projectPath, cwd, model ?: launch?.model, effort,
+                approvalPolicy, sandboxMode, launch?.revision, sessionId)
+            session?.let {
+                if (sessionConfig == config && client?.runningIn(profile) == true) return@withLock it
+            }
+            close()
             val created = CodexAppServerClient(
                 engine = engine,
                 projectPath = projectPath,
                 programArgs = (launch?.args.orEmpty()) + listOf("app-server", "--listen", "stdio://"),
                 extraEnv = launch?.env.orEmpty(),
-                runtimeProfile = runtimeProfile
-            ).also { client = it }
-            created to launch
+                runtimeProfile = profile
+            )
+            val s = CodexSession(created, cwd = cwd, model = model ?: launch?.model,
+                effort = effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode)
+            try {
+                s.start()
+            } catch (e: Throwable) {
+                created.close()
+                throw e
+            }
+            client = created
+            session = s
+            sessionConfig = config
+            val threadId = s.threadId
+            if (!sessionId.isNullOrBlank() && !threadId.isNullOrBlank()) {
+                _compactTarget.value = CompactTarget(sessionId, threadId)
+            }
+            clientRevision = launch?.revision
+            s
         }
-        val s = CodexSession(
-            client = c,
-            cwd = cwd,
-            model = model ?: launch?.model,
-            effort = effort,
-            approvalPolicy = approvalPolicy,
-            sandboxMode = sandboxMode
-        )
-        s.start()
-        session = s
-        currentProjectPath = projectPath
-        return s
     }
 
     /** 当前 app-server 的事件流（含登录完成等账号事件）。 */
@@ -114,22 +143,39 @@ class CodexBackend(
 
     /** 确保 app-server 客户端已创建并启动（账号设置页等不依赖会话的场景）。 */
     suspend fun ensureClient(projectPath: String? = null): Boolean = clientMutex.withLock {
-        if (client != null) return@withLock true
-        val launch = runCatching { providerStore?.launchConfig() }.getOrNull()
+        val profile = runtimeProfile ?: engine.selectedProfile()
+        val launch = try {
+            providerStore?.launchConfig()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@withLock false
+        }
+        if (clientRevision == launch?.revision && client?.runningIn(profile) == true) return@withLock true
+        close()
         val c = CodexAppServerClient(
             engine = engine,
             projectPath = projectPath,
             programArgs = (launch?.args.orEmpty()) + listOf("app-server", "--listen", "stdio://"),
             extraEnv = launch?.env.orEmpty(),
-            runtimeProfile = runtimeProfile
+            runtimeProfile = profile
         )
-        client = c
-        runCatching { c.start() }.isSuccess
+        try {
+            c.start()
+            client = c
+            clientRevision = launch?.revision
+            true
+        } catch (e: Exception) {
+            c.close()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            false
+        }
     }
 
     /** 在容器里安装 Codex CLI（缺 npm 时先装 nodejs/npm，再 npm i -g @openai/codex）。 */
     suspend fun install(projectPath: String? = null): Detection {
         val result = runCatching {
+            engine.selectedProfile()
             engine.runCommandSyncWithExit(
                 command = "command -v npm >/dev/null 2>&1 || (command -v apk >/dev/null 2>&1 && apk add --no-cache nodejs npm) || (command -v apt-get >/dev/null 2>&1 && apt-get update && apt-get install -y nodejs npm); npm i -g @openai/codex",
                 projectPath = projectPath,
@@ -264,13 +310,19 @@ class CodexBackend(
     }
 
     /** 压缩当前线程上下文（thread/compact/start）。 */
-    suspend fun compact(): Boolean {
-        val c = client ?: return false
-        val tid = session?.threadId ?: return false
-        return runCatching {
-            c.request(CodexMethods.THREAD_COMPACT, buildJsonObject { put("threadId", tid) })
-            true
-        }.getOrDefault(false)
+    suspend fun compact(target: CompactTarget, stillSelected: () -> Boolean): CompactResult = clientMutex.withLock {
+        val c = client ?: return@withLock CompactResult.Rejected
+        if (!target.matches(sessionConfig?.sessionId, session?.threadId) ||
+            target != _compactTarget.value || !stillSelected()
+        ) return@withLock CompactResult.Rejected
+        try {
+            c.request(CodexMethods.THREAD_COMPACT, buildJsonObject { put("threadId", target.threadId) })
+            CompactResult.Submitted
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            CompactResult.Failed
+        }
     }
 
     /** 对当前线程发起代码审查（review/start）。target：uncommittedChanges / baseBranch / commit / custom。 */
@@ -451,8 +503,10 @@ class CodexBackend(
 
     /** 关闭会话与子进程。 */
     fun close() {
+        _compactTarget.value = null
         session = null
-        currentProjectPath = null
+        sessionConfig = null
+        clientRevision = null
         client?.close()
         client = null
     }

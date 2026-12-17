@@ -75,12 +75,16 @@ class CodexAppServerClient(
     /** 服务端请求（审批）的应答：id → 待完成的响应体。 */
     private val serverRequests = ConcurrentHashMap<Long, CompletableDeferred<JsonObject>>()
 
+    internal val usageLedger = CodexUsageLedger()
     private val _events = MutableSharedFlow<CodexEvent>(extraBufferCapacity = 256)
     val events: SharedFlow<CodexEvent> = _events.asSharedFlow()
 
     @Volatile private var process: Process? = null
     @Volatile private var writer: BufferedWriter? = null
     @Volatile private var closed = false
+
+    internal fun runningIn(profile: ContainerProfile): Boolean =
+        runtimeProfile == profile && !closed && process?.isAlive == true
     @Volatile private var started = false
 
     /** 启动子进程并挂上读循环。幂等。 */
@@ -236,8 +240,9 @@ class CodexAppServerClient(
             FileLogger.w(TAG, "stdout 读循环异常结束: ${e.message}")
         } finally {
             FileLogger.i(TAG, "stdout 已结束（进程可能已退出）")
+            _events.tryEmit(CodexEvent.TurnFailed("", "", "app-server stdout 已关闭"))
+            close()
             logExitCode(p)
-            failAllPending("app-server stdout 已关闭")
         }
     }
 
@@ -254,15 +259,19 @@ class CodexAppServerClient(
                 val turnId = (params["turn"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content } ?: ""
                 _events.tryEmit(CodexEvent.TurnStarted(threadId, turnId))
             }
+            CodexMethods.TOKEN_USAGE_UPDATED -> {
+                parseTokenUsage(params)?.let {
+                    usageLedger.update(it)
+                    _events.tryEmit(it)
+                }
+            }
             CodexMethods.ITEM_AGENT_MESSAGE_DELTA -> {
                 val itemId = (params["itemId"] as? JsonPrimitive)?.content ?: ""
                 val delta = (params["delta"] as? JsonPrimitive)?.content ?: ""
                 if (delta.isNotEmpty()) _events.tryEmit(CodexEvent.AgentMessageDelta(threadId, itemId, delta))
             }
-            CodexMethods.ITEM_REASONING_DELTA -> {
-                val itemId = (params["itemId"] as? JsonPrimitive)?.content ?: ""
-                val delta = (params["delta"] as? JsonPrimitive)?.content ?: ""
-                if (delta.isNotEmpty()) _events.tryEmit(CodexEvent.ReasoningDelta(threadId, itemId, delta))
+            CodexMethods.SUMMARY_DELTA, CodexMethods.SUMMARY_PART -> {
+                parseSummaryEvent(method, threadId, params)?.let { _events.tryEmit(it) }
             }
             CodexMethods.ITEM_COMMAND_OUTPUT_DELTA -> {
                 val itemId = (params["itemId"] as? JsonPrimitive)?.content ?: ""
@@ -280,18 +289,24 @@ class CodexAppServerClient(
             CodexMethods.TURN_COMPLETED -> {
                 val turn = params["turn"] as? JsonObject
                 val turnId = (turn?.get("id") as? JsonPrimitive)?.content ?: ""
-                val status = (turn?.get("status") as? JsonPrimitive)?.content ?: "completed"
-                if (status == "failed") {
+                val status = (turn?.get("status") as? JsonPrimitive)?.content ?: "unknown"
+                if (status != "completed") {
                     val message = (turn?.get("error") as? JsonObject)?.get("message")?.let { (it as? JsonPrimitive)?.content }
-                        ?: "turn failed"
-                    _events.tryEmit(CodexEvent.TurnFailed(threadId, turnId, message))
+                        ?: "turn: $status"
+                    _events.tryEmit(CodexEvent.TurnFailed(threadId, turnId, message, status == "interrupted"))
                 } else {
                     _events.tryEmit(CodexEvent.TurnCompleted(threadId, turnId, status))
                 }
             }
             CodexMethods.ERROR -> {
-                val message = (params["message"] as? JsonPrimitive)?.content ?: "error"
-                _events.tryEmit(CodexEvent.Notice(message))
+                val message = ((params["error"] as? JsonObject)?.get("message") as? JsonPrimitive)?.content
+                    ?: (params["message"] as? JsonPrimitive)?.content ?: "error"
+                val turnId = (params["turnId"] as? JsonPrimitive)?.content.orEmpty()
+                if ((params["willRetry"] as? JsonPrimitive)?.content == "false" && threadId.isNotBlank() && turnId.isNotBlank()) {
+                    _events.tryEmit(CodexEvent.TurnFailed(threadId, turnId, message))
+                } else {
+                    _events.tryEmit(CodexEvent.Notice(message))
+                }
             }
             CodexMethods.WARNING, CodexMethods.CONFIG_WARNING -> {
                 val message = (params["message"] as? JsonPrimitive)?.content

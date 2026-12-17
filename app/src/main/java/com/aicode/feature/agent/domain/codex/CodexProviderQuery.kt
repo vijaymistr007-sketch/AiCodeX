@@ -22,6 +22,7 @@ object CodexProviderQuery {
     private val json = Json { ignoreUnknownKeys = true }
 
     private val client = OkHttpClient.Builder()
+        .followRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)
@@ -37,29 +38,28 @@ object CodexProviderQuery {
                 .get()
                 .build()
         } catch (e: IllegalArgumentException) {
-            throw CodexQueryRejected(e.message ?: "invalid URL")
+            throw CodexQueryRejected("invalid request")
         }
 
         val response = try {
             client.newCall(request).execute()
         } catch (e: Exception) {
-            throw CodexQueryRejected(e.message ?: "network error")
+            throw CodexQueryRejected("network error")
         }
 
         response.use { resp ->
+            if (!resp.isSuccessful) throw CodexQueryRejected("HTTP ${resp.code}")
             val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw CodexQueryRejected("HTTP ${resp.code}: ${body.take(200)}")
-            }
             val root = try {
                 json.parseToJsonElement(body) as? JsonObject
             } catch (e: Exception) {
                 null
             } ?: throw CodexQueryRejected("invalid response")
-            val data = root["data"] as? JsonArray ?: return@withContext emptyList()
-            data.mapNotNull { element ->
-                val obj = element as? JsonObject ?: return@mapNotNull null
-                (obj["id"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+            val data = root["data"] as? JsonArray ?: throw CodexQueryRejected("invalid response")
+            data.map { element ->
+                val id = (element as? JsonObject)?.get("id") as? JsonPrimitive
+                id?.takeIf { it.isString && it.content.isNotBlank() }?.content
+                    ?: throw CodexQueryRejected("invalid response")
             }.distinct()
         }
     }

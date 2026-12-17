@@ -41,12 +41,19 @@ class AgentEngineSettingsRepository @Inject constructor(
     private companion object {
         val ENGINE_KEY = stringPreferencesKey("agent_engine")
         val AUTO_APPROVE_KEY = booleanPreferencesKey("codex_auto_approve")
+        val SHOW_REASONING = booleanPreferencesKey("show_reasoning_summary")
         val MODEL_KEY = stringPreferencesKey("codex_model")
         val EFFORT_KEY = stringPreferencesKey("codex_effort")
     }
 
     val engineFlow: Flow<AgentEngine> = context.agentEngineDataStore.data.map {
         AgentEngine.fromId(it[ENGINE_KEY])
+    }
+
+    val showReasoning = context.agentEngineDataStore.data.map { it[SHOW_REASONING] ?: true }
+
+    suspend fun setShowReasoning(enabled: Boolean) {
+        context.agentEngineDataStore.edit { it[SHOW_REASONING] = enabled }
     }
 
     suspend fun setEngine(engine: AgentEngine) {

@@ -27,7 +27,8 @@ data class CodexProvider(
     @SerializedName("name") val name: String,
     @SerializedName("baseUrl") val baseUrl: String,
     @SerializedName("model") val model: String,
-    @Transient val keys: List<CodexKeyInfo> = emptyList()
+    @Transient val keys: List<CodexKeyInfo> = emptyList(),
+    @SerializedName("streamIdleSeconds") val streamIdleSeconds: Int? = null
 )
 
 class CodexLaunchConfig(
@@ -115,7 +116,14 @@ class CodexProviderStore internal constructor(
         }
     }
 
-    suspend fun save(id: String?, name: String, baseUrl: String, model: String, apiKey: String) = update { state ->
+    suspend fun save(
+        id: String?,
+        name: String,
+        baseUrl: String,
+        model: String,
+        apiKey: String,
+        streamIdleSeconds: Int? = null
+    ) = update { state ->
         val old = id?.let { target ->
             requireNotNull(state.entries.find { it.provider.id == target }) { "供应商不存在" }
         }
@@ -125,7 +133,10 @@ class CodexProviderStore internal constructor(
         val modelId = model.trim()
         require(MODEL.matches(modelId)) { "请输入有效的模型 ID" }
         val values = parseKeys(apiKey)
-        val provider = CodexProvider(id ?: "custom_${UUID.randomUUID()}", label, url, modelId)
+        require(streamIdleSeconds == null || streamIdleSeconds > 0)
+        val provider = CodexProvider(
+            id ?: "custom_${UUID.randomUUID()}", label, url, modelId, streamIdleSeconds = streamIdleSeconds
+        )
         val entry = when {
             old == null || old.provider.baseUrl != url -> {
                 require(values.isNotEmpty()) { if (old == null) "请输入 API Key" else "修改地址后请重新输入 API Key" }
@@ -203,7 +214,9 @@ class CodexProviderStore internal constructor(
                     "-c", "$prefix.base_url=${JsonPrimitive(provider.baseUrl)}",
                     "-c", "$prefix.wire_api=\"responses\"",
                     "-c", "$prefix.env_key=\"$ENV_KEY\""
-                ),
+                ) + provider.streamIdleSeconds?.let { seconds ->
+                    listOf("-c", "$prefix.stream_idle_timeout_ms=${seconds * 1000L}")
+                }.orEmpty(),
                 env = mapOf(ENV_KEY to entry.current().value),
                 model = provider.model,
                 revision = entry.revision

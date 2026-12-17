@@ -15,10 +15,14 @@ import com.aicode.core.util.formatCostUsd
 import com.aicode.core.util.toUserMessage
 import com.aicode.feature.agent.data.local.dao.AgentMessageDao
 import com.aicode.feature.agent.data.local.dao.ChatSessionDao
+import com.aicode.feature.agent.data.local.dao.LlmCallRecordDao
 import com.aicode.feature.agent.data.local.entity.ChatSessionEntity
+import com.aicode.feature.agent.data.local.entity.LlmCallRecordEntity
 import com.aicode.feature.agent.domain.codex.CodexApprovalManager
 import com.aicode.feature.agent.domain.codex.CodexBackend
 import com.aicode.feature.agent.domain.codex.CodexEvent
+import com.aicode.feature.agent.domain.codex.CodexSummary
+import com.aicode.feature.agent.domain.codex.CodexSession
 import com.aicode.feature.agent.domain.codex.PendingCodexApproval
 import com.aicode.feature.agent.domain.container.LinuxContainerEngine
 import com.aicode.feature.agent.domain.container.ExecutionBackend
@@ -162,6 +166,7 @@ class AgentRunManager @Inject constructor(
     private val containerEngine: LinuxContainerEngine,
     private val executionBackendRegistry: ExecutionBackendRegistry,
     private val sessionUseCase: SessionUseCase,
+    private val rewindFiles: com.aicode.feature.workspace.domain.FileAccessProvider,
     private val messagePersistenceUseCase: MessagePersistenceUseCase,
     private val agentChatRequestBus: AgentChatRequestBus,
     private val agentRunStateStore: AgentRunStateStore,
@@ -179,10 +184,23 @@ class AgentRunManager @Inject constructor(
     private val agentEngineSettings: AgentEngineSettingsRepository,
     private val codexBackend: CodexBackend,
     private val codexApprovalManager: CodexApprovalManager,
+    private val llmCallRecordDao: LlmCallRecordDao,
     @ApplicationContext private val context: Context
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val rewindSnapshots = java.util.concurrent.ConcurrentHashMap<String, CodexRewind>()
+
+    internal fun hasSnapshot(sessionId: String, messageId: String) =
+        rewindSnapshots[sessionId]?.messageId == messageId
+
+    internal suspend fun restoreSnapshot(sessionId: String, messageId: String): Boolean = withContext(Dispatchers.IO) {
+        val snapshot = rewindSnapshots[sessionId] ?: return@withContext false
+        val session = sessionUseCase.getSessionById(sessionId) ?: return@withContext false
+        if (snapshot.messageId != messageId || !snapshot.restore(rewindFiles, session.workspacePath)) return@withContext false
+        rewindSnapshots.remove(sessionId, snapshot)
+        true
+    }
 
     private val sessionJobs = ConcurrentHashMap<String, Job>()
     private val externalSessionIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -964,6 +982,34 @@ class AgentRunManager @Inject constructor(
         }
     }
 
+    private suspend fun recordCodexUsage(
+        sessionId: String,
+        codex: CodexSession,
+        turnId: String,
+        status: String,
+        startedAt: Long
+    ) {
+        val usage = codex.takeUsage(turnId) ?: return
+        fun Long.asCount() = coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        try {
+            llmCallRecordDao.insert(
+                LlmCallRecordEntity(
+                    sessionId = sessionId,
+                    model = codex.resolvedModel,
+                    reasoningEffort = codex.effort,
+                    inputTokens = usage.inputTokens.asCount(),
+                    outputTokens = usage.outputTokens.asCount(),
+                    cachedInputTokens = usage.cachedInputTokens.asCount(),
+                    cacheCreationTokens = usage.cacheWriteInputTokens.asCount(),
+                    status = status,
+                    createdAt = startedAt
+                )
+            )
+        } catch (e: Exception) {
+            FileLogger.w(TAG, "Codex usage insert failed: ${e.javaClass.simpleName}")
+        }
+    }
+
     private fun launchCodexTurn(
         request: String,
         projectRoot: String,
@@ -973,6 +1019,7 @@ class AgentRunManager @Inject constructor(
         inputImages: List<AgentImage> = emptyList()
     ): Job? {
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            rewindSnapshots.remove(sessionId)
             val userMsgId = UUID.randomUUID().toString()
             try {
                 if (persistUserMessage && !isAutoTrigger) {
@@ -984,18 +1031,21 @@ class AgentRunManager @Inject constructor(
                 val session = sessionUseCase.getSessionById(sessionId)
                 val cwd = projectRoot.ifBlank { session?.workspacePath.orEmpty() }
                 val codex = codexBackend.open(
+                    sessionId = sessionId,
                     projectPath = cwd.ifBlank { null },
                     cwd = cwd.ifBlank { null },
                     model = agentEngineSettings.model().ifBlank { null },
                     effort = agentEngineSettings.effort().ifBlank { null }
                 )
                 val text = StringBuilder()
-                val reasoning = StringBuilder()
+                val reasoning = CodexSummary()
                 val agentMessageDeltaItems = mutableSetOf<String>()
-                val reasoningDeltaItems = mutableSetOf<String>()
+                val assistantId = UUID.randomUUID().toString()
                 var persistedToolMessage = false
                 val activeTools = mutableMapOf<String, CodexToolState>()
+                val snapshot = CodexRewind(userMsgId, cwd)
                 val done = CompletableDeferred<CodexEvent>()
+                val expectedTurn = CompletableDeferred<String>()
 
                 fun itemIdOf(item: JsonObject): String =
                     (item["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -1059,23 +1109,12 @@ class AgentRunManager @Inject constructor(
                     return lines.joinToString("\n")
                 }
 
-                fun extractReasoningText(item: JsonObject): String {
-                    val parts = mutableListOf<String>()
-                    fun collect(el: JsonElement?) {
-                        when (el) {
-                            is JsonArray -> el.forEach { collect(it) }
-                            is JsonObject -> {
-                                val t = (el["text"] as? JsonPrimitive)?.contentOrNull
-                                if (!t.isNullOrBlank()) parts.add(t) else collect(el["content"])
-                            }
-                            is JsonPrimitive -> el.contentOrNull?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
-                            else -> Unit
-                        }
+                fun refreshAssistant() {
+                    val summary = reasoning.toString()
+                    if (summary.isBlank() && text.isBlank()) return
+                    updateStreamingAssistant(sessionId, assistantId) {
+                        it.copy(content = text.toString(), reasoning = summary)
                     }
-                    collect(item["summary"])
-                    collect(item["content"])
-                    collect(item["text"])
-                    return parts.joinToString("\n").trim()
                 }
 
                 suspend fun startToolItem(item: JsonObject, toolName: String, toolArgs: String) {
@@ -1115,19 +1154,21 @@ class AgentRunManager @Inject constructor(
                     }
                 }
 
-                val collector = launch {
+                val collector = launch(start = CoroutineStart.UNDISPATCHED) {
                     codex.events().collect { ev ->
                         when (ev) {
                             is CodexEvent.AgentMessageDelta -> {
                                 agentMessageDeltaItems.add(ev.itemId)
                                 text.append(ev.delta)
+                                refreshAssistant()
                             }
                             is CodexEvent.ReasoningDelta -> {
-                                reasoningDeltaItems.add(ev.itemId)
-                                reasoning.append(ev.delta)
+                                reasoning.append(ev)
+                                if (ev.delta.isNotEmpty()) refreshAssistant()
                             }
                             is CodexEvent.ItemStarted -> {
                                 val item = ev.item
+                                snapshot.observe(item, false, rewindFiles)
                                 when (itemTypeOf(item)) {
                                     "commandExecution" -> {
                                         val command = strOf(item, "command")
@@ -1171,6 +1212,7 @@ class AgentRunManager @Inject constructor(
                             }
                             is CodexEvent.ItemCompleted -> {
                                 val item = ev.item
+                                snapshot.observe(item, true, rewindFiles)
                                 val itemId = itemIdOf(item)
                                 when (itemTypeOf(item)) {
                                     "commandExecution" -> {
@@ -1217,13 +1259,8 @@ class AgentRunManager @Inject constructor(
                                         persistedToolMessage = true
                                     }
                                     "reasoning" -> {
-                                        if (itemId !in reasoningDeltaItems) {
-                                            val reasoningText = extractReasoningText(item)
-                                            if (reasoningText.isNotEmpty() && !reasoning.contains(reasoningText)) {
-                                                if (reasoning.isNotEmpty()) reasoning.append("\n\n")
-                                                reasoning.append(reasoningText)
-                                            }
-                                        }
+                                        reasoning.complete(itemId, item)
+                                        refreshAssistant()
                                     }
                                     "agentMessage" -> {
                                         if (itemId !in agentMessageDeltaItems) {
@@ -1231,13 +1268,16 @@ class AgentRunManager @Inject constructor(
                                             if (msgText.isNotEmpty() && !text.contains(msgText)) {
                                                 if (text.isNotEmpty()) text.append("\n\n")
                                                 text.append(msgText)
+                                                refreshAssistant()
                                             }
                                         }
                                     }
                                 }
                             }
-                            is CodexEvent.TurnCompleted -> done.complete(ev)
-                            is CodexEvent.TurnFailed -> done.complete(ev)
+                            is CodexEvent.TurnCompleted -> if (ev.turnId == expectedTurn.await()) done.complete(ev)
+                            is CodexEvent.TurnFailed -> if (ev.threadId.isEmpty() || ev.turnId == expectedTurn.await()) {
+                                done.complete(ev)
+                            }
                             is CodexEvent.Notice -> {
                                 FileLogger.w(TAG, "Codex notice: ${ev.message}")
                             }
@@ -1267,17 +1307,25 @@ class AgentRunManager @Inject constructor(
                         }
                     }
                 }
+                val startedAt = System.currentTimeMillis()
+                var usageStatus = "error"
                 try {
-                    codex.startTurn(request, images = inputImages.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } })
+                    val turnId = codex.startTurn(request, images = inputImages.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } })
+                    expectedTurn.complete(turnId)
                     val end = withTimeoutOrNull(30 * 60 * 1000L) { done.await() }
                     when {
                         end is CodexEvent.TurnFailed -> {
+                            if (end.interrupted) usageStatus = "cancelled"
                             setAgentState(sessionId, AgentUIState.Error(end.message))
                         }
                         end == null -> {
                             setAgentState(sessionId, AgentUIState.Error("Codex 轮次超时"))
                         }
                         else -> {
+                            if (end is CodexEvent.TurnCompleted && end.status == "completed" && snapshot.ready()) {
+                                rewindSnapshots[sessionId] = snapshot
+                            }
+                            usageStatus = "success"
                             val content = text.toString().trim()
                             val reasoningText = reasoning.toString().trim()
                             if (content.isNotEmpty() || reasoningText.isNotEmpty()) {
@@ -1285,18 +1333,34 @@ class AgentRunManager @Inject constructor(
                                     sessionId,
                                     MessageRole.ASSISTANT,
                                     content,
+                                    id = assistantId,
                                     reasoning = reasoningText.ifBlank { null }
                                 )
+                                updateStreamingAssistant(sessionId, assistantId) {
+                                    it.copy(content = content, reasoning = reasoningText, settled = true, persisted = true)
+                                }
                             }
                             if (content.isNotEmpty() || reasoningText.isNotEmpty() || persistedToolMessage) {
                                 messagePersistenceUseCase.invalidateHistory(sessionId)
                             }
                             setAgentState(sessionId, AgentUIState.Result(WorkflowStatus.SUCCESS))
+                            withContext(Dispatchers.Main.immediate) {
+                                if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                    showAgentCompletedNotification(request)
+                                }
+                            }
                         }
                     }
+                } catch (e: CancellationException) {
+                    usageStatus = "cancelled"
+                    throw e
                 } finally {
                     withContext(NonCancellable) {
                         collector.cancelAndJoin()
+                        if (expectedTurn.isCompleted) {
+                            recordCodexUsage(sessionId, codex, expectedTurn.await(), usageStatus, startedAt)
+                        }
+                        clearStreamingAssistant(sessionId, keepSettled = true)
                         finalizeActiveTools()
                     }
                 }

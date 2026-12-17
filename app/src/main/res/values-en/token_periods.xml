@@ -1,0 +1,5 @@
+<resources>
+    <string name="token_period_global">All sessions</string>
+    <string name="token_period_week">This week (Mon–)</string>
+    <string name="token_period_month">This month</string>
+</resources>

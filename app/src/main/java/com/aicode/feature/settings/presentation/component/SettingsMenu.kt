@@ -1,9 +1,12 @@
 package com.aicode.feature.settings.presentation.component
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +52,7 @@ import compose.icons.feathericons.Shield
 import compose.icons.feathericons.Sliders
 import compose.icons.feathericons.Terminal
 import compose.icons.feathericons.Users
+import compose.icons.feathericons.X
 import compose.icons.feathericons.Zap
 import com.aicode.feature.onboarding.domain.OnboardingStep
 import com.aicode.feature.onboarding.presentation.onboardingTarget
@@ -76,14 +80,62 @@ internal fun SettingsMenu(
     onOpen: (SettingsSection) -> Unit
 ) {
     val pluginLanguageTag = currentLanguageTag()
+    var query by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        ModelSearchField(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = stringResource(R.string.settings_title),
+            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+            trailing = {
+                if (query.isNotEmpty()) {
+                    androidx.compose.material3.IconButton(onClick = { query = "" }) {
+                        androidx.compose.material3.Icon(FeatherIcons.X, stringResource(R.string.chat_search_clear))
+                    }
+                }
+            }
+        )
+        if (query.isNotBlank()) {
+            SettingsMenuResults(query.trim(), pluginPages, pluginLanguageTag, onOpenPluginPage, onOpen,
+                onOpenTerminalSettingsSheet, onOpenBackgroundSheet, onOpenLanguageSheet, onOpenManual, onRerunOnboarding)
+            return@Column
+        }
+        SettingsMenuBody(scrollState, themeMode, themePresetId, appThemePackName, dynamicColorEnabled,
+            terminalSettings, currentLanguageDisplayName, backgroundImagePath, backgroundAlpha,
+            onOpenTerminalSettingsSheet, onOpenBackgroundSheet, onOpenLanguageSheet, onOpenManual,
+            onRerunOnboarding, pluginPages, onOpenPluginPage, onOpen, pluginLanguageTag)
+    }
+}
+
+@Composable
+private fun SettingsMenuBody(
+    scrollState: ScrollState,
+    themeMode: AppThemeMode,
+    themePresetId: String?,
+    appThemePackName: String?,
+    dynamicColorEnabled: Boolean,
+    terminalSettings: TerminalSettings,
+    currentLanguageDisplayName: String,
+    backgroundImagePath: String?,
+    backgroundAlpha: Float,
+    onOpenTerminalSettingsSheet: () -> Unit,
+    onOpenBackgroundSheet: () -> Unit,
+    onOpenLanguageSheet: () -> Unit,
+    onOpenManual: () -> Unit,
+    onRerunOnboarding: () -> Unit,
+    pluginPages: List<PluginPage>,
+    onOpenPluginPage: (PluginPage) -> Unit,
+    onOpen: (SettingsSection) -> Unit,
+    pluginLanguageTag: String
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(horizontal = Spacing.lg)
-            .padding(bottom = Spacing.xl),
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+            .padding(top = Spacing.lg, bottom = Spacing.xl)
     ) {
+        CodexOverview(onOpen = { onOpen(SettingsSection.AgentEngine) })
         // ── 通用设置 ──
         SettingsGroupHeader(text = stringResource(R.string.settings_category_general))
         SettingsGroup {
@@ -162,13 +214,6 @@ internal fun SettingsMenu(
         SettingsGroupHeader(text = stringResource(R.string.settings_category_ai))
         SettingsGroup {
             SettingsRow(
-                icon = FeatherIcons.Terminal,
-                iconKey = "settings.agentEngine",
-                title = stringResource(SettingsSection.AgentEngine.titleRes),
-                onClick = { onOpen(SettingsSection.AgentEngine) }
-            )
-            SettingsDivider()
-            SettingsRow(
                 icon = FeatherIcons.Package,
                 iconKey = "settings.plugins",
                 title = stringResource(SettingsSection.Plugins.titleRes),
@@ -181,7 +226,6 @@ internal fun SettingsMenu(
                     )
                 }
             )
-            SettingsDivider()
             PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_AI, pluginLanguageTag, onOpenPluginPage)
         }
 

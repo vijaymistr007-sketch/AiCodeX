@@ -36,6 +36,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -150,7 +151,7 @@ internal enum class SettingsSection(@param:StringRes val titleRes: Int) {
     General(R.string.settings_general),
     Appearance(R.string.settings_theme_title),
     ThemePacks(R.string.appearance_pack_title),
-    AgentEngine(R.string.settings_agent_engine),
+    AgentEngine(R.string.cx_engine),
     CodexPrompt(R.string.settings_codex_prompt),
     CodexSessions(R.string.settings_codex_sessions),
     CodexProvider(R.string.codex_provider_title),
@@ -563,6 +564,7 @@ fun SettingsScreen(
                         }
                     }
                 )
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 menuBody()
             }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -735,6 +737,7 @@ fun SettingsScreen(
                     }
                 }
             )
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
         }
     ) { padding ->
         Box(

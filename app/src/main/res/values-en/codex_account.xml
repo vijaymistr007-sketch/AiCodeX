@@ -1,0 +1,4 @@
+<resources>
+    <string name="codex_account_read_failed">Could not update account status. Tap Refresh to try again.</string>
+    <string name="codex_account_install_error">Installation failed. Please try again.</string>
+</resources>

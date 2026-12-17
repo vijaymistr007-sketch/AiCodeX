@@ -13,7 +13,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.aicode.core.theme.Radius
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -95,7 +96,7 @@ internal fun AppearanceSettingsSection(
             SettingsGroup(modifier = Modifier.selectableGroup()) {
                 AppThemePreset.ALL_PRESETS.forEachIndexed { index, preset ->
                     if (index > 0) SettingsDivider()
-                    val (accent, background) = preset.previewColors(dark)
+                    val palette = (if (dark) preset.dark else preset.light).colorScheme
                     val selected = !useDynamicColor && !appThemePackActive && preset.id == activePreset.id
                     SettingsRow(
                         title = stringResource(preset.nameRes),
@@ -110,14 +111,18 @@ internal fun AppearanceSettingsSection(
                                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .background(background, CircleShape)
-                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                                    contentAlignment = Alignment.Center
+                                Column(
+                                    Modifier.background(palette.background, RoundedCornerShape(Radius.sm))
+                                        .border(1.dp, palette.outlineVariant, RoundedCornerShape(Radius.sm))
+                                        .padding(Spacing.sm),
+                                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
                                 ) {
-                                    Box(Modifier.size(12.dp).background(accent, CircleShape))
+                                    Box(Modifier.align(Alignment.End).size(42.dp, 9.dp)
+                                        .background(palette.primary, RoundedCornerShape(Radius.xs)))
+                                    Box(Modifier.size(66.dp, 4.dp)
+                                        .background(palette.onSurfaceVariant, RoundedCornerShape(Radius.xs)))
+                                    Box(Modifier.size(32.dp, 4.dp)
+                                        .background(palette.outline, RoundedCornerShape(Radius.xs)))
                                 }
                                 Box(Modifier.size(20.dp)) {
                                     if (selected) SelectedAppearanceOption()

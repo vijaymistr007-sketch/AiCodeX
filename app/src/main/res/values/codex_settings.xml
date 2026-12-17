@@ -1,0 +1,22 @@
+<resources>
+    <string name="cx_engine">Codex 设置</string>
+    <string name="cx_connection">账号与连接</string>
+    <string name="cx_default_source">CLI 默认配置</string>
+    <string name="cx_provider_count">已配置 %1$d 个</string>
+    <string name="cx_models">模型与推理</string>
+    <string name="cx_override">优先使用此模型。留空时跟随供应商或 CLI。</string>
+    <string name="cx_follow">跟随配置</string>
+    <string name="cx_behavior">指令与权限</string>
+    <string name="cx_auto_on">自动允许命令执行和文件修改</string>
+    <string name="cx_auto_off">收到审批请求时由你确认</string>
+    <string name="cx_templates">指令模板 · 点按追加到草稿</string>
+    <string name="cx_implement">开发</string>
+    <string name="cx_review">审查</string>
+    <string name="cx_debug">排错</string>
+    <string name="cx_implement_text">开发时先阅读相关实现，沿用项目约定。完成后检查改动，说明验证结果和未验证的部分。</string>
+    <string name="cx_review_text">审查代码时按严重程度列出问题，附文件位置、触发条件和修复建议。</string>
+    <string name="cx_debug_text">排错时先确认复现条件，再定位原因。修复后复测原始场景，检查相邻功能。</string>
+    <string-array name="cx_efforts"><item>默认</item><item>低</item><item>中</item><item>高</item><item>极高</item></string-array>
+    <string name="cx_show_summary">显示推理摘要</string>
+    <string name="cx_summary_hint">实时显示模型返回的摘要，不改变推理强度</string>
+</resources>

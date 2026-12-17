@@ -1,0 +1,4 @@
+<resources>
+    <string name="codex_account_read_failed">无法更新账户状态，请点“刷新状态”重试。</string>
+    <string name="codex_account_install_error">安装失败，请重试。</string>
+</resources>

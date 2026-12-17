@@ -1,5 +1,6 @@
 package com.aicode.feature.settings.presentation.component
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,10 +36,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aicode.R
+import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.ThemeIcon
 import com.aicode.core.theme.ThemeIconRole
@@ -100,15 +104,22 @@ internal fun CollapsibleGroupHeader(
 internal fun settingsPageBackground(): Color =
     MaterialTheme.semanticColors.pageBackground
 
-/** 分组小标题：卡片上方灰色小字，左对齐。 */
+/** Codex 风格等宽字体：用于分组小标题等标签文字。 */
+private val CodexMono = FontFamily(Font(R.font.jetbrains_mono_nl))
+
+/** 分组小标题：卡片上方等宽小字，左对齐。 */
 @Composable
 internal fun SettingsGroupHeader(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-        fontWeight = FontWeight.Normal,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = Spacing.md, top = Spacing.lg, bottom = Spacing.sm)
+        style = MaterialTheme.typography.labelLarge.copy(
+            fontFamily = CodexMono,
+            fontSize = 12.sp,
+            letterSpacing = 0.4.sp
+        ),
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.semanticColors.subtleText,
+        modifier = Modifier.padding(start = Spacing.xs, top = Spacing.lg, bottom = Spacing.sm)
     )
 }
 
@@ -120,8 +131,9 @@ internal fun SettingsGroup(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(Radius.lg),
         color = MaterialTheme.semanticColors.cardSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 0.dp
     ) {
         Column(content = content)
@@ -143,8 +155,9 @@ internal fun LazyGroupItem(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(Radius.lg))
             .background(MaterialTheme.semanticColors.cardSurface)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(Radius.lg))
     ) {
         content()
     }
@@ -171,14 +184,15 @@ internal fun SettingsRow(
     val baseModifier = modifier
         .fillMaxWidth()
         .let { if (onClick != null && enabled) it.clickable { onClick() } else it }
-        .padding(horizontal = Spacing.lg, vertical = 11.dp)
+        .heightIn(min = 52.dp)
+        .padding(horizontal = Spacing.lg, vertical = Spacing.md)
     Row(
         modifier = baseModifier.alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
             val tint = MaterialTheme.colorScheme.onSurfaceVariant
-            val iconModifier = Modifier.size(16.dp)
+            val iconModifier = Modifier.size(18.dp)
             if (iconKey != null) {
                 ThemeIcon(
                     key = iconKey,
@@ -207,7 +221,8 @@ internal fun SettingsRow(
             if (subtitle != null) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = Spacing.xs),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -219,7 +234,7 @@ internal fun SettingsRow(
                 imageVector = FeatherIcons.ChevronRight,
                 contentDescription = null,
                 tint = MaterialTheme.semanticColors.subtleText,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
     }

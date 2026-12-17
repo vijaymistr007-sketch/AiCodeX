@@ -1,0 +1,9 @@
+<resources>
+    <string name="cxprovider_idle">流式响应空闲超时（秒）</string>
+    <string name="cxprovider_default">留空跟随 CLI 配置</string>
+    <string name="cxprovider_invalid">请输入 1 至 2147483647 之间的整数，或留空。</string>
+    <string name="cxprovider_scope">仅限制等待下一次流式响应的时间，不限制请求总时长，也不影响模型查询。</string>
+    <string name="cxprovider_search">搜索模型</string>
+    <string name="cxprovider_search_hint">输入模型 ID 关键词</string>
+    <string name="cxprovider_no_match">没有匹配的模型，请更换关键词。</string>
+</resources>

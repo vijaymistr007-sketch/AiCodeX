@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +26,7 @@ import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.semanticColors
 import com.aicode.feature.agent.presentation.component.AgentActionButton
 import com.aicode.feature.settings.presentation.CodexAccountViewModel
+import com.aicode.feature.settings.presentation.CodexAccountViewModel.Probe
 import com.aicode.feature.settings.presentation.CodexRateWindow
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.BarChart2
@@ -54,6 +54,7 @@ fun CodexAccountSection(
     viewModel: CodexAccountViewModel = hiltViewModel()
 ) {
     val detection by viewModel.detection.collectAsStateWithLifecycle()
+    val probe by viewModel.probe.collectAsStateWithLifecycle()
     val account by viewModel.account.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val login by viewModel.login.collectAsStateWithLifecycle()
@@ -92,21 +93,15 @@ fun CodexAccountSection(
         SettingsGroup {
             SettingsRow(
                 icon = FeatherIcons.Terminal,
-                title = stringResource(R.string.codex_login_cli),
+                title = stringResource(R.string.codex_check_cli),
                 subtitle = when {
+                    detection == null && !loading -> stringResource(R.string.codex_login_unknown)
                     detection == null -> stringResource(R.string.codex_login_loading)
-                    detection?.installed == true -> detection?.version
-                        ?: stringResource(R.string.codex_login_installed)
-                    else -> stringResource(R.string.codex_login_missing)
+                    detection?.installed == true -> stringResource(R.string.codex_login_installed)
+                    else -> stringResource(R.string.codex_check_missing)
                 },
                 trailing = {
-                    if (detection?.installed == true) {
-                        Text(
-                            text = stringResource(R.string.codex_login_installed),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
+                    if (detection?.installed == false) {
                         AgentActionButton(
                             text = stringResource(R.string.codex_login_install),
                             onClick = { viewModel.install() },
@@ -119,10 +114,27 @@ fun CodexAccountSection(
                 SettingsDivider()
                 SettingsRow(
                     icon = FeatherIcons.Info,
-                    title = stringResource(R.string.codex_login_install_hint),
-                    subtitle = detection?.error
+                    title = stringResource(R.string.codex_login_install_hint)
                 )
             }
+            SettingsDivider()
+            SettingsRow(
+                icon = FeatherIcons.Info,
+                title = stringResource(R.string.codex_check_version),
+                subtitle = detection?.version?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.codex_login_unknown)
+            )
+            SettingsDivider()
+            SettingsRow(
+                icon = FeatherIcons.Link,
+                title = stringResource(R.string.codex_check_connection),
+                subtitle = stringResource(when (probe) {
+                    Probe.IDLE -> R.string.codex_check_idle
+                    Probe.CHECKING -> R.string.codex_login_loading
+                    Probe.FAILED -> R.string.codex_check_failed
+                    Probe.INVALID_ACCOUNT, Probe.VERIFIED -> R.string.codex_check_ok
+                })
+            )
         }
 
         SettingsGroupHeader(text = stringResource(R.string.codex_login_account_title))
@@ -132,6 +144,8 @@ fun CodexAccountSection(
                 title = stringResource(R.string.codex_login_status),
                 subtitle = when {
                     loading -> stringResource(R.string.codex_login_loading)
+                    login != null -> stringResource(R.string.codex_login_pending)
+                    probe != Probe.VERIFIED -> stringResource(R.string.codex_login_unknown)
                     account != null -> stringResource(R.string.codex_login_signed_in)
                     else -> stringResource(R.string.codex_login_signed_out)
                 },
@@ -170,7 +184,7 @@ fun CodexAccountSection(
                     onClick = { viewModel.logout() },
                     enabled = !busy
                 )
-            } else if (!loading) {
+            } else if (!loading && login == null && probe == Probe.VERIFIED) {
                 SettingsDivider()
                 SettingsRow(
                     icon = FeatherIcons.LogIn,
@@ -202,28 +216,22 @@ fun CodexAccountSection(
                 SettingsRow(
                     icon = FeatherIcons.Link,
                     title = stringResource(R.string.codex_login_link),
-                    subtitle = info.authUrl ?: "-",
-                    trailing = {
-                        info.authUrl?.let { url ->
-                            Row {
-                                AgentActionButton(
-                                    text = stringResource(R.string.codex_login_copy_link),
-                                    onClick = { copyText(url, "authUrl") }
-                                )
-                                AgentActionButton(
-                                    text = stringResource(R.string.codex_login_open_link),
-                                    onClick = { openLink(url) }
-                                )
-                            }
+                    subtitle = info.authUrl
+                )
+                info.authUrl?.let { url ->
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = FeatherIcons.Link,
+                        title = stringResource(R.string.codex_login_open_link),
+                        onClick = { openLink(url) },
+                        trailing = {
+                            AgentActionButton(
+                                text = stringResource(R.string.codex_login_copy_link),
+                                onClick = { copyText(url, "authUrl") }
+                            )
                         }
-                    }
-                )
-                SettingsDivider()
-                SettingsRow(
-                    icon = FeatherIcons.Info,
-                    title = stringResource(R.string.codex_login_login_id),
-                    subtitle = info.loginId ?: "-"
-                )
+                    )
+                }
                 SettingsDivider()
                 SettingsRow(
                     icon = FeatherIcons.LogOut,
@@ -240,6 +248,14 @@ fun CodexAccountSection(
             )
         }
 
+        message?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)
+            )
+        }
+        if (account == null) return@Column
         SettingsGroupHeader(text = stringResource(R.string.codex_login_quota_title))
         SettingsGroup {
             SettingsRow(
@@ -284,14 +300,6 @@ fun CodexAccountSection(
             )
         }
 
-        message?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)
-            )
-        }
     }
 }
 

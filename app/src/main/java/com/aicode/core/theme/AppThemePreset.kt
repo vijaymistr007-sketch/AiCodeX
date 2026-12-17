@@ -49,10 +49,40 @@ data class AppThemePreset(
     }
 
     companion object {
-        /** 品牌蓝：App 默认配色。 */
-        val DEFAULT = fromSeeds(
-            id = "default",
-            nameRes = R.string.theme_preset_default,
+        /** Codex：OpenAI Codex 风格，近黑底 + 细边框 + 绿色强调，App 默认配色。 */
+        val CODEX = fromSeeds(
+            id = "codex",
+            nameRes = R.string.theme_preset_codex,
+            lightSeed = AppThemeSeed(
+                primary = Color(0xFF0E8C6D),
+                secondary = Color(0xFF3F3F46),
+                tertiary = Color(0xFFB45309),
+                background = Color(0xFFFFFFFF),
+                surface = Color(0xFFF7F7F8),
+                surfaceVariant = Color(0xFFEFEFF1),
+                onSurface = Color(0xFF0D0D0D),
+                onSurfaceVariant = Color(0xFF6B6B6B),
+                outline = Color(0xFFC9C9CF),
+                outlineVariant = Color(0xFFE5E5E8)
+            ),
+            darkSeed = AppThemeSeed(
+                primary = Color(0xFF10A37F),
+                secondary = Color(0xFF8E8E93),
+                tertiary = Color(0xFFF59E0B),
+                background = Color(0xFF0D0D0D),
+                surface = Color(0xFF171717),
+                surfaceVariant = Color(0xFF212121),
+                onSurface = Color(0xFFEDEDED),
+                onSurfaceVariant = Color(0xFF9B9B9B),
+                outline = Color(0xFF3A3A3A),
+                outlineVariant = Color(0xFF2A2A2A)
+            )
+        )
+
+        /** 品牌蓝：旧版默认配色。 */
+        val BLUE = fromSeeds(
+            id = "blue",
+            nameRes = R.string.theme_preset_blue,
             lightSeed = AppThemeSeed(
                 primary = Brand.Blue,
                 secondary = Color(0xFF0284C7),
@@ -78,6 +108,9 @@ data class AppThemePreset(
                 outlineVariant = Color(0xFF334155)
             )
         )
+
+        /** App 默认配色。 */
+        val DEFAULT = CODEX
 
         /** 咖啡：暖赤陶 + 米白纸感，取自 Anthropic 品牌色。 */
         val COFFEE = fromSeeds(
@@ -169,7 +202,7 @@ data class AppThemePreset(
             )
         )
 
-        val ALL_PRESETS = listOf(DEFAULT, COFFEE, GRAPHITE, FOREST)
+        val ALL_PRESETS = listOf(CODEX, BLUE, COFFEE, GRAPHITE, FOREST)
 
         fun findById(id: String?): AppThemePreset =
             ALL_PRESETS.firstOrNull { it.id == id } ?: DEFAULT

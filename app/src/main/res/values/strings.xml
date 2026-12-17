@@ -300,6 +300,8 @@
     <string name="theme_mode_section">明暗模式</string>
     <string name="theme_follow_system">跟随系统</string>
     <string name="theme_preset_section">配色方案</string>
+    <string name="theme_preset_codex">Codex</string>
+    <string name="theme_preset_blue">默认蓝</string>
     <string name="theme_preset_default">默认蓝</string>
     <string name="theme_preset_coffee">咖啡</string>
     <string name="theme_preset_graphite">石墨</string>
@@ -645,6 +647,35 @@
     <string name="chat_no_remote_connection">未连接远程服务器</string>
     <string name="chat_placeholder">有什么可以帮你的？</string>
     <string name="chat_input_hint">描述你的需求，我来帮你编写、修改或解释代码</string>
+    <string name="chat_welcome_subtitle">OpenAI 的编程 Agent</string>
+    <string name="chat_welcome_access">完全访问</string>
+    <string name="chat_quick_project_title">讲讲这个项目</string>
+    <string name="chat_quick_project_desc">结构、入口和运行</string>
+    <string name="chat_quick_bug_title">找个 bug 修掉</string>
+    <string name="chat_quick_bug_desc">复现、修好再验证</string>
+    <string name="chat_quick_test_title">补几个测试</string>
+    <string name="chat_quick_test_desc">挑最缺测试的地方</string>
+    <string name="chat_quick_diff_title">看看最近的改动</string>
+    <string name="chat_quick_diff_desc">提交和本地修改</string>
+    <string name="chat_quick_tip">生成中长按发送键，可以插话、排队或打断</string>
+    <string name="chat_quick_prompt_project">讲讲这个项目：结构、入口和运行方式</string>
+    <string name="chat_quick_prompt_bug">帮我找个 bug 并修掉：先复现，修好后再验证</string>
+    <string name="chat_quick_prompt_test">给这个项目补几个测试：挑最缺测试的地方</string>
+    <string name="chat_quick_prompt_diff">看看最近的改动：检查提交和本地修改</string>
+    <string name="token_panel_open">Token 用量</string>
+    <string name="token_panel_title">Token 用量</string>
+    <string name="token_panel_session_total">本会话累计</string>
+    <string name="token_panel_context">上下文用量</string>
+    <string name="token_panel_cache">缓存</string>
+    <string name="token_panel_uncached">未缓存输入</string>
+    <string name="token_panel_cache_read">缓存读取</string>
+    <string name="token_panel_output">输出</string>
+    <string name="token_panel_stats">会话统计</string>
+    <string name="token_panel_turns_steps">%1$d 轮 %2$d 步</string>
+    <string name="token_panel_calls">调用次数</string>
+    <string name="token_panel_model_time">模型用时</string>
+    <string name="token_panel_ttft">首 token 平均 (TTFT)</string>
+    <string name="token_panel_tps">输出速度 (TPS)</string>
     <string name="chat_navigator_current_turn">当前</string>
     <string name="chat_navigator_empty_preview">（仅附件消息）</string>
 
@@ -1075,7 +1106,7 @@
     <string name="chat_export_session_failed">导出失败</string>
 
     <!-- Chat Input Bar -->
-    <string name="chat_input_placeholder">输入消息，与 AI 对话…</string>
+    <string name="chat_input_placeholder">给 Codex 发消息…</string>
     <string name="chat_queue_hint">AI 正在处理中，回车发送将自动排队</string>
     <string name="chat_input_expand">展开输入框</string>
     <string name="chat_mention_loading">正在加载文件列表…</string>
@@ -1106,6 +1137,7 @@
 
     <!-- Checkpoint & Rewind -->
     <string name="checkpoint_rewind_title">检查点与撤销</string>
+    <string name="checkpoint_restore_blocked">无法安全恢复代码，已保留对话。请检查快照和文件改动。</string>
     <string name="checkpoint_target_prompt">目标消息：%1$s</string>
     <string name="checkpoint_restore_code_and_conversation">恢复代码与对话</string>
     <string name="checkpoint_restore_code_and_conversation_desc">将代码与对话均回滚至此检查点之前</string>
