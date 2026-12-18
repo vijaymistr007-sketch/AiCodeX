@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.aicode.R
 import com.aicode.feature.agent.domain.codex.CodexBackend
 import com.aicode.feature.agent.domain.codex.CodexEvent
+import com.aicode.feature.agent.domain.container.LinuxContainerEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -53,6 +54,7 @@ data class CodexRateLimits(
 @HiltViewModel
 class CodexAccountViewModel @Inject constructor(
     private val codexBackend: CodexBackend,
+    private val engine: LinuxContainerEngine,
     @param:ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -76,6 +78,23 @@ class CodexAccountViewModel @Inject constructor(
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _doctor = MutableStateFlow(DoctorState())
+    internal val doctor = _doctor.asStateFlow()
+
+    internal fun runDoctor() {
+        if (_doctor.value.running) return
+        _doctor.value = DoctorState(running = true)
+        viewModelScope.launch {
+            _doctor.value = try {
+                DoctorState(summary = diagnoseCodex(engine))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                DoctorState(summary = "检测未完成，请重试")
+            }
+        }
+    }
 
     enum class Probe { IDLE, CHECKING, FAILED, INVALID_ACCOUNT, VERIFIED }
 

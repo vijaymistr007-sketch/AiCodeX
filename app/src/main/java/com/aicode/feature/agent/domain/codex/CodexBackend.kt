@@ -17,10 +17,25 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+
+internal class CodexCursors {
+    private val seen = mutableSetOf<String>()
+    var next: String? = null
+        private set
+
+    fun advance(cursor: String?): Boolean {
+        next = cursor?.takeIf { it.isNotBlank() }
+        if (next == null) return true
+        if (seen.size < 999 && seen.add(requireNotNull(cursor))) return true
+        next = null
+        return false
+    }
+}
 
 /**
  * Codex 后端：把 `codex app-server` 作为 AiCodeX 的一个 Agent 引擎。
@@ -248,7 +263,7 @@ class CodexBackend(
             runtimeProfile = profile
         )
         try {
-            c.start()
+            c.initialize()
             client = c
             clientRevision = launch?.revision
             true
@@ -319,24 +334,36 @@ class CodexBackend(
 
     /** 拉取 Codex 可用模型列表（model/list）。 */
     suspend fun listModels(): List<CodexModel> {
-        val c = client ?: return emptyList()
-        val result = runCatching {
-            c.request(CodexMethods.MODEL_LIST, buildJsonObject { put("limit", 50) })
-        }.getOrNull() ?: return emptyList()
-        val data = result["data"] as? JsonArray ?: return emptyList()
+        if (client == null) check(ensureClient()) { "Codex app-server" }
+        val c = checkNotNull(client)
+        return collectModels { params -> c.request(CodexMethods.MODEL_LIST, params) }
+    }
+
+    internal suspend fun collectModels(request: suspend (JsonObject) -> JsonObject): List<CodexModel> {
+        val models = linkedMapOf<String, CodexModel>()
+        val pages = CodexCursors()
+        do {
+            val page = request(pageParams(pages.next, 50))
+            for (model in parseModels(page["data"] as JsonArray)) models.putIfAbsent(model.id, model)
+            check(pages.advance(page.nextCursor())) { "model/list: repeated cursor or page limit" }
+        } while (pages.next != null)
+        return models.values.toList()
+    }
+
+    private fun parseModels(data: JsonArray): List<CodexModel> {
         return data.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
-            val id = (obj["id"] as? JsonPrimitive)?.content ?: return@mapNotNull null
-            val name = (obj["displayName"] as? JsonPrimitive)?.content ?: id
+            val id = obj.text("id") ?: return@mapNotNull null
+            val name = obj.text("displayName") ?: id
             val efforts = (obj["supportedReasoningEfforts"] as? JsonArray)?.mapNotNull { e ->
-                (e as? JsonPrimitive)?.content
-                    ?: ((e as? JsonObject)?.get("reasoningEffort") as? JsonPrimitive)?.content
+                (e as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+                    ?: (e as? JsonObject)?.text("reasoningEffort")
             } ?: emptyList()
             CodexModel(
                 id = id,
                 displayName = name,
                 efforts = efforts,
-                defaultEffort = (obj["defaultReasoningEffort"] as? JsonPrimitive)?.content
+                defaultEffort = obj.text("defaultReasoningEffort")
             )
         }
     }
@@ -344,41 +371,91 @@ class CodexBackend(
     /** 一个 Codex 线程摘要。 */
     data class CodexThread(val id: String, val title: String = "", val updatedAt: Long = 0)
 
-    /** 列出 Codex 线程（thread/list）。 */
-    suspend fun listThreads(limit: Int = 50): List<CodexThread> {
-        val c = client ?: return emptyList()
-        val result = runCatching {
-            c.request(CodexMethods.THREAD_LIST, buildJsonObject { put("limit", limit) })
-        }.getOrNull() ?: return emptyList()
-        val data = result["data"] as? JsonArray ?: return emptyList()
-        return data.mapNotNull { el ->
-            val obj = el as? JsonObject ?: return@mapNotNull null
-            val id = (obj["id"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+    data class ThreadPage(val threads: List<CodexThread>, val nextCursor: String?)
+    data class ThreadOwner(val id: String, val project: String, val provider: Pair<Boolean, String?>)
+
+    private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)
+        ?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.nextCursor(): String? {
+        val value = get("nextCursor") ?: return null
+        if (value == JsonNull) return null
+        require(value is JsonPrimitive && value.isString)
+        return value.content.takeIf { it.isNotBlank() }
+    }
+
+    private fun pageParams(cursor: String?, limit: Int) = buildJsonObject {
+        put("limit", limit)
+        cursor?.let { put("cursor", it) }
+    }
+
+    internal fun threadPage(result: JsonObject): ThreadPage {
+        val threads = (result["data"] as JsonArray).map { element ->
+            val obj = element as JsonObject
             CodexThread(
-                id = id,
-                title = (obj["title"] as? JsonPrimitive)?.content ?: (obj["name"] as? JsonPrimitive)?.content ?: "",
+                id = requireNotNull(obj.text("id")),
+                title = obj.text("name") ?: obj.text("title") ?: obj.text("preview").orEmpty(),
                 updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
             )
         }
+        return ThreadPage(threads.distinctBy { it.id }, result.nextCursor())
     }
 
-    /** 恢复一个已有线程（thread/resume）。 */
-    suspend fun resumeThread(threadId: String): Boolean {
-        val c = client ?: return false
-        return runCatching {
-            c.request(CodexMethods.THREAD_RESUME, buildJsonObject { put("threadId", threadId) })
-            session?.let { /* 复用现有 session，线程 id 由服务端维护 */ }
-            true
-        }.getOrDefault(false)
+    // 设置页的查询不能替换正在处理聊天事件的客户端。
+    private suspend fun threadRequest(
+        owner: ThreadOwner?, method: String, params: JsonObject
+    ): Pair<JsonObject, String> {
+        val profile = runtimeProfile ?: engine.selectedProfile()
+        val selection = owner?.provider ?: (false to null)
+        val launch = providerStore?.launchConfig(selection)
+        val args = launch?.args ?: if (selection.first) listOf("-c", "model_provider=\"openai\"") else emptyList()
+        val provider = launch?.args?.single { it.startsWith("model_provider=") }
+            ?.substringAfter('=')?.removeSurrounding("\"") ?: "openai"
+        val c = CodexAppServerClient(engine, owner?.project,
+            args + listOf("app-server", "--listen", "stdio://"), launch?.env.orEmpty(), profile)
+        try {
+            c.initialize()
+            val result = c.request(method, params)
+            if (method == CodexMethods.THREAD_RESUME || method == CodexMethods.THREAD_FORK) {
+                check(result.text("modelProvider") == provider &&
+                    (result["thread"] as? JsonObject)?.text("modelProvider") == provider)
+            }
+            return result to fingerprint(owner?.id, profile.id, owner?.project, "/root/workspace", provider, launch?.revision)
+        } finally {
+            c.close()
+        }
     }
 
-    /** 分叉当前线程（thread/fork）。 */
-    suspend fun forkThread(threadId: String): String? {
-        val c = client ?: return null
-        val result = runCatching {
-            c.request(CodexMethods.THREAD_FORK, buildJsonObject { put("threadId", threadId) })
-        }.getOrNull() ?: return null
-        return (result["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
+    suspend fun listThreadsPage(cursor: String? = null, limit: Int = 50, archived: Boolean = false): ThreadPage {
+        val params = buildJsonObject {
+            pageParams(cursor, limit).forEach { (key, value) -> put(key, value) }
+            put("archived", archived)
+        }
+        val result = threadRequest(null, CodexMethods.THREAD_LIST, params).first
+        return threadPage(result)
+    }
+
+    internal fun bindingId(result: JsonObject, source: String, fork: Boolean): String {
+        val id = requireNotNull((result["thread"] as? JsonObject)?.text("id"))
+        require((id != source) == fork && '\n' !in id && '\r' !in id)
+        return id
+    }
+
+    suspend fun bindThread(owner: ThreadOwner, source: String, fork: Boolean, selected: suspend () -> Boolean): String {
+        require(owner.id.isNotBlank() && owner.project.isNotBlank() && source.isNotBlank())
+        check(selected())
+        val method = if (fork) CodexMethods.THREAD_FORK else CodexMethods.THREAD_RESUME
+        val (result, scope) = threadRequest(owner, method, buildJsonObject {
+            put("threadId", source)
+            put("cwd", "/root/workspace")
+        })
+        val id = bindingId(result, source, fork)
+        return clientMutex.withLock {
+            check(selected())
+            saveThread(owner.id, scope, id)
+            if (sessionConfig?.sessionId == owner.id && session?.threadId != id) close()
+            id
+        }
     }
 
     /** 压缩当前线程上下文（thread/compact/start）。 */
@@ -421,31 +498,24 @@ class CodexBackend(
         }.getOrDefault(false)
     }
 
-    /** 归档线程（thread/archive）。 */
-    suspend fun archiveThread(threadId: String): Boolean {
-        val c = client ?: return false
-        return runCatching {
-            c.request(CodexMethods.THREAD_ARCHIVE, buildJsonObject { put("threadId", threadId) })
-            true
-        }.getOrDefault(false)
+    suspend fun archiveThread(threadId: String): Boolean = changeThread(CodexMethods.THREAD_ARCHIVE, threadId)
+
+    suspend fun deleteThread(threadId: String): Boolean = changeThread(CodexMethods.THREAD_DELETE, threadId)
+
+    private suspend fun changeThread(method: String, id: String): Boolean {
+        threadRequest(null, method, buildJsonObject { put("threadId", id) })
+        return true
     }
 
-    /** 删除线程（thread/delete）。 */
-    suspend fun deleteThread(threadId: String): Boolean {
-        val c = client ?: return false
-        return runCatching {
-            c.request(CodexMethods.THREAD_DELETE, buildJsonObject { put("threadId", threadId) })
-            true
-        }.getOrDefault(false)
-    }
+    suspend fun unarchiveThread(threadId: String): Boolean = changeThread("thread/unarchive", threadId)
 
-    /** 取消归档线程（thread/unarchive）。 */
-    suspend fun unarchiveThread(threadId: String): Boolean {
-        val c = client ?: return false
-        return runCatching {
-            c.request("thread/unarchive", buildJsonObject { put("threadId", threadId) })
-            true
-        }.getOrDefault(false)
+    suspend fun renameThread(threadId: String, name: String): Boolean {
+        require(name.isNotBlank())
+        threadRequest(null, "thread/name/set", buildJsonObject {
+            put("threadId", threadId)
+            put("name", name.trim())
+        })
+        return true
     }
 
     /** 回退线程历史到 beforeTurnId 之前（thread/revert）。 */

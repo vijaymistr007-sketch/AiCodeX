@@ -21,6 +21,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -81,7 +83,7 @@ class CodexAppServerClient(
     private val pending = ConcurrentHashMap<Long, CompletableDeferred<CodexRpcResponse>>()
 
     /** 服务端请求（审批）的应答：id → 待完成的响应体。 */
-    private val serverRequests = ConcurrentHashMap<Long, CompletableDeferred<JsonObject>>()
+    private val serverRequests = ConcurrentHashMap<JsonPrimitive, CompletableDeferred<JsonObject>>()
     internal val dynamicTools = CodexDynamicTools(pluginTools)
     private val toolRequests = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
 
@@ -144,6 +146,25 @@ class CodexAppServerClient(
         Unit
     }
 
+    internal suspend fun initialize() {
+        start()
+        // initialize：客户端信息 + 能力
+        request(
+            CodexMethods.INITIALIZE,
+            buildJsonObject {
+                put("capabilities", buildJsonObject { put("experimentalApi", true) })
+                put(
+                    "clientInfo",
+                    buildJsonObject {
+                        put("name", "aicodex")
+                        put("version", "1.0.0")
+                    }
+                )
+            }
+        )
+        notify(CodexMethods.INITIALIZED, buildJsonObject {})
+    }
+
     /** 发送请求并等待响应；返回 result（无 result 时返回空对象）。 */
     suspend fun request(method: String, params: JsonObject? = null): JsonObject {
         start()
@@ -188,8 +209,9 @@ class CodexAppServerClient(
      * 应答服务端请求（审批等）。[result] 为响应体，例如
      * `{"decision":"approved"}` 或 `{"decision":"denied"}`。
      */
-    fun respondToServerRequest(id: Long, result: JsonObject) {
-        val deferred = serverRequests.remove(id)
+    fun respondToServerRequest(id: JsonElement, result: JsonObject) {
+        val key = id as? JsonPrimitive ?: return
+        val deferred = serverRequests.remove(key)
         if (deferred == null) {
             FileLogger.w(TAG, "应答未知的服务端请求 id=$id")
             return
@@ -308,12 +330,12 @@ class CodexAppServerClient(
                     continue
                 }
                 val rpcId = obj["id"] as? JsonPrimitive
-                val id = rpcId?.content?.toLongOrNull()
+                val id = rpcId?.longOrNull
                 val method = (obj["method"] as? JsonPrimitive)?.content
 
                 when {
                     // 响应：有 id、无 method
-                    id != null && method == null -> {
+                    rpcId != null && method == null && id != null -> {
                         val resp = runCatching {
                             json.decodeFromJsonElement(CodexRpcResponse.serializer(), obj)
                         }.getOrNull()
@@ -321,7 +343,8 @@ class CodexAppServerClient(
                         if (deferred == null) {
                             FileLogger.w(TAG, "收到无匹配请求的响应 id=$id")
                         } else {
-                            deferred.complete(resp ?: CodexRpcResponse(id = id))
+                            if (resp == null) deferred.completeExceptionally(CodexException(message = "Codex 响应格式错误"))
+                            else deferred.complete(resp)
                         }
                     }
                     method == CodexMethods.TOOL_CALL -> {
@@ -330,14 +353,14 @@ class CodexAppServerClient(
                         }
                     }
                     // 服务端请求：有 id、有 method
-                    id != null && method != null -> {
+                    rpcId != null && (rpcId.isString || id != null) && method != null -> {
                         val params = obj["params"] as? JsonObject ?: JsonObject(emptyMap())
-                        val request = CodexServerRequest(id = id, method = method, params = params)
-                        FileLogger.i(TAG, "← 服务端请求 $method id=$id")
+                        val request = CodexServerRequest(id = rpcId, method = method, params = params)
+                        FileLogger.i(TAG, "← 服务端请求 $method id=$rpcId")
                         val deferred = CompletableDeferred<JsonObject>()
                         synchronized(lifecycle) {
                             if (closed) return
-                            serverRequests[id] = deferred
+                            serverRequests[rpcId] = deferred
                         }
                         publish(CodexEvent.ApprovalRequested(request))
                         // 等客户端应答后写回响应
@@ -345,14 +368,14 @@ class CodexAppServerClient(
                             val result = try {
                                 withTimeoutOrNull(REQUEST_TIMEOUT_MS) { deferred.await() }
                             } finally {
-                                serverRequests.remove(id, deferred)
-                            } ?: buildJsonObject { put("decision", "denied") }
+                                serverRequests.remove(rpcId, deferred)
+                            } ?: request.declined()
                             runCatching {
                                 writeLine(
                                     json.encodeToString(
                                         JsonObject.serializer(),
                                         buildJsonObject {
-                                            put("id", id)
+                                            put("id", rpcId)
                                             put("result", result)
                                         }
                                     )
@@ -391,6 +414,8 @@ class CodexAppServerClient(
             ?: (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
             ?: ""
         when (method) {
+            "turn/plan/updated", "turn/diff/updated", "item/plan/delta", "thread/goal/updated", "thread/goal/cleared" ->
+                publish(CodexEvent.Progress(threadId, method, params))
             CodexMethods.THREAD_STARTED -> {
                 val id = (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content } ?: threadId
                 publish(CodexEvent.ThreadStarted(id))

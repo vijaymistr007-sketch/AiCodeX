@@ -665,6 +665,9 @@
     <string name="chat_quick_bug_desc">复现、修好再验证</string>
     <string name="chat_quick_test_title">补几个测试</string>
     <string name="chat_quick_test_desc">挑最缺测试的地方</string>
+    <string name="codex_cmd_plan">任务计划 · 输入任务</string>
+    <string name="codex_cmd_review">代码审查 · 默认检查未提交改动</string>
+    <string name="codex_cmd_goal">会话目标 · 输入目标或 clear 清除</string>
     <string name="chat_quick_diff_title">看看最近的改动</string>
     <string name="chat_quick_diff_desc">提交和本地修改</string>
     <string name="chat_quick_tip">生成中长按发送键，可以插话、排队或打断</string>

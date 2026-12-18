@@ -27,6 +27,9 @@ import com.aicode.core.theme.Spacing
 private data class SlashPrompt(val command: String, val title: Int, val prompt: Int)
 
 private val slashPrompts = listOf(
+    SlashPrompt("/plan", R.string.codex_cmd_plan, R.string.codex_cmd_plan),
+    SlashPrompt("/review", R.string.codex_cmd_review, R.string.codex_cmd_review),
+    SlashPrompt("/goal", R.string.codex_cmd_goal, R.string.codex_cmd_goal),
     SlashPrompt("/project", R.string.chat_quick_project_title, R.string.chat_quick_prompt_project),
     SlashPrompt("/bug", R.string.chat_quick_bug_title, R.string.chat_quick_prompt_bug),
     SlashPrompt("/test", R.string.chat_quick_test_title, R.string.chat_quick_prompt_test),
@@ -58,7 +61,7 @@ internal fun ChatSlashMenu(input: TextFieldValue, maxHeight: Dp, onDraft: (TextF
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             matches.forEach { item ->
-                val prompt = stringResource(item.prompt)
+                val prompt = if (item.title == item.prompt) item.command + " " else stringResource(item.prompt)
                 Row(
                     Modifier.fillMaxWidth().clickable {
                         onDraft(TextFieldValue(text.replaceRange(start, end, prompt), TextRange(start + prompt.length)))

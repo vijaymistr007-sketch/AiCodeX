@@ -207,6 +207,24 @@ fun CodexAccountSection(
                 }
             )
             SettingsDivider()
+            val doctor by viewModel.doctor.collectAsStateWithLifecycle()
+            SettingsRow(
+                icon = FeatherIcons.Terminal,
+                title = "CLI Doctor · 环境检测",
+                subtitle = doctor.summary ?: "检查内置 CLI 和基础工具",
+                enabled = !doctor.running,
+                onClick = viewModel::runDoctor,
+                trailing = {
+                    Text(
+                        when {
+                            doctor.running -> "检测中…"
+                            doctor.summary == null -> "开始检测"
+                            else -> "重试"
+                        },
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            )
             CliNotes("内置 0.179.0 · 中文更新摘要", bundledNotes)
             if (detection?.installed == true) {
                 update.release?.let { release ->

@@ -266,7 +266,9 @@ class AIAgentViewModel @Inject constructor(
         if (id == null) AgentUIState.Idle else (states[id] ?: AgentUIState.Idle)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AgentUIState.Idle)
 
-    val pendingCodexApproval = codexApprovalManager.pendingRequest
+    val pendingCodexApproval = combine(currentSessionId, codexApprovalManager.pendingRequests) { sid, requests ->
+        requests.firstOrNull { it.sessionId == sid }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val queuedRequests: StateFlow<List<QueuedRequest>> = combine(_currentSessionId, agentRunManager.queuedRequests) { id, queues ->
         if (id == null) emptyList() else queues[id] ?: emptyList()
@@ -2035,13 +2037,7 @@ class AIAgentViewModel @Inject constructor(
             }
             return EnqueueAgentRequestResult.Accepted
         }
-        // Codex 引擎：会话正在跑时把新输入作为 steer 追加到当前 turn，而不是排队。
         val sid = targetSessionId ?: _currentSessionId.value
-        if (sid != null && agentRunManager.isSessionRunning(sid) &&
-            kotlinx.coroutines.runBlocking { codexBackend.steer(request) }
-        ) {
-            return EnqueueAgentRequestResult.Accepted
-        }
         agentRunManager.enqueueAgentRequest(
             request = request,
             modelRequest = modelRequest,
@@ -2052,7 +2048,7 @@ class AIAgentViewModel @Inject constructor(
             inputAttachments = inputAttachments,
             isAutoTrigger = isAutoTrigger,
             persistUserMessage = persistUserMessage,
-            targetSessionId = targetSessionId ?: _currentSessionId.value
+            targetSessionId = sid
         )
         return EnqueueAgentRequestResult.Accepted
     }
@@ -2080,13 +2076,13 @@ class AIAgentViewModel @Inject constructor(
         _currentSessionId.value?.let { agentRunManager.interjectQueuedRequest(it, id) }
     }
 
-    fun resolveCodexApproval(id: Long, decision: CodexApprovalDecision) {
+    fun resolveCodexApproval(id: kotlinx.serialization.json.JsonElement, decision: CodexApprovalDecision) {
         codexApprovalManager.resolve(id, decision)
     }
 
     /** Codex 代码审查（review/start，未提交改动）。 */
     fun codexReview() {
-        viewModelScope.launch { codexBackend.review() }
+        enqueueAgentRequest("/review")
     }
 
     /** Codex 上下文压缩（thread/compact/start）。 */

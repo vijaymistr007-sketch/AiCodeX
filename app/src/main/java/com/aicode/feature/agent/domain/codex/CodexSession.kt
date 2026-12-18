@@ -61,22 +61,7 @@ class CodexSession(
     /** 初始化 app-server 并建立线程。幂等。 */
     suspend fun start(): String {
         threadId?.let { return it }
-        client.start()
-        // initialize：客户端信息 + 能力
-        client.request(
-            CodexMethods.INITIALIZE,
-            buildJsonObject {
-                put("capabilities", buildJsonObject { put("experimentalApi", true) })
-                put(
-                    "clientInfo",
-                    buildJsonObject {
-                        put("name", "aicodex")
-                        put("version", "1.0.0")
-                    }
-                )
-            }
-        )
-        client.notify(CodexMethods.INITIALIZED, buildJsonObject {})
+        client.initialize()
         val overrides = if (model?.contains("deepseek", ignoreCase = true) == true) {
             val result = client.request("config/read", buildJsonObject { cwd?.let { put("cwd", it) } })
             val config = result["config"] as JsonObject
@@ -126,6 +111,32 @@ class CodexSession(
     /** 在已建立的线程上开一轮，返回 turnId。 */
     suspend fun startTurn(text: String, images: List<String> = emptyList(), fast: Boolean = false): String {
         val tid = start()
+        val command = if (images.isEmpty()) text.takeWhile { !it.isWhitespace() } else ""
+        val body = text.removePrefix(command).trim()
+        if (command == "/goal") {
+            val clear = body == "clear"
+            val read = body.isEmpty()
+            val method = when {
+                read -> "thread/goal/get"
+                clear -> "thread/goal/clear"
+                else -> "thread/goal/set"
+            }
+            val response = client.request(method, buildJsonObject {
+                put("threadId", tid)
+                if (!clear && !read) put("objective", body)
+            })
+            if (clear || read) {
+                val goal = response["goal"] as? JsonObject
+                goalResult = when {
+                    clear && response["cleared"] == JsonPrimitive(true) -> "已清除会话目标"
+                    goal == null -> "当前会话没有目标"
+                    else -> (goal["objective"] as? JsonPrimitive)?.content.orEmpty() +
+                        " · " + (goal["status"] as? JsonPrimitive)?.content.orEmpty()
+                }
+                return ""
+            }
+        }
+        if (command == "/plan") require(body.isNotBlank()) { "请填写计划内容" }
         val input = buildJsonArray {
             historyFallback?.let { history ->
                 add(buildJsonObject {
@@ -136,7 +147,7 @@ class CodexSession(
             add(
                 buildJsonObject {
                     put("type", "text")
-                    put("text", text)
+                    put("text", if (command == "/plan" || command == "/goal") body else text)
                 }
             )
             for (path in images) {
@@ -166,7 +177,25 @@ class CodexSession(
             if (fast) put("serviceTier", "fast") else put("serviceTier", kotlinx.serialization.json.JsonNull)
             put("summary", "auto")
         }
-        val result = client.request(CodexMethods.TURN_START, params)
+        val result = if (command == "/review") {
+            client.request(CodexMethods.REVIEW_START, buildJsonObject {
+                put("threadId", tid)
+                put("delivery", "inline")
+                put("target", reviewTarget(body))
+            })
+        } else client.request(CodexMethods.TURN_START, buildJsonObject {
+            params.forEach { (key, value) -> put(key, value) }
+            if (command == "/plan" || planMode) {
+                put("collaborationMode", buildJsonObject {
+                    put("mode", if (command == "/plan") "plan" else "default")
+                    put("settings", buildJsonObject {
+                        put("model", requireNotNull(resolvedModel) { "请先选择模型" })
+                        effort?.let { put("reasoning_effort", it) }
+                    })
+                })
+            }
+        })
+        if (command != "/review") planMode = command == "/plan"
         val turnId = (result["turn"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
             ?: throw CodexException(message = "turn/start 未返回 turn.id")
         historyFallback = null
@@ -174,6 +203,10 @@ class CodexSession(
         FileLogger.i(TAG, "turn 已开始 turnId=$turnId")
         return turnId
     }
+
+    internal var goalResult = ""
+        private set
+    private var planMode = false
 
     /** 中断当前 turn。 */
     suspend fun interrupt() {
@@ -192,9 +225,9 @@ class CodexSession(
 
     /** 往当前 turn 追加输入（steer）。 */
     suspend fun steer(text: String) {
-        val tid = threadId ?: return
-        val turnId = activeTurnId ?: return
-        client.request(
+        val tid = checkNotNull(threadId)
+        val turnId = checkNotNull(activeTurnId)
+        val response = client.request(
             CodexMethods.TURN_STEER,
             buildJsonObject {
                 put("threadId", tid)
@@ -212,22 +245,11 @@ class CodexSession(
                 )
             }
         )
+        check(response["turnId"] == JsonPrimitive(turnId))
     }
 
-    /** 应答服务端审批请求。decision 取值：accept / acceptForSession / decline / cancel。 */
-    fun respondApproval(id: Long, approved: Boolean) {
-        respondApprovalDecision(id, if (approved) CodexApprovalDecision.ACCEPT else CodexApprovalDecision.DECLINE)
-    }
-
-    /** 应答服务端审批请求（带完整决定）。 */
-    fun respondApprovalDecision(id: Long, decision: CodexApprovalDecision) {
-        client.respondToServerRequest(
-            id,
-            buildJsonObject {
-                put("decision", decision.wire)
-            }
-        )
-    }
+    internal fun respond(request: CodexServerRequest, result: JsonObject) =
+        client.respondToServerRequest(request.id, result)
 
     fun respondBrowser(requestId: String, success: Boolean, text: String, imageDataUrl: String?) {
         client.respondTool(requestId, CodexBrowserTool.result(success, text, imageDataUrl))
@@ -248,13 +270,14 @@ class CodexSession(
             is CodexEvent.CommandOutputDelta -> event.threadId == threadId
             is CodexEvent.ItemStarted -> event.threadId == threadId
             is CodexEvent.ItemCompleted -> event.threadId == threadId
+            is CodexEvent.Progress -> event.threadId == threadId
             is CodexEvent.TurnCompleted -> event.threadId == threadId
             is CodexEvent.TurnFailed -> event.threadId == threadId ||
                 (event.threadId.isEmpty() && event.turnId.isEmpty())
             is CodexEvent.Notice -> true
             is CodexEvent.BrowserCall -> event.threadId == threadId
             is CodexEvent.PluginCall -> event.threadId == threadId
-            is CodexEvent.ApprovalRequested -> true
+            is CodexEvent.ApprovalRequested -> event.request.params["threadId"]?.let { it == JsonPrimitive(threadId) } ?: true
             is CodexEvent.LoginCompleted -> false
             is CodexEvent.AccountUpdated -> false
         }

@@ -2,70 +2,99 @@ package com.aicode.feature.agent.domain.codex
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Codex 审批决定，对应协议里的 decision 字段。 */
 enum class CodexApprovalDecision(val wire: String) {
-    ACCEPT("accept"),
-    ACCEPT_FOR_SESSION("acceptForSession"),
-    DECLINE("decline"),
-    CANCEL("cancel")
+    ACCEPT("accept"), ACCEPT_FOR_SESSION("acceptForSession"), DECLINE("decline"), CANCEL("cancel")
 }
 
-/** 一条等待用户决定的 Codex 审批请求。 */
+data class CodexInputOption(val label: String, val description: String)
+
+data class CodexInputQuestion(
+    val id: String,
+    val header: String,
+    val question: String,
+    val options: List<CodexInputOption>,
+    val isOther: Boolean,
+    val isSecret: Boolean
+) {
+    fun accepts(value: String?) = !value.isNullOrBlank() &&
+        (options.isEmpty() || isOther || options.any { it.label == value })
+}
+
 data class PendingCodexApproval(
-    val id: Long,
+    val id: JsonElement,
     val sessionId: String,
-    /** 协议方法名：item/commandExecution/requestApproval 等。 */
     val method: String,
     val title: String,
-    val detail: String
+    val detail: String,
+    val questions: List<CodexInputQuestion> = emptyList(),
+    val decisions: Set<CodexApprovalDecision> = CodexApprovalDecision.entries.toSet(),
+    val submitAnswers: ((Map<String, String>) -> Unit)? = null
 )
 
-/**
- * Codex 审批请求的挂起队列：服务端发来 requestApproval 时挂起等待，
- * UI 回传决定后唤醒。与 [com.aicode.feature.agent.domain.tool.ToolPermissionManager] 同构。
- */
+internal data class CodexResponse(
+    val decision: CodexApprovalDecision,
+    val answers: Map<String, String> = emptyMap()
+)
+
+internal fun JsonElement.isRequestId() = this is JsonPrimitive && this !== JsonNull &&
+    (isString || longOrNull != null)
+
 @Singleton
-class CodexApprovalManager @Inject constructor() {
+class CodexApprovalManager internal constructor(private val timeoutMillis: Long) {
+    @Inject constructor() : this(110_000L)
 
-    private class Entry(val request: PendingCodexApproval, val decision: CompletableDeferred<CodexApprovalDecision>)
-
-    private val pending = LinkedHashMap<Long, Entry>()
-    private val lock = Any()
-
+    private val pending = linkedMapOf<JsonElement, Pair<PendingCodexApproval, CompletableDeferred<CodexResponse>>>()
     private val _pendingRequests = MutableStateFlow<List<PendingCodexApproval>>(emptyList())
     val pendingRequests = _pendingRequests.asStateFlow()
-
     private val _pendingRequest = MutableStateFlow<PendingCodexApproval?>(null)
-    val pendingRequest: StateFlow<PendingCodexApproval?> = _pendingRequest.asStateFlow()
+    val pendingRequest = _pendingRequest.asStateFlow()
 
-    suspend fun awaitApproval(request: PendingCodexApproval): CodexApprovalDecision {
-        val decision = CompletableDeferred<CodexApprovalDecision>()
-        synchronized(lock) {
-            pending[request.id] = Entry(request, decision)
+    suspend fun awaitApproval(request: PendingCodexApproval) = awaitResponse(request).decision
+
+    internal suspend fun awaitResponse(request: PendingCodexApproval): CodexResponse {
+        val denied = CodexResponse(CodexApprovalDecision.DECLINE)
+        val result = CompletableDeferred<CodexResponse>()
+        val displayed = if (request.questions.isEmpty()) request else request.copy(submitAnswers = { values ->
+            val answers = values.toMap()
+            if (answers.size == request.questions.size && request.questions.all { it.accepts(answers[it.id]) }) {
+                result.complete(CodexResponse(CodexApprovalDecision.ACCEPT, answers))
+            }
+        })
+        synchronized(pending) {
+            if (!request.id.isRequestId() || request.id in pending) return denied
+            pending[request.id] = displayed to result
             publish()
         }
         try {
-            return decision.await()
+            return withTimeoutOrNull(timeoutMillis) { result.await() } ?: denied
         } finally {
-            synchronized(lock) {
+            result.cancel()
+            synchronized(pending) {
                 pending.remove(request.id)
                 publish()
             }
         }
     }
 
-    fun resolve(id: Long, decision: CodexApprovalDecision) {
-        val entry = synchronized(lock) { pending[id] } ?: return
-        entry.decision.complete(decision)
+    fun resolve(id: JsonElement, decision: CodexApprovalDecision) {
+        val (request, result) = synchronized(pending) { pending[id] } ?: return
+        if (decision !in request.decisions) return
+        if (request.questions.isNotEmpty() && decision != CodexApprovalDecision.DECLINE &&
+            decision != CodexApprovalDecision.CANCEL) return
+        result.complete(CodexResponse(decision))
     }
 
     private fun publish() {
-        val requests = pending.values.map { it.request }
+        val requests = pending.values.map { it.first }
         _pendingRequests.value = requests
         _pendingRequest.value = requests.firstOrNull()
     }

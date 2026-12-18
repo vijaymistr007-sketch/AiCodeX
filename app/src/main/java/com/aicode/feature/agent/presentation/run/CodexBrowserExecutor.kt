@@ -155,7 +155,7 @@ class CodexBrowserExecutor @Inject constructor(
 
     private suspend fun confirm(sessionId: String, title: Int, detail: String): Boolean {
         val decision = approvals.awaitApproval(
-            PendingCodexApproval(approvalIds.getAndIncrement(), sessionId, "browser", context.getString(title), detail)
+            PendingCodexApproval(kotlinx.serialization.json.JsonPrimitive(approvalIds.getAndIncrement()), sessionId, "browser", context.getString(title), detail)
         )
         return decision == CodexApprovalDecision.ACCEPT || decision == CodexApprovalDecision.ACCEPT_FOR_SESSION
     }

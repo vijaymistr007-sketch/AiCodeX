@@ -666,6 +666,9 @@
     <string name="chat_quick_bug_desc">Reproduce, fix, then verify</string>
     <string name="chat_quick_test_title">Add some tests</string>
     <string name="chat_quick_test_desc">Target the least-tested areas</string>
+    <string name="codex_cmd_plan">Plan a task</string>
+    <string name="codex_cmd_review">Review uncommitted changes</string>
+    <string name="codex_cmd_goal">Set a goal or enter clear to remove it</string>
     <string name="chat_quick_diff_title">Review recent changes</string>
     <string name="chat_quick_diff_desc">Commits and local changes</string>
     <string name="chat_quick_tip">Long-press send while generating to interject, queue, or stop</string>

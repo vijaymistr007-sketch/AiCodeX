@@ -23,7 +23,9 @@ import com.aicode.feature.agent.domain.codex.CodexBackend
 import com.aicode.feature.agent.domain.codex.CodexEvent
 import com.aicode.feature.agent.domain.codex.CodexSummary
 import com.aicode.feature.agent.domain.codex.CodexSession
-import com.aicode.feature.agent.domain.codex.PendingCodexApproval
+import com.aicode.feature.agent.domain.codex.codexPlan
+import com.aicode.feature.agent.domain.codex.agentProgress
+import com.aicode.feature.agent.domain.codex.reply
 import com.aicode.feature.agent.domain.container.LinuxContainerEngine
 import com.aicode.feature.agent.domain.container.ExecutionBackend
 import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
@@ -298,7 +300,21 @@ class AgentRunManager @Inject constructor(
         streamingAssistantStore.acknowledgeRenderedAssistant(sessionId, messageId)
     }
 
+    @Volatile private var selectedLocalId: String? = null
+
+    internal suspend fun bindSelectedThread(source: String, fork: Boolean): String {
+        val id = requireNotNull(selectedLocalId) { "请先在工作区选中聊天会话" }
+        val row = requireNotNull(sessionUseCase.getSessionById(id))
+        val workspace = requireNotNull(resolveRunContext(row)).workspace
+        val owner = CodexBackend.ThreadOwner(id, workspace.path, sessionModels.read(id).providerOverride)
+        return codexBackend.bindThread(owner, source, fork) {
+            selectedLocalId == id && !isSessionBusy(id) && sessionUseCase.getSessionById(id)?.workspacePath == workspace.path &&
+                sessionModels.read(id).providerOverride == owner.provider
+        }
+    }
+
     fun setSelectedLocalSession(ownerToken: Any, sessionId: String?) {
+        selectedLocalId = sessionId
         streamingAssistantStore.setSelectedSession(ownerToken, sessionId)
     }
 
@@ -693,15 +709,44 @@ class AgentRunManager @Inject constructor(
         }
     }
 
+    private val activeTurns = ConcurrentHashMap<String, CodexSession>()
+    private val steering = ConcurrentHashMap.newKeySet<String>()
+
     fun interjectQueuedRequest(sessionId: String, id: String) {
-        val req = _queuedRequests.value[sessionId]?.firstOrNull { it.id == id } ?: return
-        _queuedRequests.update { all ->
-            val queue = all[sessionId] ?: return@update all
-            all + (sessionId to queue.filterNot { queued -> queued.id == id })
+        synchronized(sessionJobs) {
+            val queue = _queuedRequests.value[sessionId] ?: return
+            val req = queue.firstOrNull { it.id == id } ?: return
+            val turn = activeTurns[sessionId]
+            if (turn == null || req.inputImages.isNotEmpty() || req.inputAttachments.isNotEmpty() || req.request.startsWith('/')) {
+                moveQueuedRequest(sessionId, queue.indexOf(req), 0)
+                processNextInQueue(sessionId)
+                return
+            }
+            if (!steering.add(sessionId)) return
+            val delivery = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    turn.steer(req.modelRequest)
+                    removeQueuedRequest(sessionId, id)
+                    if (req.persistUserMessage) {
+                        messagePersistenceUseCase.persist(sessionId, MessageRole.USER, req.request)
+                        messagePersistenceUseCase.invalidateHistory(sessionId)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    FileLogger.w(TAG, "Codex 插话未确认，检查队列")
+                } finally {
+                    steering.remove(sessionId)
+                    processNextInQueue(sessionId)
+                }
+            }
+            trackLocalJob(sessionId, delivery)
+            delivery.start()
         }
     }
 
     private fun processNextInQueue(sessionId: String) = synchronized(sessionJobs) {
+        if (sessionId in steering) return@synchronized
         val next = _queuedRequests.value[sessionId]?.firstOrNull() ?: return@synchronized
         // 先准入再出队：会话仍被占用时请求留在队列里，由占用方结束时的 finally/finishCommand 继续消费。
         executeAgentRequestStream(
@@ -1009,6 +1054,8 @@ class AgentRunManager @Inject constructor(
 
     private fun launchCodexTurn(
         request: String,
+        modelRequest: String,
+        attachments: List<AgentAttachment>,
         projectRoot: String,
         sessionId: String,
         persistUserMessage: Boolean,
@@ -1020,7 +1067,7 @@ class AgentRunManager @Inject constructor(
             val userMsgId = UUID.randomUUID().toString()
             try {
                 if (persistUserMessage && !isAutoTrigger) {
-                    messagePersistenceUseCase.persist(sessionId, MessageRole.USER, request, id = userMsgId)
+                    messagePersistenceUseCase.persist(sessionId, MessageRole.USER, request, id = userMsgId, attachments = attachments)
                     messagePersistenceUseCase.invalidateHistory(sessionId)
                     sessionUseCase.touch(sessionId, messagePersistenceUseCase.nextTimestamp())
                 }
@@ -1134,11 +1181,12 @@ class AgentRunManager @Inject constructor(
                     return lines.joinToString("\n")
                 }
 
+                val planDraft = StringBuilder()
                 fun refreshAssistant() {
                     val summary = reasoning.toString()
-                    if (summary.isBlank() && text.isBlank()) return
+                    if (summary.isBlank() && text.isBlank() && planDraft.isBlank()) return
                     updateStreamingAssistant(sessionId, assistantId) {
-                        it.copy(content = text.toString(), reasoning = summary)
+                        it.copy(content = text.toString() + planDraft, reasoning = summary)
                     }
                 }
 
@@ -1179,6 +1227,13 @@ class AgentRunManager @Inject constructor(
                     }
                 }
 
+                suspend fun progress(name: String, body: String, key: String = name) {
+                    val id = "${assistantId}_$key"
+                    messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL, body,
+                        id = id, toolCallId = id, toolName = name, isContextExcluded = true)
+                    persistedToolMessage = true
+                }
+
                 val lastProgress = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
                 val waitingForTool = java.util.concurrent.atomic.AtomicBoolean(false)
                 val collector = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1186,6 +1241,21 @@ class AgentRunManager @Inject constructor(
                         lastProgress.set(System.nanoTime())
                         waitingForTool.set(ev is CodexEvent.ApprovalRequested || ev is CodexEvent.BrowserCall || ev is CodexEvent.PluginCall)
                         when (ev) {
+                            is CodexEvent.Progress -> {
+                                val p = ev.params
+                                val turn = strOf(p, "turnId")
+                                if (turn.isBlank() || turn == expectedTurn.await()) when (ev.method) {
+                                    "turn/plan/updated" -> codexPlan(p)?.let { progress("todo", it) }
+                                    "turn/diff/updated" -> progress("codex.diff", strOf(p, "diff"))
+                                    "item/plan/delta" -> {
+                                        planDraft.append(strOf(p, "delta"))
+                                        refreshAssistant()
+                                    }
+                                    "thread/goal/updated" -> (p["goal"] as? JsonObject)?.let {
+                                        progress("codex.goal", strOf(it, "objective") + " · " + strOf(it, "status"))
+                                    }
+                                }
+                            }
                             is CodexEvent.AgentMessageDelta -> {
                                 agentMessageDeltaItems.add(ev.itemId)
                                 text.append(ev.delta)
@@ -1199,6 +1269,7 @@ class AgentRunManager @Inject constructor(
                                 val item = ev.item
                                 snapshot.observe(item, false, rewindFiles)
                                 when (itemTypeOf(item)) {
+                                    "collabAgentToolCall" -> progress("codex.agents", agentProgress(item), itemId)
                                     "commandExecution" -> {
                                         val command = strOf(item, "command")
                                         startToolItem(item, "codex.exec", commandArgs(command))
@@ -1244,6 +1315,13 @@ class AgentRunManager @Inject constructor(
                                 snapshot.observe(item, true, rewindFiles)
                                 val itemId = itemIdOf(item)
                                 when (itemTypeOf(item)) {
+                                    "collabAgentToolCall" -> progress("codex.agents", agentProgress(item), itemId)
+                                    "plan", "exitedReviewMode" -> {
+                                        val content = if (itemTypeOf(item) == "plan") strOf(item, "text").ifBlank { planDraft.toString() } else strOf(item, "review")
+                                        planDraft.clear()
+                                        if (content.isNotBlank() && !text.contains(content)) text.append("\n\n").append(content)
+                                        refreshAssistant()
+                                    }
                                     "commandExecution" -> {
                                         val state = activeTools.remove(itemId)
                                         val command = strOf(item, "command").ifBlank { state?.toolArgs.orEmpty() }
@@ -1320,24 +1398,8 @@ class AgentRunManager @Inject constructor(
                             }
                             is CodexEvent.ApprovalRequested -> {
                                 val req = ev.request
-                                val auto = agentEngineSettings.autoApprove()
-                                if (auto) {
-                                    codex.respondApproval(req.id, approved = true)
-                                } else {
-                                    val pending = PendingCodexApproval(
-                                        id = req.id,
-                                        sessionId = sessionId,
-                                        method = req.method,
-                                        title = when (req.method) {
-                                            "item/commandExecution/requestApproval" -> "Codex 请求执行命令"
-                                            "item/fileChange/requestApproval" -> "Codex 请求修改文件"
-                                            "item/permissions/requestApproval" -> "Codex 请求权限"
-                                            else -> "Codex 请求审批"
-                                        },
-                                        detail = req.params.toString()
-                                    )
-                                    val decision = codexApprovalManager.awaitApproval(pending)
-                                    codex.respondApprovalDecision(req.id, decision)
+                                launch {
+                                    codex.respond(req, codexApprovalManager.reply(sessionId, req, agentEngineSettings.autoApprove()))
                                 }
                             }
                             else -> Unit
@@ -1349,8 +1411,12 @@ class AgentRunManager @Inject constructor(
                 val startedAt = System.currentTimeMillis()
                 var usageStatus = "error"
                 try {
-                    val turnId = codex.startTurn(request, fast = selection?.fast == true, images = inputImages.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } })
+                    val turnId = codex.startTurn(modelRequest, fast = selection?.fast == true, images = inputImages.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } })
                     expectedTurn.complete(turnId)
+                    if (turnId.isEmpty()) {
+                        text.append(codex.goalResult)
+                        done.complete(CodexEvent.TurnCompleted(codex.threadId.orEmpty(), turnId, "completed"))
+                    } else activeTurns[sessionId] = codex
                     val end = withTimeoutOrNull(30 * 60 * 1000L) {
                         while (!done.isCompleted) {
                             withTimeoutOrNull(15_000L) { done.join() }
@@ -1373,7 +1439,7 @@ class AgentRunManager @Inject constructor(
                                 rewindSnapshots[sessionId] = snapshot
                             }
                             usageStatus = "success"
-                            val content = text.toString().trim()
+                            val content = (text.toString() + planDraft).trim()
                             val reasoningText = reasoning.toString().trim()
                             if (content.isNotEmpty() || reasoningText.isNotEmpty()) {
                                 messagePersistenceUseCase.persist(
@@ -1411,12 +1477,13 @@ class AgentRunManager @Inject constructor(
                     throw e
                 } finally {
                     withContext(NonCancellable) {
+                        activeTurns.remove(sessionId, codex)
                         collector.cancel()
-                        if (expectedTurn.isCompleted && !done.isCompleted) {
+                        if (expectedTurn.isCompleted && expectedTurn.await().isNotEmpty() && !done.isCompleted) {
                             withTimeoutOrNull(2_000L) { codex.interrupt() }
                         }
                         collector.join()
-                        if (expectedTurn.isCompleted) {
+                        if (expectedTurn.isCompleted && expectedTurn.await().isNotEmpty()) {
                             recordCodexUsage(sessionId, codex, expectedTurn.await(), usageStatus, startedAt)
                         }
                         if (usageStatus != "cancelled" || sessionId !in _cancellingSessions.value) {
@@ -1476,6 +1543,8 @@ class AgentRunManager @Inject constructor(
         // AiCodeX 只使用 Codex 引擎：把这一轮交给外部 `codex app-server`，与自带引擎共用会话 / 消息表。
         return launchCodexTurn(
             request = request,
+            modelRequest = modelRequest,
+            attachments = inputAttachments,
             projectRoot = projectRoot,
             sessionId = sessionId,
             persistUserMessage = persistUserMessage,

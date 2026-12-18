@@ -64,6 +64,7 @@ object CodexMethods {
     const val COMMAND_EXEC_APPROVAL = "item/commandExecution/requestApproval"
     const val FILE_CHANGE_APPROVAL = "item/fileChange/requestApproval"
     const val PERMISSIONS_APPROVAL = "item/permissions/requestApproval"
+    const val USER_INPUT_REQUEST = "item/tool/requestUserInput"
 }
 
 /** 客户端 → 服务端请求（无 jsonrpc 字段）。 */
@@ -111,7 +112,7 @@ data class CodexNotification(
 
 /** 服务端主动发来的请求（需要客户端回响应）。 */
 data class CodexServerRequest(
-    val id: Long,
+    val id: JsonElement,
     val method: String,
     val params: JsonObject
 )
@@ -194,6 +195,7 @@ sealed interface CodexEvent {
 
     /** 服务端请求审批（命令执行 / 文件修改 / 权限）。 */
     data class ApprovalRequested(val request: CodexServerRequest) : CodexEvent
+    data class Progress(val threadId: String, val method: String, val params: JsonObject) : CodexEvent
 
     /** 登录流程完成（成功或失败）。 */
     data class LoginCompleted(val loginId: String?, val success: Boolean, val error: String?) : CodexEvent

@@ -116,7 +116,7 @@ class CodexPluginBridge @Inject constructor(
         }
         if (!valid()) return stale
         val decision = approvals.awaitApproval(PendingCodexApproval(
-            id = pluginApprovalIds.getAndDecrement(), sessionId = sessionId,
+            id = kotlinx.serialization.json.JsonPrimitive(pluginApprovalIds.getAndDecrement()), sessionId = sessionId,
             method = "plugin/tool/requestApproval", title = "允许本次插件调用？",
             detail = "${entry.plugin.id} / ${tool.localId}\n${event.arguments}"
         ))

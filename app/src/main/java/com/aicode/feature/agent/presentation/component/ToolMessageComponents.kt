@@ -180,6 +180,10 @@ internal fun ToolMessageBody(
     onExpandedChange: ((Boolean) -> Unit)? = null,
     onToggle: (() -> Unit)? = null
 ) {
+    if (message.toolName == "codex.diff") {
+        if (message.content.isNotBlank()) DiffView(message.content, 1)
+        return
+    }
     val streaming = liveOutput != null
     val running = message.isToolRunning(liveOutput)
     // produceState 的 key 只重启任务，不重置 value；组合 key 同时隔离旧输入的结果。
