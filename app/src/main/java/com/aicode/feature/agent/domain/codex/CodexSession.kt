@@ -75,10 +75,9 @@ class CodexSession(
             baseInstructions?.let { put("baseInstructions", it) }
             cwd?.let { put("cwd", it) }
             model?.let { put("model", it) }
-            if (id == null) {
-                // DeepSeek 不接受 namespace 工具，但 browser 是普通 custom 工具，必须保留。
-                put("dynamicTools", if (isDeepSeek) client.dynamicTools.browserSpecs else client.dynamicTools.specs)
-            }
+            // thread/resume 也重新声明工具，避免旧线程恢复后丢失 browser 或最新插件定义。
+            // DeepSeek 不接受 namespace 工具，但 browser 是普通 custom 工具，必须保留。
+            put("dynamicTools", if (isDeepSeek) client.dynamicTools.browserSpecs else client.dynamicTools.specs)
             put("approvalPolicy", approvalPolicy)
             put("sandbox", sandboxMode)
             if (id != null) {
