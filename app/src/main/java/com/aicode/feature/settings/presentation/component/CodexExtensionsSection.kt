@@ -165,15 +165,16 @@ private fun McpAddDialog(
 }
 
 @Composable
-internal fun CodexExtensionsSection(section: SettingsSection, model: CodexExtensionsViewModel = hiltViewModel()) = key(section) {
-    if (section == SettingsSection.Subagents) {
-        SubagentManager(model)
-        return@key
+internal fun CodexExtensionsSection(section: SettingsSection, model: CodexExtensionsViewModel = hiltViewModel()) {
+    when (section) {
+        SettingsSection.Subagents -> SubagentManager(model)
+        SettingsSection.Mcp -> McpServers(model)
+        else -> SkillFiles(section, model)
     }
-    if (section == SettingsSection.Mcp) {
-        McpServers(model)
-        return@key
-    }
+}
+
+@Composable
+private fun SkillFiles(section: SettingsSection, model: CodexExtensionsViewModel) {
     val repo = model.repository
     val scope = rememberCoroutineScope()
     val skill = section == SettingsSection.Skills
