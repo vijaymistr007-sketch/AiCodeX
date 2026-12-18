@@ -281,12 +281,12 @@ class CodexSession(
     /** 只保留本线程的事件。 */
     fun events(): Flow<CodexEvent> = client.events.filter { event ->
         when (event) {
-            is CodexEvent.ThreadStarted -> event.threadId == threadId
-            is CodexEvent.TurnStarted -> event.threadId == threadId
-            is CodexEvent.TokenUsageUpdated -> event.threadId == threadId
-            is CodexEvent.AgentMessageDelta -> event.threadId == threadId
-            is CodexEvent.ReasoningDelta -> event.threadId == threadId
-            is CodexEvent.CommandOutputDelta -> event.threadId == threadId
+            is CodexEvent.ThreadStarted -> isRelatedThread(event.threadId)
+            is CodexEvent.TurnStarted -> isRelatedThread(event.threadId)
+            is CodexEvent.TokenUsageUpdated -> isRelatedThread(event.threadId)
+            is CodexEvent.AgentMessageDelta -> isRelatedThread(event.threadId)
+            is CodexEvent.ReasoningDelta -> isRelatedThread(event.threadId)
+            is CodexEvent.CommandOutputDelta -> isRelatedThread(event.threadId)
             is CodexEvent.ItemStarted -> {
                 if (event.threadId == threadId) observeChildThreads(event.item)
                 isRelatedThread(event.threadId)
@@ -297,7 +297,7 @@ class CodexSession(
             }
             is CodexEvent.Progress -> isRelatedThread(event.threadId)
             is CodexEvent.TurnCompleted -> isRelatedThread(event.threadId)
-            is CodexEvent.TurnFailed -> event.threadId == threadId ||
+            is CodexEvent.TurnFailed -> isRelatedThread(event.threadId) ||
                 (event.threadId.isEmpty() && event.turnId.isEmpty())
             is CodexEvent.Notice -> true
             is CodexEvent.BrowserCall -> isRelatedThread(event.threadId)
