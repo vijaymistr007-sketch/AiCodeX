@@ -13,7 +13,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -47,6 +50,58 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val bundledNotes = """
+    ## 终端交互（TUI 专用）
+    - 先按 Ctrl+X 再按 o，隐藏两侧栏并保留草稿。
+    - 选择模式下可用 Vim 键位复制文本，按 Enter 打开链接。
+    - 可逐条展开分组命令，/mcp login 支持补全服务器名。
+    ## 安全与稳定性
+    - 取消沙箱限制后重试命令需要单独批准。通过符号链接访问目录仍遵守只读限制。
+    - MCP 临时启动失败后可在后续轮次恢复。修复云端会话重连后回复重复或缺失的问题。
+    ## 搜索与性能
+    - Linux ARM64 随附静态链接的 ripgrep，支持在 Alpine 搜索文件。
+    - 减少启动时的重复 Git 操作，跨模型请求复用 HTTP 连接。
+""".trimIndent()
+
+@Composable
+private fun CliNotes(title: String, notes: String) {
+    var expanded by rememberSaveable(title) { mutableStateOf(false) }
+    SettingsRow(
+        icon = FeatherIcons.Info,
+        title = title,
+        onClick = { expanded = !expanded },
+        trailing = {
+            Text(if (expanded) "收起" else "展开", color = MaterialTheme.colorScheme.primary)
+        }
+    )
+    if (!expanded) return
+    Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)) {
+        if (notes.isBlank()) Text(stringResource(R.string.codex_cli_no_notes))
+        for (raw in notes.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val heading = line.trimStart('#').trimStart()
+            if (line.startsWith('#') && line.trimStart('#').startsWith(' ')) {
+                if (heading.equals("Changelog", ignoreCase = true)) {
+                    CliNotes("完整变更记录", notes.substringAfter(raw).trim())
+                    break
+                }
+                Text(
+                    heading, modifier = Modifier.padding(vertical = Spacing.sm),
+                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Text(
+                    line.replaceFirst(Regex("^[-*] +"), "• ").replace("`", ""),
+                    modifier = Modifier.padding(bottom = Spacing.sm),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
 
 /**
  * 「Codex 登录」设置页：账号状态、设备码登录、额度与 CLI 安装。
@@ -133,19 +188,6 @@ fun CodexAccountSection(
                     }
                 }
             )
-            if (detection?.installed == true) {
-                update.release?.let { release ->
-                    SettingsDivider()
-                    Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)) {
-                        Text(stringResource(R.string.codex_cli_notes, release.version), style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = if (release.notes.isBlank()) stringResource(R.string.codex_cli_no_notes) else release.notes,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
             if (detection?.installed == false) {
                 SettingsDivider()
                 SettingsRow(
@@ -156,10 +198,22 @@ fun CodexAccountSection(
             SettingsDivider()
             SettingsRow(
                 icon = FeatherIcons.Info,
-                title = stringResource(R.string.codex_check_version),
-                subtitle = detection?.version?.takeIf { it.isNotBlank() }
-                    ?: stringResource(R.string.codex_login_unknown)
+                title = "实际安装版本",
+                subtitle = when {
+                    detection?.installed == false -> "未安装"
+                    detection == null && loading -> stringResource(R.string.codex_login_loading)
+                    else -> detection?.version?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.codex_login_unknown)
+                }
             )
+            SettingsDivider()
+            CliNotes("内置 0.179.0 · 中文更新摘要", bundledNotes)
+            if (detection?.installed == true) {
+                update.release?.let { release ->
+                    SettingsDivider()
+                    CliNotes("官方 ${release.version} · 英文更新说明", release.notes)
+                }
+            }
             SettingsDivider()
             SettingsRow(
                 icon = FeatherIcons.Link,

@@ -1,0 +1,140 @@
+package com.aicode.feature.plugin.presentation.drawer
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import com.aicode.feature.agent.domain.container.BackendExecutionContext
+import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
+import com.aicode.feature.workspace.data.repository.WorkspaceRepository
+import com.aicode.feature.workspace.domain.FileAccessProvider
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val MAX_BYTES = 512 * 1024L
+
+@HiltViewModel
+internal class ProjectInstructionsViewModel @Inject constructor(
+    val projects: WorkspaceRepository,
+    val registry: ExecutionBackendRegistry,
+    val files: FileAccessProvider
+) : ViewModel()
+
+private data class InstructionsSnapshot(val target: String, val content: String?)
+
+private fun FileAccessProvider.snapshot(path: String): InstructionsSnapshot {
+    val target = resolvePath(path, followFinalLink = false)
+    check(resolvePath(path) == target) { "为保护链接目标，不能编辑符号链接。" }
+    if (!exists(path)) return InstructionsSnapshot(target, null)
+    check(isFile(path)) { "AGENTS.md 不是普通文件。" }
+    val bytes = readBytes(path, MAX_BYTES + 1)
+    check(bytes.size <= MAX_BYTES) { "文件超过 512 KiB，请使用文件编辑器。" }
+    return InstructionsSnapshot(target, bytes.decodeToString(throwOnInvalidSequence = true))
+}
+
+@Composable
+internal fun ProjectInstructions(workspacePath: String, onDismiss: () -> Unit) {
+    val vm: ProjectInstructionsViewModel = hiltViewModel()
+    val root = remember { workspacePath }
+    val path = "${root.trimEnd('/')}/AGENTS.md"
+    val project = remember { vm.projects.current.value }
+    val backend = remember { vm.registry.currentBackend() }
+    val binding = remember { BackendExecutionContext.bind(backend, project) }
+    val scope = rememberCoroutineScope()
+    var original by remember { mutableStateOf<InstructionsSnapshot?>(null) }
+    var draft by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(true) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var discard by remember { mutableStateOf(false) }
+    val dirty = draft != original?.content.orEmpty()
+    val close = { if (!busy && dirty) discard = true else if (original == null || !busy) onDismiss() }
+
+    suspend fun transfer(save: Boolean) {
+        busy = true
+        failure = null
+        val baseline = original
+        val text = draft
+        try {
+            val result = withContext(Dispatchers.IO + binding) {
+                check(project != null && root.isNotBlank() && project.path == root && workspacePath == root) {
+                    "项目路径不匹配，请重新打开。"
+                }
+                var loaded: InstructionsSnapshot? = null
+                check(vm.projects.withCurrentWorkspace(project.ref) {
+                    check(vm.projects.current.value?.path == root && vm.projects.isInitializedForActiveBackend()) {
+                        "工作区已变化，请重新打开。"
+                    }
+                    check(vm.files.isDirectory(root)) { "项目目录不可用。" }
+                    val current = vm.files.snapshot(path)
+                    if (save) {
+                        check(current == baseline) { "文件已在外部更改，请复制草稿后重新打开。" }
+                        check(text.encodeToByteArray().size <= MAX_BYTES) { "内容超过 512 KiB。" }
+                        vm.files.writeFile(path, text, overwrite = current.content != null)
+                    }
+                    loaded = current
+                    true
+                }) { "项目已切换，请重新打开。" }
+                checkNotNull(loaded)
+            }
+            if (save) onDismiss() else {
+                original = result
+                draft = result.content.orEmpty()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = (if (save) "保存失败" else "读取失败") + " · " + (e.message ?: "请检查连接和权限")
+        } finally {
+            busy = false
+        }
+    }
+
+    LaunchedEffect(Unit) { transfer(false) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("项目指令") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(path, style = MaterialTheme.typography.bodySmall)
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (original != null) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        readOnly = busy,
+                        minLines = 6,
+                        maxLines = 14,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        placeholder = { Text("填写项目约定、构建命令或测试要求") }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            val save = original != null
+            TextButton(
+                enabled = !busy && (!save || dirty && workspacePath == root),
+                onClick = { if (!busy) scope.launch { transfer(save) } }
+            ) { Text(if (!save && !busy) "重试" else if (save && original?.content == null) "创建" else "保存") }
+        },
+        dismissButton = { TextButton(onClick = close, enabled = !busy || original == null) { Text("取消") } }
+    )
+    if (discard) AlertDialog(
+        onDismissRequest = { discard = false },
+        title = { Text("放弃未保存的修改？") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("放弃") } },
+        dismissButton = { TextButton(onClick = { discard = false }) { Text("继续编辑") } }
+    )
+}

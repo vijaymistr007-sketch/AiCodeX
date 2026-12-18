@@ -1,9 +1,7 @@
 
 package com.aicode.feature.agent.presentation.notification
 
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -85,14 +83,7 @@ class AgentLiveNotificationManager @Inject constructor(
             manager.cancel(NOTIFICATION_ID)
             return
         }
-        val openAppIntent = PendingIntent.getActivity(
-            context,
-            0,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            },
-            PendingIntent.FLAG_IMMUTABLE
-        )
+        val openAppIntent = MainActivity.sessionPendingIntent(context, running.first().sessionId)
         val title = if (running.size == 1) {
             running.first().statusLabel
         } else {

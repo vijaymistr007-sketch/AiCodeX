@@ -3,6 +3,8 @@ package com.aicode.feature.settings.presentation.component
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.app.NotificationManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -447,6 +449,28 @@ private fun isIgnoringBatteryOptimizations(context: android.content.Context): Bo
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 private fun NetworkGuideSheet(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var battery by remember(context) { mutableStateOf<Boolean?>(null) }
+    var dataStatus by remember(context) { mutableStateOf<Int?>(null) }
+    var notifications by remember(context) { mutableStateOf<Boolean?>(null) }
+
+    LifecycleResumeEffect(context) {
+        battery = runCatching { isIgnoringBatteryOptimizations(context) }.getOrNull()
+        dataStatus = runCatching {
+            context.getSystemService(ConnectivityManager::class.java)?.restrictBackgroundStatus
+        }.getOrNull()
+        notifications = runCatching {
+            if (!notificationsGranted(context)) false
+            else context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()
+        }.getOrNull()
+        onPauseOrDispose { }
+    }
+
+    fun openSettings(intent: Intent) {
+        runCatching { context.startActivity(intent) }
+            .onFailure { OemAutoStartGuide.openAppDetails(context) }
+    }
+
     AdaptiveModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -460,6 +484,49 @@ private fun NetworkGuideSheet(onDismiss: () -> Unit) {
                 text = stringResource(R.string.settings_network_guide_title),
                 style = MaterialTheme.typography.titleMedium
             )
+            SettingsGroup {
+                SettingsRow(
+                    icon = FeatherIcons.Zap,
+                    title = "电池优化",
+                    subtitle = when (battery) {
+                        true -> "已忽略电池优化"
+                        false -> "正在优化，休眠时可能暂停联网"
+                        null -> "无法读取，请在系统设置中确认"
+                    },
+                    onClick = { openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                )
+                SettingsDivider()
+                SettingsRow(
+                    icon = FeatherIcons.Activity,
+                    title = "后台数据限制",
+                    subtitle = when (dataStatus) {
+                        ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED -> "按流量计费的网络下受限"
+                        ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED -> "已获流量节省模式豁免"
+                        ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED -> "流量节省模式已关闭"
+                        else -> "无法读取，请在系统设置中确认"
+                    },
+                    onClick = {
+                        openSettings(Intent(
+                            Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS,
+                            Uri.parse("package:${context.packageName}")
+                        ))
+                    }
+                )
+                SettingsDivider()
+                SettingsRow(
+                    icon = FeatherIcons.Bell,
+                    title = "通知授权",
+                    subtitle = when (notifications) {
+                        true -> "已允许通知"
+                        false -> "未允许通知"
+                        null -> "无法读取，请在系统设置中确认"
+                    },
+                    onClick = {
+                        openSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                    }
+                )
+            }
             Text(
                 text = stringResource(R.string.settings_network_guide_intro),
                 style = MaterialTheme.typography.bodyMedium,

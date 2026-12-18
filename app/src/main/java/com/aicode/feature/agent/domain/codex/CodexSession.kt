@@ -36,7 +36,8 @@ class CodexSession(
     private val model: String? = null,
     internal val effort: String? = null,
     private val approvalPolicy: String = "on-request",
-    private val sandboxMode: String = "workspace-write"
+    private val sandboxMode: String = "workspace-write",
+    private val baseInstructions: String? = null
 ) {
 
     private companion object {
@@ -80,6 +81,7 @@ class CodexSession(
         } else null
         val params = buildJsonObject {
             overrides?.let { put("config", it) }
+            baseInstructions?.let { put("baseInstructions", it) }
             cwd?.let { put("cwd", it) }
             model?.let { put("model", it) }
             put("approvalPolicy", approvalPolicy)

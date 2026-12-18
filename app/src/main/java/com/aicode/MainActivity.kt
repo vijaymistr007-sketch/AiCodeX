@@ -1,5 +1,8 @@
 package com.aicode
 
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -132,10 +135,31 @@ class MainActivity : ComponentActivity() {
     private var savedScreenBrightness: Float? = null
     private var currentDarkTheme: Boolean = false
 
-    private companion object {
-        const val KEY_TOUCH_LOCK_ACTIVE = "touch_lock_active"
-        const val KEY_SAVED_BRIGHTNESS = "touch_lock_saved_brightness"
-        const val KEY_PROCESS_INSTANCE_ID = "process_instance_id"
+    private val pendingSession = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.notificationSession()?.let { pendingSession.value = it }
+    }
+
+    private fun Intent.notificationSession(): String? =
+        action?.takeIf { it.startsWith(SESSION_ACTION) }
+            ?.removePrefix(SESSION_ACTION)?.takeIf { it.isNotBlank() }
+
+    companion object {
+        private const val SESSION_ACTION = "com.aicode.OPEN_SESSION:"
+
+        fun sessionPendingIntent(context: Context, sessionId: String): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = SESSION_ACTION + sessionId
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        }
+
+        private const val KEY_TOUCH_LOCK_ACTIVE = "touch_lock_active"
+        private const val KEY_SAVED_BRIGHTNESS = "touch_lock_saved_brightness"
+        private const val KEY_PROCESS_INSTANCE_ID = "process_instance_id"
     }
 
     override fun attachBaseContext(newBase: android.content.Context) {
@@ -164,6 +188,8 @@ class MainActivity : ComponentActivity() {
         // 绘制到系统状态栏/导航栏之下，让应用背景与系统栏融为一体（消除割裂的色块）。
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        pendingSession.value = if (savedInstanceState == null) intent.notificationSession()
+            else savedInstanceState.getString(SESSION_ACTION)
 
         touchLockActiveFlow.value = savedInstanceState?.getBoolean(KEY_TOUCH_LOCK_ACTIVE) ?: false
         if (savedInstanceState?.containsKey(KEY_SAVED_BRIGHTNESS) == true) {
@@ -312,6 +338,8 @@ class MainActivity : ComponentActivity() {
                                 onboardingRepository = onboardingRepository,
                                 starPromptCoordinator = starPromptCoordinator,
                                 agreementAccepted = agreementAccepted,
+                                notificationSessionId = pendingSession.value,
+                                onNotificationConsumed = { if (pendingSession.value == it) pendingSession.value = null },
                                 restoreSavedSession = savedInstanceState?.getLong(KEY_PROCESS_INSTANCE_ID) == AIEditorApp.processInstanceId,
                                 touchLockActive = touchLockActive,
                                 editorEditSessions = editorEditSessions,
@@ -394,6 +422,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString(SESSION_ACTION, pendingSession.value)
         outState.putLong(KEY_PROCESS_INSTANCE_ID, AIEditorApp.processInstanceId)
         outState.putBoolean(KEY_TOUCH_LOCK_ACTIVE, touchLockActiveFlow.value)
         savedScreenBrightness?.let { outState.putFloat(KEY_SAVED_BRIGHTNESS, it) }

@@ -100,6 +100,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withTimeoutOrNull
@@ -435,12 +436,6 @@ class AgentRunManager @Inject constructor(
         }
 
         scope.launch {
-            liveNotificationSettings.enabledFlow.collectLatest { enabled ->
-                if (!enabled) agentLiveNotificationManager.dismiss()
-            }
-        }
-
-        scope.launch {
             approvalNotificationSettings.enabledFlow.collectLatest { enabled ->
                 if (!enabled) agentApprovalNotificationManager.dismiss()
             }
@@ -459,6 +454,8 @@ class AgentRunManager @Inject constructor(
                         val activeTool = tools[sid]?.values?.lastOrNull()?.takeIf { it.toolName.isNotBlank() }
                         val preparingName = preparing[sid]
                         when {
+                            activeTool?.toolName == "codex.exec" -> "Codex 正在执行命令"
+                            activeTool?.toolName == "codex.fileChange" -> "Codex 正在修改文件"
                             activeTool != null -> context.getString(
                                 toolRunningLabelRes(activeTool.toolName, activeTool.toolArgs)
                             )
@@ -467,8 +464,10 @@ class AgentRunManager @Inject constructor(
                             else -> context.getString(R.string.chat_status_thinking)
                         }
                     }
-            }.debounce(500)
-                .collect { statusMap ->
+            }.combine(liveNotificationSettings.enabledFlow) { statuses, enabled ->
+                if (enabled) statuses else emptyMap()
+            }.distinctUntilChanged().debounce { if (it.isEmpty()) 0L else 350L }
+                .collectLatest { statusMap ->
                     val running = statusMap.mapNotNull { (sid, label) ->
                         val session = sessionUseCase.getSessionById(sid) ?: return@mapNotNull null
                         if (session.parentId != null) return@mapNotNull null
@@ -572,15 +571,8 @@ class AgentRunManager @Inject constructor(
         }
     }
 
-    private fun showAgentCompletedNotification(userRequest: String) {
-        val openAppIntent = PendingIntent.getActivity(
-            context,
-            0,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            },
-            PendingIntent.FLAG_IMMUTABLE
-        )
+    private fun showAgentCompletedNotification(sessionId: String, userRequest: String) {
+        val openAppIntent = MainActivity.sessionPendingIntent(context, sessionId)
         val notification = NotificationCompat.Builder(context, AGENT_COMPLETE_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setContentTitle(context.getString(R.string.agent_complete_notification_title))
@@ -590,7 +582,7 @@ class AgentRunManager @Inject constructor(
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
         runCatching {
-            NotificationManagerCompat.from(context).notify(AGENT_COMPLETE_NOTIFICATION_ID, notification)
+            NotificationManagerCompat.from(context).notify(sessionId, AGENT_COMPLETE_NOTIFICATION_ID, notification)
         }.onFailure { FileLogger.e(TAG, "发送 agent 完成通知失败", it) }
     }
 
@@ -1050,6 +1042,8 @@ class AgentRunManager @Inject constructor(
                 }
                 val selection = sessionModels.read(sessionId)
                 val codex = codexBackend.open(
+                    baseInstructions = context.getSharedPreferences("codex_prompts", Context.MODE_PRIVATE)
+                        .getString("baseInstructions", null),
                     pluginTools = pluginTools,
                     sessionId = sessionId,
                     projectPath = cwd.ifBlank { null },
@@ -1378,9 +1372,12 @@ class AgentRunManager @Inject constructor(
                                 messagePersistenceUseCase.invalidateHistory(sessionId)
                             }
                             setAgentState(sessionId, AgentUIState.Result(WorkflowStatus.SUCCESS))
-                            withContext(Dispatchers.Main.immediate) {
-                                if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                                    showAgentCompletedNotification(request)
+                            if (end is CodexEvent.TurnCompleted && end.status == "completed" &&
+                                runCatching { agentSoundSettings.isEnabled() }.getOrDefault(false)) {
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                        showAgentCompletedNotification(sessionId, request)
+                                    }
                                 }
                             }
                         }

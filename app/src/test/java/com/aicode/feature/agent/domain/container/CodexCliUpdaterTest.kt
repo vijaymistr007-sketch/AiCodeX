@@ -57,18 +57,36 @@ class CodexCliUpdaterTest {
         }
     }
 
+    @Test fun newBundleReplacesOldCacheAndPreservesOlderManualDownload() {
+        val root = folder.newFolder()
+        val store = CodexStore(root, "arm64-v8a")
+        val manual = root.resolve("builtin-codex/codex-0.178.0").apply {
+            writeText("manual")
+            check(setExecutable(true))
+        }
+        root.parentFile.resolve("codex-arm64-v8a.active").writeText("0.178.0:${digest(manual.readBytes())}")
+        assertNull(store.updated())
+        assertEquals("0.179.0", store.currentVersion())
+        val cached = store.bundled(false, digest("old".toByteArray())) { "old".byteInputStream() }
+        val hash = digest("new".toByteArray())
+        store.bundled(false, hash) { "new".byteInputStream() }
+        assertEquals("new", cached.readText())
+        assertEquals("manual", manual.readText())
+        assertEquals(cached, store.bundled(false, hash) { error("Already installed") })
+    }
+
     @Test fun upgradeKeepsOldFileAndCorruptionAllowsOfflineRepair() {
         val store = CodexStore(folder.newFolder(), "arm64-v8a")
         fun install(version: String) {
             val tmp = store.temp().apply { writeText(version) }
             store.activate(version, tmp, digest(tmp.readBytes()))
         }
-        install("0.140.0")
+        install("0.179.1")
         val old = requireNotNull(store.updated()).second
-        install("0.141.0")
-        assertEquals("0.140.0", old.readText())
-        assertThrows(IllegalArgumentException::class.java) { install("0.140.0") }
-        assertEquals("0.141.0", store.currentVersion())
+        install("0.180.0")
+        assertEquals("0.179.1", old.readText())
+        assertThrows(IllegalArgumentException::class.java) { install("0.179.1") }
+        assertEquals("0.180.0", store.currentVersion())
         requireNotNull(store.updated()).second.writeText("corrupt")
         assertNull(store.updated())
         val hash = digest("offline".toByteArray())

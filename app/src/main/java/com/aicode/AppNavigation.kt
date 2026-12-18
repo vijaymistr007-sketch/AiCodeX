@@ -91,6 +91,7 @@ import com.aicode.feature.plugin.presentation.currentLanguageTag
 import com.aicode.feature.plugin.presentation.displayName
 import com.aicode.feature.plugin.presentation.drawer.AllToolsScreen
 import com.aicode.feature.plugin.presentation.drawer.ProjectToolsDrawer
+import com.aicode.feature.plugin.presentation.drawer.WorkbenchAction
 import com.aicode.feature.plugin.presentation.drawer.ProjectToolsViewModel
 import com.aicode.feature.plugin.presentation.drawer.ToolDetailScreen
 import com.aicode.feature.plugin.presentation.drawer.ToolUnavailableScreen
@@ -106,6 +107,7 @@ import com.aicode.feature.settings.presentation.SettingsViewModel
 import com.aicode.feature.settings.presentation.UpdateCheckUiState
 import com.aicode.feature.settings.presentation.component.githubReleaseUrl
 import com.aicode.feature.settings.presentation.component.SettingsScreen
+import com.aicode.feature.settings.presentation.component.SettingsSection
 import com.aicode.feature.settings.presentation.component.UpdateCheckDialog
 import com.aicode.feature.settings.presentation.component.openUrl
 import com.aicode.feature.settings.presentation.component.settingsPageBackground
@@ -158,6 +160,8 @@ fun AppNavigation(
     onboardingRepository: com.aicode.feature.onboarding.data.OnboardingRepository,
     starPromptCoordinator: StarPromptCoordinator,
     agreementAccepted: Boolean,
+    notificationSessionId: String?,
+    onNotificationConsumed: (String) -> Unit,
     restoreSavedSession: Boolean,
     editorEditSessions: EditorEditSessionRegistry,
     touchLockActive: Boolean = false,
@@ -418,6 +422,20 @@ fun AppNavigation(
             pendingWorkspaceNavigation = nav
         } else {
             applyWorkspaceNavigation(nav)
+        }
+    }
+
+    if (notificationSessionId != null && !isInitializingWorkspace && !isLoadingSessions) {
+        LaunchedEffect(notificationSessionId, workspaceGroups, subSessionsByParent) {
+            val group = workspaceGroups.firstOrNull { group ->
+                group.sessions.any { it.id == notificationSessionId }
+            } ?: subSessionsByParent.values.asSequence().flatten()
+                .firstOrNull { it.id == notificationSessionId }?.let(::groupForSession)
+                ?: return@LaunchedEffect
+            onNotificationConsumed(notificationSessionId)
+            navController.popBackStack("chat", inclusive = false)
+            if (modalDrawerOpen) scope.launch { drawerState.close() }
+            requestWorkspaceNavigation(WorkspaceNavigation(group.ref, group.path, sessionId = notificationSessionId))
         }
     }
 
@@ -989,16 +1007,18 @@ fun AppNavigation(
                     }
                 }
             }
-            composable("settings") {
+            composable("settings") { entry ->
+                val initialSection = entry.savedStateHandle.get<SettingsSection>("initialSection")
                 // 复用 Activity 级 settingsViewModel（MainActivity 顶部已创建并 init），
                 // 避免进入设置页时再建一个 NavBackStackEntry 级实例、重复跑 init 与 9 路 flow 订阅，
                 // 这是侧边栏点设置「卡一下」的主因。
                 SettingsScreen(
                     viewModel = settingsViewModel,
+                    initialSection = initialSection ?: SettingsSection.Menu,
                     onNavigateBack = {
                         navController.popBackStack()
                         // 大屏返回聊天页后侧栏本就常驻，不再弹 modal 抽屉。
-                        if (!expanded) scope.launch { drawerState.open() }
+                        if (!expanded && initialSection == null) scope.launch { drawerState.open() }
                     },
                     onStopAllAndCloseTerminal = { agentViewModel.stopAllAndCloseTerminal() },
                     onOpenSessionInWorkspace = { targetWs, sessionId ->
@@ -1144,6 +1164,29 @@ fun AppNavigation(
                 tools = tools,
                 pluginToolsMap = toolsMap,
                 listState = projectToolsListState,
+                onWorkbenchAction = { action ->
+                    scope.launch {
+                        rightDrawerState.close()
+                        fun showPane(target: WorkbenchPaneKind) {
+                            if (expanded) paneKind = target else openWorkbench(target)
+                        }
+                        fun showSettings(section: SettingsSection) {
+                            navController.navigate("settings")
+                            navController.currentBackStackEntry?.savedStateHandle?.set("initialSection", section)
+                        }
+                        when (action) {
+                            WorkbenchAction.FILES -> openFileDrawer()
+                            WorkbenchAction.TERMINAL -> showPane(WorkbenchPaneKind.TERMINAL)
+                            WorkbenchAction.GIT -> showPane(WorkbenchPaneKind.GIT)
+                            WorkbenchAction.PREVIEW -> showPane(WorkbenchPaneKind.BROWSER)
+                            WorkbenchAction.MCP -> showSettings(SettingsSection.Mcp)
+                            WorkbenchAction.SKILLS -> showSettings(SettingsSection.Skills)
+                            WorkbenchAction.AGENTS -> showSettings(SettingsSection.Subagents)
+                            WorkbenchAction.PLUGINS -> showSettings(SettingsSection.Plugins)
+                            WorkbenchAction.USAGE -> showSettings(SettingsSection.CodexAccount)
+                        }
+                    }
+                },
                 onOpenToolDetail = { tool, item ->
                     reopenRightDrawerOnDetailBack = true
                     scope.launch { rightDrawerState.close() }

@@ -20,14 +20,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import compose.icons.feathericons.BookOpen
+import compose.icons.feathericons.GitBranch
+import compose.icons.feathericons.ChevronRight
+import compose.icons.feathericons.Cpu
+import compose.icons.feathericons.Globe
+import compose.icons.feathericons.FileText
+import compose.icons.feathericons.Monitor
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,9 +61,7 @@ import compose.icons.feathericons.Terminal
 import compose.icons.feathericons.Tool
 import compose.icons.feathericons.Trash2
 
-/**
- * 界面 ①：右侧抽屉（当前项目已启用的工具列表与快捷操作）。
- */
+enum class WorkbenchAction { FILES, TERMINAL, GIT, PREVIEW, MCP, SKILLS, AGENTS, PLUGINS, USAGE }
 @Composable
 fun ProjectToolsDrawer(
     workspacePath: String,
@@ -67,8 +71,11 @@ fun ProjectToolsDrawer(
     listState: LazyListState = rememberLazyListState(),
     onOpenToolDetail: (PluginWorkspaceTool, ProjectToolItem?) -> Unit,
     onOpenAllTools: () -> Unit,
+    onWorkbenchAction: (WorkbenchAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var instructions by remember(workspacePath) { mutableStateOf(false) }
+    if (instructions) ProjectInstructions(workspacePath) { instructions = false }
     Surface(
         modifier = modifier
             .fillMaxSize(),
@@ -87,16 +94,53 @@ fun ProjectToolsDrawer(
 
             Spacer(modifier = Modifier.height(Spacing.sm))
 
-            if (tools.isEmpty()) {
-                EmptyToolsView(onAddTools = onOpenAllTools)
-            } else {
-                LazyColumn(
+            LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.xs),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(items = tools, key = { it.toolKey }) { item ->
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            Triple("文件", FeatherIcons.Folder, WorkbenchAction.FILES),
+                            Triple("终端", FeatherIcons.Terminal, WorkbenchAction.TERMINAL),
+                            Triple("Git", FeatherIcons.GitBranch, WorkbenchAction.GIT),
+                            Triple("预览", FeatherIcons.Monitor, WorkbenchAction.PREVIEW)
+                        ).forEach { (label, icon, action) ->
+                            Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = .09f))
+                                .clickable { onWorkbenchAction(action) }.padding(vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
+                                Text(label, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+                item { WorkbenchActivity(workspacePath) { onWorkbenchAction(WorkbenchAction.USAGE) } }
+                item {
+                    Text("Codex 工作区", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.semanticColors.cardSurface) {
+                        Column {
+                            WorkbenchRow("子代理", FeatherIcons.Cpu) { onWorkbenchAction(WorkbenchAction.AGENTS) }
+                            WorkbenchRow("MCP 服务器", FeatherIcons.Globe) { onWorkbenchAction(WorkbenchAction.MCP) }
+                            WorkbenchRow("技能", FeatherIcons.BookOpen) { onWorkbenchAction(WorkbenchAction.SKILLS) }
+                            WorkbenchRow("项目指令", FeatherIcons.FileText, "AGENTS.md") { instructions = true }
+                        }
+                    }
+                }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("插件工具 · ${tools.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        TextButton(onClick = { onWorkbenchAction(WorkbenchAction.PLUGINS) }) { Text("管理插件") }
+                    }
+                    WorkbenchRow(if (pluginToolsMap.isEmpty()) "浏览插件" else "添加工具", FeatherIcons.Plus) {
+                        if (pluginToolsMap.isEmpty()) onWorkbenchAction(WorkbenchAction.PLUGINS) else onOpenAllTools()
+                    }
+                }
+                items(items = tools, key = { "plugin:${it.toolKey}" }) { item ->
                         val pluginTool = pluginToolsMap[item.toolKey]
                         ToolListItemRow(
                             item = item,
@@ -107,10 +151,20 @@ fun ProjectToolsDrawer(
                                 }
                             }
                         )
-                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WorkbenchRow(label: String, icon: ImageVector, detail: String = "", click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = click).padding(horizontal = 14.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(FeatherIcons.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -155,13 +209,14 @@ private fun ProjectHeaderCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.plugins_current_project),
+                    text = workspacePath.trimEnd('/').substringAfterLast('/').ifBlank { stringResource(R.string.plugins_current_project) },
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = workspacePath.ifBlank { "/workspace" },
+                    text = workspacePath.ifBlank { "尚未选择项目" },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -251,45 +306,6 @@ private fun ToolListItemRow(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-        }
-    }
-}
-
-/** 空状态 */
-@Composable
-private fun EmptyToolsView(
-    onAddTools: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(Spacing.xl),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm)
-        ) {
-            Text(
-                text = stringResource(R.string.plugins_no_project_tools),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Button(
-                onClick = onAddTools,
-                shape = RoundedCornerShape(Radius.mdLarge),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary
-                )
-            ) {
-                Icon(
-                    imageVector = FeatherIcons.Plus,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.plugins_add_tool))
             }
         }
     }

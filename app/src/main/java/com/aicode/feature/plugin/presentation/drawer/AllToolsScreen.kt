@@ -148,7 +148,7 @@ fun AllToolsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = stringResource(R.string.plugins_no_available_tools),
+                        text = if (availableTools.isEmpty()) "还没有可用的插件工具。请在项目工作台点按“管理插件”，启用提供工作区工具的插件。" else stringResource(R.string.plugins_no_available_tools),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

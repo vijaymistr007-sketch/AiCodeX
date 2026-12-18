@@ -27,7 +27,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 
 data class CodexCliRelease(val version: String, val notes: String, val available: Boolean)
 
-private const val BUNDLED = "0.130.0" // scripts/prepare-codex.py
+private const val BUNDLED = "0.179.0" // scripts/prepare-codex.py
 private const val MAX_BINARY = 512L * 1024 * 1024
 private val shaPattern = Regex("[a-fA-F0-9]{64}")
 private val stable = Regex("""(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}""")

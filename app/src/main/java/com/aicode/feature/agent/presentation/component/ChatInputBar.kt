@@ -63,7 +63,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.onSizeChanged
+import android.view.KeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -71,16 +73,13 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -127,15 +126,32 @@ import kotlinx.coroutines.launch
 
 private val INPUT_BAR_MASK_HEIGHT = 110.dp
 
-/** 输入框高度上下限：超过上限后文本在框内滚动，右上角露出「展开」按钮。与 TextField 的 heightIn 一致。 */
+/** 输入框高度上下限：超过上限后文本在框内滚动。与 TextField 的 heightIn 一致。 */
 private val INPUT_FIELD_MIN_HEIGHT = 44.dp
 private val INPUT_FIELD_MAX_HEIGHT = 140.dp
 
-/**
- * M3 无标签 TextField 的默认 contentPadding（上下左右各 16dp）。
- * 文本是否超过输入框高度要先用相同约束实测一遍，反推文本可视区域得靠这个值。
- */
-private val INPUT_FIELD_CONTENT_PADDING = 16.dp
+@Composable
+private fun Modifier.focusShortcut(selection: TextRange, sessionId: String? = null, toggle: () -> Unit): Modifier {
+    var prefixTime by remember(sessionId) { mutableStateOf<Long?>(null) }
+    return onFocusChanged { if (!it.isFocused) prefixTime = null }
+        .onPreviewKeyEvent { event ->
+            val key = event.nativeKeyEvent
+            if (key.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+            val prefix = prefixTime
+            prefixTime = null
+            if (key.keyCode == KeyEvent.KEYCODE_X && key.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                if (!selection.collapsed) return@onPreviewKeyEvent false
+                if (key.repeatCount == 0) prefixTime = key.eventTime
+                true
+            } else if (prefix != null && key.eventTime - prefix in 0L..1500L &&
+                key.keyCode == KeyEvent.KEYCODE_O && key.repeatCount == 0 &&
+                (key.hasNoModifiers() || key.hasModifiers(KeyEvent.META_CTRL_ON))
+            ) {
+                toggle()
+                true
+            } else false
+        }
+}
 
 @Composable
 internal fun ChatInputBar(
@@ -180,33 +196,21 @@ internal fun ChatInputBar(
     val hasContent = value.isNotBlank() || pendingAttachments.isNotEmpty()
     val canSend = hasContent
     var showAttachmentSheet by remember { mutableStateOf(false) }
-    var showFullScreenInput by remember { mutableStateOf(false) }
+    var showFullScreenInput by remember(sessionId) { mutableStateOf(false) }
     var showTokenUsage by remember(sessionId) { mutableStateOf(false) }
     // TextField 的 String 重载在整串替换时会保留旧 selection 下标（点快捷命令补全时光标会停在中间），
     // 这里自持 TextFieldValue：外部改值时把光标移到末尾。
-    var inputFieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    var inputFieldValue by remember(sessionId) { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     LaunchedEffect(value) {
         if (inputFieldValue.text != value) {
             inputFieldValue = TextFieldValue(value, TextRange(value.length))
         }
     }
-    // 文本是否已经超出输入框高度（超出后框内滚动，展开按钮才有意义）。
-    // 按换行符数硬编码阈值在长行自动折行时会判断错，这里按 TextField 的实际宽度实测文本高度。
-    val textMeasurer = rememberTextMeasurer()
-    val inputDensity = LocalDensity.current
-    var inputFieldWidthPx by remember { mutableStateOf(0) }
-    val inputTextStyle = MaterialTheme.typography.bodyLarge
-    val inputOverflows = remember(value, inputFieldWidthPx, inputDensity, inputTextStyle) {
-        val horizontalPaddingPx = with(inputDensity) { INPUT_FIELD_CONTENT_PADDING.toPx() }
-        val contentWidthPx = inputFieldWidthPx - (horizontalPaddingPx * 2).toInt()
-        val maxTextHeightPx = with(inputDensity) {
-            (INPUT_FIELD_MAX_HEIGHT - INPUT_FIELD_CONTENT_PADDING * 2).toPx()
-        }
-        contentWidthPx > 0 && value.isNotEmpty() && textMeasurer.measure(
-            text = AnnotatedString(value),
-            style = inputTextStyle,
-            constraints = Constraints(maxWidth = contentWidthPx)
-        ).size.height > maxTextHeightPx
+    val inputFocus = remember { FocusRequester() }
+    val updateDraft: (TextFieldValue) -> Unit = { new ->
+        val changed = new.text != inputFieldValue.text
+        inputFieldValue = new
+        if (changed) onValueChange(new.text)
     }
 
     Surface(
@@ -315,14 +319,12 @@ internal fun ChatInputBar(
                 ) {
                     TextField(
                         value = inputFieldValue,
-                        onValueChange = { new ->
-                            inputFieldValue = new
-                            onValueChange(new.text)
-                        },
+                        onValueChange = updateDraft,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = INPUT_FIELD_MIN_HEIGHT, max = INPUT_FIELD_MAX_HEIGHT)
-                            .onSizeChanged { inputFieldWidthPx = it.width },
+                            .focusRequester(inputFocus)
+                            .focusShortcut(inputFieldValue.selection, sessionId) { showFullScreenInput = true },
                         placeholder = {
                             Text(
                                 stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_edit_dialog_hint),
@@ -350,19 +352,14 @@ internal fun ChatInputBar(
                         )
                     )
 
-                    if (inputOverflows) {
-                        IconButton(
-                            onClick = { showFullScreenInput = true },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            ThemeIcon(
-                                key = "chat.expandInput",
-                                imageVector = FeatherIcons.Maximize,
-                                contentDescription = stringResource(R.string.chat_input_expand),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    IconButton(onClick = { showFullScreenInput = true }) {
+                        ThemeIcon(
+                            key = "chat.expandInput",
+                            imageVector = FeatherIcons.Maximize,
+                            contentDescription = stringResource(R.string.chat_input_expand),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
 
@@ -430,10 +427,13 @@ internal fun ChatInputBar(
 
     if (showFullScreenInput) {
         FullScreenInputDialog(
-            value = value,
-            onValueChange = onValueChange,
+            value = inputFieldValue,
+            onValueChange = updateDraft,
             placeholder = stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_edit_dialog_hint),
-            onDismiss = { showFullScreenInput = false }
+            onDismiss = {
+                showFullScreenInput = false
+                inputFocus.requestFocus()
+            }
         )
     }
 
@@ -449,14 +449,10 @@ internal fun ChatInputBar(
 }
 }
 
-/**
- * 全屏输入框：底部输入框被高度上限截断、框内滚动时，点右上角「展开」进入这里，
- * 用整屏编辑同一份草稿（内容实时回写，收起后输入框里就是最新文本）。
- */
 @Composable
 private fun FullScreenInputDialog(
-    value: String,
-    onValueChange: (String) -> Unit,
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
     placeholder: String,
     onDismiss: () -> Unit
 ) {
@@ -524,7 +520,8 @@ private fun FullScreenInputDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .focusRequester(focusRequester),
+                        .focusRequester(focusRequester)
+                        .focusShortcut(value.selection, toggle = onDismiss),
                     placeholder = {
                         Text(
                             placeholder,

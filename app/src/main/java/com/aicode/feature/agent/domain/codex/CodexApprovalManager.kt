@@ -37,6 +37,9 @@ class CodexApprovalManager @Inject constructor() {
     private val pending = LinkedHashMap<Long, Entry>()
     private val lock = Any()
 
+    private val _pendingRequests = MutableStateFlow<List<PendingCodexApproval>>(emptyList())
+    val pendingRequests = _pendingRequests.asStateFlow()
+
     private val _pendingRequest = MutableStateFlow<PendingCodexApproval?>(null)
     val pendingRequest: StateFlow<PendingCodexApproval?> = _pendingRequest.asStateFlow()
 
@@ -62,6 +65,8 @@ class CodexApprovalManager @Inject constructor() {
     }
 
     private fun publish() {
-        _pendingRequest.value = pending.values.firstOrNull()?.request
+        val requests = pending.values.map { it.request }
+        _pendingRequests.value = requests
+        _pendingRequest.value = requests.firstOrNull()
     }
 }

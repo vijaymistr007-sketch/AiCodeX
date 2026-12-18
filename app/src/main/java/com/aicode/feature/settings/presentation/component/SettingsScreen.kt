@@ -204,8 +204,9 @@ private fun SettingsSection.depth(): Int = when (this) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     viewModel: SettingsViewModel,
+    initialSection: SettingsSection = SettingsSection.Menu,
     onNavigateBack: () -> Unit,
     onStopAllAndCloseTerminal: () -> Unit = {},
     onOpenSessionInWorkspace: (com.aicode.feature.workspace.domain.model.Workspace, String) -> Unit = { _, _ -> },
@@ -285,7 +286,7 @@ fun SettingsScreen(
     }
 
 
-    var section by remember { mutableStateOf(SettingsSection.Menu) }
+    var section by remember(initialSection) { mutableStateOf(initialSection) }
     var logReturnSection by remember { mutableStateOf(SettingsSection.Menu) }
     var showResetAppearance by rememberSaveable { mutableStateOf(false) }
     var appearanceBusy by remember { mutableStateOf(false) }

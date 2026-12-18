@@ -107,7 +107,8 @@ class CodexBackend(
         sandboxMode: String = "workspace-write",
         sessionId: String? = null,
         pluginTools: List<JsonObject> = emptyList(),
-        providerOverride: Pair<Boolean, String?> = false to null
+        providerOverride: Pair<Boolean, String?> = false to null,
+        baseInstructions: String? = null
     ): CodexSession {
         return clientMutex.withLock {
             val profile = runtimeProfile ?: engine.selectedProfile()
@@ -134,7 +135,7 @@ class CodexBackend(
                 runtimeProfile = profile,
                 pluginTools = config.pluginTools
             )
-            val s = CodexSession(created, cwd = cwd, model = config.model,
+            val s = CodexSession(created, cwd = cwd, model = config.model, baseInstructions = baseInstructions,
                 effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode)
             try {
                 s.start()

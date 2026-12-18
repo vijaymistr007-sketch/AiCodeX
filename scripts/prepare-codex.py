@@ -7,12 +7,12 @@ import subprocess
 import tarfile
 import tempfile
 
-VERSION = '0.130.0'
+VERSION = '0.179.0'
 RELEASE = f'https://github.com/openai/codex/releases/download/rust-v{VERSION}'
 # GitHub release asset SHA-256, checked before opening the tarball.
 PACKAGES = {
-    'arm64-v8a': ('aarch64', '1d7e00f2c22c3016b5bcb71c61010947b022a90e2901bc6baafe82256492c767'),
-    'x86_64': ('x86_64', '16779e7b7857508a768a36d7d4e084eec336ec23946ed70a9b09489b8f861190'),
+    'arm64-v8a': ('aarch64', '822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04'),
+    'x86_64': ('x86_64', '8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74'),
 }
 
 
