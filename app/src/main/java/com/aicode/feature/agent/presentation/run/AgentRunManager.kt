@@ -1334,6 +1334,9 @@ class AgentRunManager @Inject constructor(
                                         val paths = changePaths(item["changes"])
                                         startToolItem(item, "codex.fileChange", fileChangeArgs(paths))
                                     }
+                                    else -> if (itemTypeOf(item).contains("mcp", ignoreCase = true)) {
+                                        startToolItem(item, "mcp", item.toString())
+                                    }
                                 }
                             }
                             is CodexEvent.CommandOutputDelta -> {
@@ -1420,6 +1423,18 @@ class AgentRunManager @Inject constructor(
                                             toolName = "codex.fileChange",
                                             toolArgs = fileChangeArgs(paths),
                                             isError = failed
+                                        )
+                                        removeRunningTool(sessionId, msgId)
+                                        persistedToolMessage = true
+                                    }
+                                    else -> if (itemTypeOf(item).contains("mcp", ignoreCase = true)) {
+                                        val state = activeTools.remove(itemId)
+                                        val result = strOf(item, "result").ifBlank { strOf(item, "output") }.ifBlank { item.toString() }
+                                        val msgId = state?.msgId ?: "tool_$itemId"
+                                        messagePersistenceUseCase.persist(
+                                            sessionId, MessageRole.TOOL, result,
+                                            id = msgId, toolCallId = itemId, toolName = "mcp",
+                                            toolArgs = state?.toolArgs.orEmpty(), isError = itemFailed(item)
                                         )
                                         removeRunningTool(sessionId, msgId)
                                         persistedToolMessage = true
