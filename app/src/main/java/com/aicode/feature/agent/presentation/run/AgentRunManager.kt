@@ -1390,18 +1390,9 @@ class AgentRunManager @Inject constructor(
                                 val p = ev.params
                                 val turn = (p["turnId"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
                                 if (turn.isBlank() || turn == expectedTurn.await()) when (ev.method) {
-                                    "item/mcpToolCall/progress" -> {
+                                    "item/mcpToolCall/progress/legacy" -> {
                                         val routedId = routedItemId(ev.threadId, strOf(p, "itemId"))
-                                        val state = activeTools[routedId] ?: run {
-                                            val item = buildJsonObject {
-                                                put("id", strOf(p, "itemId"))
-                                                put("type", "mcpToolCall")
-                                                put("server", strOf(p, "server"))
-                                                put("tool", strOf(p, "tool"))
-                                            }
-                                            startToolItem(item, "mcp", "{}", routedId)
-                                            activeTools[routedId]
-                                        }
+                                        val state = activeTools[routedId]
                                         val update = mcpProgressText(p)
                                         if (state != null && update.isNotBlank()) {
                                             state.output.append(update).append('\n')
