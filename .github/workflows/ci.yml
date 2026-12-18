@@ -53,6 +53,8 @@ jobs:
           # PR 用只读缓存，仅 main 的 push 写回缓存，避免被 PR 污染。
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
+      - uses: docker/setup-buildx-action@v3
+
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 

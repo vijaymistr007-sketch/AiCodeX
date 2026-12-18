@@ -93,7 +93,7 @@ class CodexAppServerClient(
     suspend fun start() = startMutex.withLock {
         if (started) return@withLock
         if (closed) throw CodexException(message = "Codex 客户端已关闭")
-        val program = engine.prepareCodex()
+        val program = engine.prepareCodex(runtimeProfile)
         FileLogger.i(TAG, "启动 codex app-server: $program")
         val p = try {
             engine.startStdioProcess(program, programArgs, projectPath, extraEnv, runtimeProfile)

@@ -70,6 +70,7 @@ import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.semanticColors
 import com.aicode.core.ui.AdaptiveModalBottomSheet
 import com.aicode.core.ui.AppTextField
+import com.aicode.feature.agent.domain.codex.CodexModelProfile
 import com.aicode.feature.agent.domain.codex.CodexProvider
 import com.aicode.feature.agent.presentation.component.AgentActionButton
 import com.aicode.feature.settings.presentation.CodexProviderViewModel
@@ -204,8 +205,8 @@ fun CodexProviderSection(
             onTest = viewModel::testModel,
             onQuery = viewModel::queryModels,
             clearQuery = viewModel::clearQuery,
-            onSave = { name, baseUrl, model, apiKey, seconds, headers, onSaved ->
-                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, seconds, headers, onSaved)
+            onSave = { name, baseUrl, model, apiKey, seconds, headers, profiles, onSaved ->
+                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, seconds, headers, profiles, onSaved)
             },
             onImportKeys = { text ->
                 currentEditing?.let { viewModel.importKeys(it.id, text) }
@@ -266,7 +267,7 @@ private fun CodexProviderEditor(
     onTest: (String, String, String, Map<String, String>?, String, String?) -> Unit,
     onQuery: (String, String, String?, Map<String, String>?) -> Unit,
     clearQuery: () -> Unit,
-    onSave: (String, String, String, String, Int?, Map<String, String>?, () -> Unit) -> Unit,
+    onSave: (String, String, String, String, Int?, Map<String, String>?, Map<String, CodexModelProfile>, () -> Unit) -> Unit,
     onImportKeys: (String) -> Unit,
     onSelectKey: (String) -> Unit,
     onDeleteKey: (String) -> Unit,
@@ -276,6 +277,8 @@ private fun CodexProviderEditor(
     var name by remember(provider?.id) { mutableStateOf(provider?.name.orEmpty()) }
     var baseUrl by remember(provider?.id) { mutableStateOf(provider?.baseUrl.orEmpty()) }
     var model by remember(provider?.id) { mutableStateOf(provider?.model.orEmpty()) }
+    var profiles by remember(provider?.id) { mutableStateOf(provider?.profiles.orEmpty()) }
+    var showModelEditor by remember(provider?.id) { mutableStateOf(false) }
     var apiKey by remember(provider?.id) { mutableStateOf("") }
     var importText by remember(provider?.id) { mutableStateOf("") }
 
@@ -366,7 +369,7 @@ private fun CodexProviderEditor(
                                 if (badHeaders) headersOpen = true
                             }
                             badModel -> modelTab = true
-                            else -> onSave(name, baseUrl, model, apiKey, seconds, headers, onDismiss)
+                            else -> onSave(name, baseUrl, model, apiKey, seconds, headers, profiles, onDismiss)
                         }
                     }) {
                         Text(stringResource(R.string.common_save),
@@ -429,6 +432,21 @@ private fun CodexProviderEditor(
                 placeholder = stringResource(R.string.codex_provider_model_hint)
             )
             if (attempted && badModel) CodexFieldError(R.string.cxedit_invalid_model)
+            TextButton(onClick = { focus.clearFocus(); showModelEditor = true }) {
+                Text(stringResource(R.string.provider_edit_model))
+            }
+            if (showModelEditor) {
+                CodexModelEditor(
+                    model = model.trim(),
+                    initial = profiles[model.trim()],
+                    onDismiss = { showModelEditor = false },
+                    onApply = { modelId, profile ->
+                        model = modelId
+                        profiles = profiles + (modelId to profile)
+                        showModelEditor = false
+                    }
+                )
+            }
             Text(formats.getValue(format), style = MaterialTheme.typography.labelLarge)
             testModel()
             }

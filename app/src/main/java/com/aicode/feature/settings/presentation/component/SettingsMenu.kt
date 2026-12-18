@@ -254,6 +254,14 @@ private fun SettingsMenuBody(
             SettingsRow(FeatherIcons.Package, stringResource(SettingsSection.Plugins.titleRes),
                 { onOpen(SettingsSection.Plugins) }, iconKey = "settings.plugins",
                 trailing = { HomeValue(stringResource(R.string.common_beta)) })
+            SettingsDivider()
+            SettingsRow(FeatherIcons.Globe, stringResource(R.string.settings_mcp), { onOpen(SettingsSection.Mcp) })
+            SettingsDivider()
+            SettingsRow(FeatherIcons.BookOpen, stringResource(R.string.settings_skills), { onOpen(SettingsSection.Skills) })
+            SettingsDivider()
+            SettingsRow(FeatherIcons.Cpu, stringResource(R.string.settings_subagents), { onOpen(SettingsSection.Subagents) })
+            SettingsDivider()
+            SettingsRow(FeatherIcons.FileText, stringResource(R.string.settings_codex_prompt), { onOpen(SettingsSection.CodexPrompt) })
             PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_AI, pluginLanguageTag, onOpenPluginPage)
         }
 

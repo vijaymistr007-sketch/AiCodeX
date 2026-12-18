@@ -32,7 +32,10 @@ fun CodexPromptSection(
     viewModel: CodexPromptViewModel = hiltViewModel()
 ) {
     val text by viewModel.text.collectAsStateWithLifecycle()
-    val loading by viewModel.loading.collectAsStateWithLifecycle()
+    val busy by viewModel.loading.collectAsStateWithLifecycle()
+    val ready by viewModel.ready.collectAsStateWithLifecycle()
+    val failed by viewModel.failed.collectAsStateWithLifecycle()
+    val loading = busy || !ready
     val saving by viewModel.saving.collectAsStateWithLifecycle()
     val saved by viewModel.saved.collectAsStateWithLifecycle()
 
@@ -44,6 +47,9 @@ fun CodexPromptSection(
             .padding(horizontal = Spacing.lg)
             .padding(bottom = Spacing.xl)
     ) {
+        SettingsGroupHeader(stringResource(R.string.cx_builtin_prompt))
+        if (failed) Text(stringResource(R.string.common_error), color = MaterialTheme.colorScheme.error)
+        if (!ready && !busy) OutlinedButton(onClick = viewModel::load) { Text(stringResource(R.string.common_retry)) }
         SettingsGroupHeader(stringResource(R.string.cx_templates))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             for ((title, body) in listOf(

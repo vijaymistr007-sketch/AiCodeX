@@ -28,14 +28,16 @@ data class CodexProvider(
     @SerializedName("baseUrl") val baseUrl: String,
     @SerializedName("model") val model: String,
     @Transient val keys: List<CodexKeyInfo> = emptyList(),
-    @SerializedName("streamIdleSeconds") val streamIdleSeconds: Int? = null
+    @SerializedName("streamIdleSeconds") val streamIdleSeconds: Int? = null,
+    @SerializedName("profiles") val profiles: Map<String, CodexModelProfile>? = null
 )
 
 class CodexLaunchConfig(
     val args: List<String>,
     val env: Map<String, String>,
     val model: String,
-    val revision: String
+    val revision: String,
+    val profiles: Map<String, CodexModelProfile> = emptyMap()
 )
 
 /**
@@ -126,7 +128,8 @@ class CodexProviderStore internal constructor(
         model: String,
         apiKey: String,
         streamIdleSeconds: Int? = null,
-        headers: Map<String, String>? = null
+        headers: Map<String, String>? = null,
+        profiles: Map<String, CodexModelProfile>? = null
     ) = update { state ->
         val old = id?.let { target ->
             requireNotNull(state.entries.find { it.provider.id == target }) { "供应商不存在" }
@@ -138,8 +141,14 @@ class CodexProviderStore internal constructor(
         require(MODEL.matches(modelId)) { "请输入有效的模型 ID" }
         val values = parseKeys(apiKey)
         require(streamIdleSeconds == null || streamIdleSeconds > 0)
+        val modelProfiles = profiles?.toMap() ?: old?.provider?.profiles
+        modelProfiles?.forEach { (key, profile) ->
+            require(MODEL.matches(key)) { "请输入有效的模型 ID" }
+            profile.contextWindow?.let { require(it > 0) { "上下文窗口必须为正数" } }
+        }
         val provider = CodexProvider(
-            id ?: "custom_${UUID.randomUUID()}", label, url, modelId, streamIdleSeconds = streamIdleSeconds
+            id ?: "custom_${UUID.randomUUID()}", label, url, modelId,
+            streamIdleSeconds = streamIdleSeconds, profiles = modelProfiles
         )
         val stored = old?.takeIf { it.provider.baseUrl == url }
         val resolved = validateHeaders(headers ?: stored?.headers.orEmpty())
@@ -261,6 +270,9 @@ class CodexProviderStore internal constructor(
             val headerArgs = if (mappings.isEmpty()) emptyList() else listOf(
                 "-c", "$prefix.env_http_headers={${mappings.joinToString(", ")}}"
             )
+            val contextArgs = provider.profiles?.get(provider.model)?.contextWindow?.let { window ->
+                listOf("-c", "model_context_window=$window")
+            }.orEmpty()
             CodexLaunchConfig(
                 args = listOf(
                     "-c", "model_provider=\"$id\"",
@@ -268,12 +280,13 @@ class CodexProviderStore internal constructor(
                     "-c", "$prefix.base_url=${JsonPrimitive(provider.baseUrl)}",
                     "-c", "$prefix.wire_api=\"responses\"",
                     "-c", "$prefix.env_key=\"$ENV_KEY\""
-                ) + headerArgs + provider.streamIdleSeconds?.let { seconds ->
+                ) + headerArgs + contextArgs + provider.streamIdleSeconds?.let { seconds ->
                     listOf("-c", "$prefix.stream_idle_timeout_ms=${seconds * 1000L}")
                 }.orEmpty(),
                 env = env,
                 model = provider.model,
-                revision = entry.revision
+                revision = entry.revision,
+                profiles = provider.profiles.orEmpty()
             )
         }
     }

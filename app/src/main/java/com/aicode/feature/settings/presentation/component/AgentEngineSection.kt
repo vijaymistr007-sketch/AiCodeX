@@ -95,7 +95,6 @@ fun AgentEngineSection(
     viewModel: AgentEngineViewModel = hiltViewModel(),
     onOpenAccount: () -> Unit = {},
     onOpenProviders: () -> Unit = {},
-    onOpenPrompt: () -> Unit = {},
     onOpenSessions: () -> Unit = {}
 ) {
     val autoApprove by viewModel.autoApprove.collectAsStateWithLifecycle()
@@ -132,9 +131,6 @@ fun AgentEngineSection(
         }
         SettingsGroupHeader(stringResource(R.string.cx_behavior))
         SettingsGroup {
-            SettingsRow(FeatherIcons.FileText, stringResource(R.string.settings_codex_prompt), onOpenPrompt,
-                trailing = { SettingValue("AGENTS.md") })
-            SettingsDivider()
             SettingsRow(FeatherIcons.MessageSquare, stringResource(R.string.settings_codex_sessions), onOpenSessions)
             SettingsDivider()
             SettingsRow(FeatherIcons.Shield, stringResource(R.string.settings_agent_engine_auto_approve),

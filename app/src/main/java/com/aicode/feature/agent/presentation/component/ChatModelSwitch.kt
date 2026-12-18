@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.R
+import com.aicode.feature.agent.domain.codex.cliEfforts
 import com.aicode.core.theme.Spacing
 import com.aicode.feature.settings.presentation.AgentEngineViewModel
 import com.aicode.feature.agent.presentation.run.SessionModel
@@ -50,12 +51,26 @@ internal fun ChatModelSwitch(
     var saved by remember(sessionId, store) { mutableStateOf(store.read(sessionId)) }
     val id = if (saved == null) globalId else saved?.providerId
     val model = saved?.model ?: globalModel
-    val effort = saved?.effort ?: globalEffort
     val fast = saved?.fast == true
     val active = providers.firstOrNull { it.id == id }
-    val options = listOf("", "low", "medium", "high", "xhigh")
-    val labels = stringArrayResource(R.array.cx_efforts)
-    val display = model.ifBlank { active?.model.orEmpty() }.ifBlank { stringResource(R.string.cx_session_official) }
+    val modelId = model.ifBlank { active?.model.orEmpty() }
+    val options = active?.profiles?.get(modelId).cliEfforts()
+    val effort = (saved?.effort ?: globalEffort).takeIf { it in options }.orEmpty()
+    val base = stringArrayResource(R.array.cx_efforts)
+    val off = stringResource(R.string.common_close)
+    val minimal = stringResource(R.string.chat_reasoning_effort_minimal)
+    val labels = options.map {
+        when (it) {
+            "none" -> off
+            "minimal" -> minimal
+            "low" -> base[1]
+            "medium" -> base[2]
+            "high" -> base[3]
+            "xhigh" -> base[4]
+            else -> base.first()
+        }
+    }
+    val display = modelId.ifBlank { stringResource(R.string.cx_session_official) }
     val title = stringResource(R.string.settings_codex_effort)
     val strength = labels.getOrNull(options.indexOf(effort)) ?: effort
     var open by remember(sessionId, enabled) { mutableStateOf(false) }
@@ -77,7 +92,7 @@ internal fun ChatModelSwitch(
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
             DropdownMenu(expanded = thinking && enabled, onDismissRequest = { thinking = false },
                 modifier = Modifier.width(260.dp)) {
-                var level by remember(effort) { mutableIntStateOf(options.indexOf(effort).coerceAtLeast(0)) }
+                var level by remember(sessionId, id, modelId, options, effort) { mutableIntStateOf(options.indexOf(effort).coerceAtLeast(0)) }
                 Column(Modifier.padding(horizontal = Spacing.lg), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconToggleButton(checked = fast, onCheckedChange = { value ->
@@ -93,6 +108,7 @@ internal fun ChatModelSwitch(
                             Text(labels.first())
                         }
                     }
+                    if (options.size == 1) return@Column
                     Box(contentAlignment = Alignment.Center) {
                         val flow = rememberInfiniteTransition(label = "effort").animateFloat(
                             initialValue = -0.25f, targetValue = 1.25f,
@@ -110,8 +126,8 @@ internal fun ChatModelSwitch(
                                     startX = x - radius, endX = x + radius
                                 ))
                             })
-                        Slider(value = level.toFloat(), onValueChange = { level = it.roundToInt() },
-                            valueRange = 0f..4f, steps = 3,
+                        Slider(value = level.toFloat(), onValueChange = { level = it.roundToInt().coerceIn(options.indices) },
+                            valueRange = 0f..options.lastIndex.toFloat(), steps = options.size - 2,
                             colors = SliderDefaults.colors(activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent,
                                 thumbColor = MaterialTheme.colorScheme.onSurface),
                             onValueChangeFinished = { applySelection(SessionModel(id, model, options[level], fast)) })
@@ -127,6 +143,9 @@ internal fun ChatModelSwitch(
         }
     }
     if (open && enabled) ChatModelPicker(id, model,
-        onSelect = { provider, selected -> applySelection(SessionModel(provider, selected, effort, fast)) },
+        onSelect = { provider, selected ->
+            val nextEffort = if (provider == id && selected == modelId) effort else ""
+            applySelection(SessionModel(provider, selected, nextEffort, fast))
+        },
         onReset = { applySelection(null) }, onDismiss = { open = false })
 }

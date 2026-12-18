@@ -60,7 +60,6 @@ import com.aicode.feature.agent.presentation.notification.AgentApprovalNotificat
 import com.aicode.feature.agent.presentation.notification.AgentApprovalNotificationManager.ApprovalKind
 import com.aicode.feature.agent.presentation.notification.AgentLiveNotificationManager
 import com.aicode.feature.agent.presentation.component.toolRunningLabelRes
-import com.aicode.feature.settings.data.repository.AgentEngine
 import com.aicode.feature.settings.data.repository.AgentEngineSettingsRepository
 import com.aicode.feature.settings.data.repository.AgentSoundSettingsRepository
 import com.aicode.feature.plugin.runtime.PluginObservationEvents
@@ -1054,7 +1053,7 @@ class AgentRunManager @Inject constructor(
                     pluginTools = pluginTools,
                     sessionId = sessionId,
                     projectPath = cwd.ifBlank { null },
-                    cwd = cwd.ifBlank { null },
+                    cwd = if (cwd.isBlank()) null else "/root/workspace",
                     model = (selection?.model ?: agentEngineSettings.model()).ifBlank { null },
                     effort = (selection?.effort ?: agentEngineSettings.effort()).ifBlank { null },
                     providerOverride = selection.providerOverride,

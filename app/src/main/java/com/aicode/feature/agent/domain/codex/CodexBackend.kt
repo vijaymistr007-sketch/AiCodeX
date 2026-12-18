@@ -71,9 +71,11 @@ class CodexBackend(
 
     private suspend fun probe(projectPath: String?, force: Boolean): Detection {
         val result = runCatching {
-            engine.selectedProfile()
+            val profile = engine.selectedProfile()
+            val program = engine.prepareCodex(profile, force)
+            check(engine.selectedProfile() == profile) { "Container profile changed" }
             engine.runCommandSyncWithExit(
-                command = "'${engine.prepareCodex(force)}' --version",
+                command = "'$program' --version",
                 projectPath = projectPath,
                 timeoutMs = 30_000L
             )
@@ -115,7 +117,10 @@ class CodexBackend(
             val args = if (selection.first && launch == null) {
                 listOf("-c", "model_provider=\"openai\"")
             } else launch?.args.orEmpty()
-            val config = SessionConfig(projectPath, cwd, model ?: launch?.model, effort,
+            val modelId = model?.takeIf { it.isNotBlank() } ?: launch?.model
+            val options = launch?.profiles?.get(modelId.orEmpty()).cliEfforts()
+            val cliEffort = effort?.takeIf { it.isNotEmpty() && it in options }
+            val config = SessionConfig(projectPath, cwd, modelId, cliEffort,
                 approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection)
             session?.let {
                 if (sessionConfig == config && client?.runningIn(profile) == true) return@withLock it
@@ -130,7 +135,7 @@ class CodexBackend(
                 pluginTools = config.pluginTools
             )
             val s = CodexSession(created, cwd = cwd, model = config.model,
-                effort = effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode)
+                effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode)
             try {
                 s.start()
             } catch (e: Throwable) {

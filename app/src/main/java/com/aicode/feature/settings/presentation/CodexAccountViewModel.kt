@@ -152,7 +152,7 @@ class CodexAccountViewModel @Inject constructor(
 
     private suspend fun refreshInternal(install: Boolean = false) {
         observer?.cancel()
-        updateAccount(null, Probe.IDLE)
+        updateAccount(null, Probe.CHECKING)
         _detection.value = null
         val detection = if (install) codexBackend.install() else codexBackend.detect()
         _detection.value = detection
@@ -160,10 +160,10 @@ class CodexAccountViewModel @Inject constructor(
             if (detection.installed) R.string.codex_builtin_success else R.string.codex_builtin_error
         )
         if (detection.installed) {
-            _probe.value = Probe.CHECKING
             connect()
             refreshAccount()
         } else {
+            _probe.value = Probe.FAILED
             _login.value = null
         }
     }

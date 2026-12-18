@@ -400,7 +400,7 @@ class LspClient private constructor(
         val params = buildJsonObject {
             put("processId", JsonNull)
             put("clientInfo", buildJsonObject {
-                put("name", "AiCode")
+                put("name", "AiCodex")
                 put("version", "1")
             })
             put("rootUri", rootUri)

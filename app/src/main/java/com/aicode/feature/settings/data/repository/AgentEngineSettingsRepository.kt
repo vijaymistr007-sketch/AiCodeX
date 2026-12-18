@@ -18,36 +18,15 @@ private val Context.agentEngineDataStore by preferencesDataStore(
     corruptionHandler = preferencesCorruptionHandler
 )
 
-/** 聊天使用的 Agent 引擎。 */
-enum class AgentEngine(val id: String) {
-    /** AiCodeX 自带引擎（OpenAI / Anthropic / Gemini 协议）。 */
-    DSH("dsh"),
-
-    /** 外部 Codex CLI（`codex app-server`，JSON-RPC over stdio）。 */
-    CODEX("codex");
-
-    companion object {
-        fun fromId(id: String?): AgentEngine = entries.firstOrNull { it.id == id } ?: CODEX
-    }
-}
-
-/**
- * 持久化「Agent 引擎」选择。默认 [AgentEngine.CODEX]（只做 Codex 引擎）。
- */
 @Singleton
 class AgentEngineSettingsRepository @Inject constructor(
     @param:ApplicationContext private val context: Context
 ) {
     private companion object {
-        val ENGINE_KEY = stringPreferencesKey("agent_engine")
         val AUTO_APPROVE_KEY = booleanPreferencesKey("codex_auto_approve")
         val SHOW_REASONING = booleanPreferencesKey("show_reasoning_summary")
         val MODEL_KEY = stringPreferencesKey("codex_model")
         val EFFORT_KEY = stringPreferencesKey("codex_effort")
-    }
-
-    val engineFlow: Flow<AgentEngine> = context.agentEngineDataStore.data.map {
-        AgentEngine.fromId(it[ENGINE_KEY])
     }
 
     val showReasoning = context.agentEngineDataStore.data.map { it[SHOW_REASONING] ?: true }
@@ -55,12 +34,6 @@ class AgentEngineSettingsRepository @Inject constructor(
     suspend fun setShowReasoning(enabled: Boolean) {
         context.agentEngineDataStore.edit { it[SHOW_REASONING] = enabled }
     }
-
-    suspend fun setEngine(engine: AgentEngine) {
-        context.agentEngineDataStore.edit { it[ENGINE_KEY] = engine.id }
-    }
-
-    suspend fun current(): AgentEngine = engineFlow.first()
 
     /** Codex 审批是否自动放行（默认 true）。 */
     val autoApproveFlow: Flow<Boolean> = context.agentEngineDataStore.data.map {

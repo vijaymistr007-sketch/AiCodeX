@@ -341,8 +341,14 @@ class LinuxContainerEngine @Inject constructor(
     internal suspend fun selectedProfile(): ContainerProfile =
         containerSettingsRepository.activeProfileFlow.first().also { currentProfile = it }
 
-    internal suspend fun prepareCodex(force: Boolean = false): String =
-        BuiltinCodex.prepare(context.assets, containerInstaller, force)
+    internal suspend fun prepareCodex(profile: ContainerProfile, force: Boolean = false): String =
+        withContext(Dispatchers.IO) {
+            if (profile.isBuiltin && !containerInstaller.isInstalledFor(profile)) {
+                ensureInstalledFor(profile)
+            }
+            notReadyHintFor(profile)?.let { error(it) }
+            BuiltinCodex.prepare(context.assets, containerInstaller, force)
+        }
 
     override suspend fun runCommandSyncWithExit(
         command: String,

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -151,6 +152,9 @@ internal enum class SettingsSection(@param:StringRes val titleRes: Int) {
     Appearance(R.string.settings_theme_title),
     ThemePacks(R.string.appearance_pack_title),
     AgentEngine(R.string.cx_engine),
+    Mcp(R.string.settings_mcp),
+    Skills(R.string.settings_skills),
+    Subagents(R.string.settings_subagents),
     CodexPrompt(R.string.settings_codex_prompt),
     CodexSessions(R.string.settings_codex_sessions),
     CodexProvider(R.string.codex_provider_title),
@@ -191,7 +195,6 @@ private fun SettingsSection.depth(): Int = when (this) {
     SettingsSection.PluginStoreDetail,
     SettingsSection.PluginDevDetail,
     SettingsSection.ContainerDownloads,
-    SettingsSection.CodexPrompt,
     SettingsSection.CodexSessions,
     SettingsSection.CodexProvider,
     SettingsSection.CodexAccount,
@@ -439,8 +442,7 @@ fun SettingsScreen(
         SettingsSection.SessionDetail -> SettingsSection.SessionManagement
         SettingsSection.PluginPage -> if (expanded) null else SettingsSection.Menu
         SettingsSection.ContainerDownloads -> SettingsSection.Container
-        SettingsSection.CodexPrompt,
-        SettingsSection.CodexSessions,
+            SettingsSection.CodexSessions,
         SettingsSection.CodexProvider,
         SettingsSection.CodexAccount -> SettingsSection.AgentEngine
         else -> if (expanded) null else SettingsSection.Menu
@@ -689,6 +691,25 @@ fun SettingsScreen(
                 },
                 actions = {
                     when (current) {
+                        SettingsSection.Container -> {
+                            IconButton(onClick = { showContainerAnnouncement = true }) {
+                                Icon(FeatherIcons.Info, stringResource(R.string.container_announcement_title), Modifier.size(22.dp))
+                            }
+                            IconButton(onClick = { section = SettingsSection.ContainerDownloads }) {
+                                Icon(FeatherIcons.Download, stringResource(R.string.container_download_image), Modifier.size(22.dp))
+                            }
+                            IconButton(onClick = { showContainerAddSheet = true }) {
+                                Icon(FeatherIcons.Plus, stringResource(R.string.container_add_image))
+                            }
+                        }
+                        SettingsSection.ContainerDownloads -> {
+                            if (downloadedImages.isNotEmpty()) {
+                                SelectionToggleAction(selectionFor(SettingsSection.ContainerDownloads))
+                            }
+                            IconButton(onClick = { showImageSourceSheet = true }) {
+                                Icon(FeatherIcons.Globe, stringResource(R.string.container_download_current_source_title), Modifier.size(22.dp))
+                            }
+                        }
                         SettingsSection.ThemePacks -> {
                             IconButton(onClick = { showResetAppearance = true }, enabled = !appearanceBusy) {
                                 Icon(
@@ -797,9 +818,9 @@ fun SettingsScreen(
                 SettingsSection.AgentEngine -> AgentEngineSection(
                     onOpenAccount = { section = SettingsSection.CodexAccount },
                     onOpenProviders = { section = SettingsSection.CodexProvider },
-                    onOpenPrompt = { section = SettingsSection.CodexPrompt },
                     onOpenSessions = { section = SettingsSection.CodexSessions }
                 )
+                SettingsSection.Mcp, SettingsSection.Skills, SettingsSection.Subagents -> CodexExtensionsSection(current)
                 SettingsSection.CodexPrompt -> CodexPromptSection()
                 SettingsSection.CodexSessions -> CodexSessionsSection()
                 SettingsSection.CodexProvider -> CodexProviderSection()
@@ -1065,6 +1086,50 @@ fun SettingsScreen(
             onSelect = { viewModel.setLanguage(it) },
             onDismiss = { showLanguageSheet = false }
         )
+    }
+
+    if (showContainerAnnouncement) {
+        val dismiss = {
+            showContainerAnnouncement = false
+            viewModel.markContainerAnnouncementShown()
+        }
+        Dialog(onDismissRequest = dismiss) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.72f)
+            ) {
+                Column(Modifier.fillMaxHeight().padding(20.dp)) {
+                    Text(
+                        text = stringResource(R.string.container_announcement_title),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState())
+                            .padding(top = 8.dp, bottom = Spacing.lg)
+                    ) {
+                        MarkdownContent(
+                            text = containerAnnouncementText,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth(),
+                            loading = {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        )
+                    }
+                    Button(
+                        onClick = dismiss,
+                        modifier = Modifier.fillMaxWidth().height(44.dp).padding(top = 4.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(stringResource(R.string.container_announcement_got_it))
+                    }
+                }
+            }
+        }
     }
 
     if (showImageSourceSheet) {

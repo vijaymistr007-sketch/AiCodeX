@@ -28,9 +28,19 @@ class CodexPromptViewModel @Inject constructor(
     private val _saved = MutableStateFlow(false)
     val saved: StateFlow<Boolean> = _saved.asStateFlow()
 
-    init {
+    val failed = MutableStateFlow(false)
+    val ready = MutableStateFlow(false)
+
+    init { load() }
+
+    fun load() {
+        _loading.value = true
         viewModelScope.launch {
-            _text.value = repository.read()
+            runCatching { repository.read() }.onSuccess {
+                _text.value = it
+                ready.value = true
+                failed.value = false
+            }.onFailure { failed.value = true }
             _loading.value = false
         }
     }
@@ -43,7 +53,8 @@ class CodexPromptViewModel @Inject constructor(
     fun save() {
         viewModelScope.launch {
             _saving.value = true
-            _saved.value = repository.write(_text.value)
+            _saved.value = runCatching { repository.save(_text.value) }.isSuccess
+            failed.value = !_saved.value
             _saving.value = false
         }
     }

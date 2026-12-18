@@ -108,6 +108,21 @@ fun codexAssets(abi: String, suffix: String, solo: String): Provider<Directory> 
     return prepare.flatMap { assetsDir }
 }
 
+fun baseImage(arch: String, platform: String): Provider<Directory> {
+    val assets = layout.buildDirectory.dir("generated/base/$arch/assets")
+    val source = file("src/_${arch}Assets/container/$arch/alpine-rootfs.bin")
+    val script = rootProject.file("scripts/prepare-base.sh")
+    val prepare = tasks.register<Exec>("prepareBase${arch.replaceFirstChar { it.uppercase() }}") {
+        inputs.files(source, script)
+        inputs.property("platform", platform)
+        outputs.dir(assets)
+        commandLine("bash", script, platform, source, assets.get().file("container/$arch/alpine-rootfs.bin").asFile)
+    }
+    return prepare.flatMap { assets }
+}
+
+val armBase = baseImage("arm", "arm64")
+val x86Base = baseImage("x86", "amd64")
 val armCodex = codexAssets("arm64-v8a", "Arm64", "Armsolo")
 val x86Codex = codexAssets("x86_64", "X86_64", "X86solo")
 
@@ -131,7 +146,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.aicode"
+        applicationId = "com.aicodex"
         minSdk = 26
         // 仍锁 targetSdk 28，但阻塞项已不是 PRoot：proot 全套改由 jniLibs 装到 nativeLibraryDir
         // （见 sourceSets 与 packaging.jniLibs 注释），W^X 不再挡容器启动。升级前待解决：
@@ -188,10 +203,9 @@ android {
         getByName("universal") { assets.srcDirs(armCodex, x86Codex) }
         getByName("armsolo") { assets.srcDir(armCodex) }
         getByName("x86solo") { assets.srcDir(x86Codex) }
-        getByName("universal") { assets.srcDir("src/_armAssets") }
-        getByName("universal") { assets.srcDir("src/_x86Assets") }
-        getByName("armsolo") { assets.srcDir("src/_armAssets") }
-        getByName("x86solo") { assets.srcDir("src/_x86Assets") }
+        getByName("universal") { assets.srcDirs(armBase, x86Base) }
+        getByName("armsolo") { assets.srcDir(armBase) }
+        getByName("x86solo") { assets.srcDir(x86Base) }
         getByName("universal") { jniLibs.srcDirs("src/_armJniLibs", "src/_x86JniLibs") }
         getByName("armsolo") { jniLibs.srcDir("src/_armJniLibs") }
         getByName("x86solo") { jniLibs.srcDir("src/_x86JniLibs") }
@@ -200,9 +214,9 @@ android {
     }
 
     buildTypes {
-        // debug 加包名后缀 .debug → applicationId 变 com.aicode.debug，与 release（com.aicode）
+        // debug 加包名后缀 .debug → applicationId 变 com.aicodex.debug，与 release（com.aicodex）
         // 可同机共存、互不覆盖。IDE 跑 debug 不再因签名不同卸载已装的正式版。
-        // 注意：因 applicationId 不同，debug 变体私有目录为 /data/data/com.aicode.debug/，
+        // 注意：因 applicationId 不同，debug 变体私有目录为 /data/data/com.aicodex.debug/，
         // release 已解压的容器 rootfs 与工作区项目在 debug 下不可见（需重新解压/clone），属预期隔离行为。
         debug {
             applicationIdSuffix = ".debug"
@@ -222,7 +236,7 @@ android {
             }
         }
         // beta 测试版：继承 release 的全部配置（签名/R8/资源压缩/proguard），仅包名后缀 .beta
-        // → applicationId 变 com.aicode.beta，可与正式版同机共存、互不覆盖。
+        // → applicationId 变 com.aicodex.beta，可与正式版同机共存、互不覆盖。
         // 由 .github/workflows/beta.yml 在 push main 时构建并上传 Artifacts，供测机验证。
         create("beta") {
             initWith(getByName("release"))

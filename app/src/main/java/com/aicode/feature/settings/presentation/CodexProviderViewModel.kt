@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aicode.R
+import com.aicode.feature.agent.domain.codex.CodexModelProfile
 import com.aicode.feature.agent.domain.codex.CodexProvider
 import com.aicode.feature.agent.domain.codex.CodexProviderQuery
 import com.aicode.feature.agent.domain.codex.CodexProviderStore
@@ -52,10 +53,34 @@ class CodexProviderViewModel @Inject constructor(
         streamIdleSeconds: Int?,
         headers: Map<String, String>? = null,
         onSuccess: () -> Unit = {}
+    ) = saveProvider(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers, null, onSuccess)
+
+    fun save(
+        id: String?,
+        name: String,
+        baseUrl: String,
+        model: String,
+        apiKey: String,
+        streamIdleSeconds: Int?,
+        headers: Map<String, String>? = null,
+        profiles: Map<String, CodexModelProfile>,
+        onSaved: () -> Unit = {}
+    ) = saveProvider(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers, profiles, onSaved)
+
+    private fun saveProvider(
+        id: String?,
+        name: String,
+        baseUrl: String,
+        model: String,
+        apiKey: String,
+        streamIdleSeconds: Int?,
+        headers: Map<String, String>?,
+        profiles: Map<String, CodexModelProfile>?,
+        onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
             _busy.value = true
-            runCatching { store.save(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers) }
+            runCatching { store.save(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers, profiles) }
                 .onSuccess {
                     _message.value = context.getString(R.string.codex_provider_saved)
                     onSuccess()
