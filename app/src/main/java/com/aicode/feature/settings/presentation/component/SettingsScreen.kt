@@ -435,6 +435,10 @@ internal fun SettingsScreen(
     // 返回键与顶栏返回箭头共用这一份判定，不再各写一套（之前两处不一致，镜像下载页返回会直接跳回菜单）。
     val parentSection: SettingsSection? = when (section) {
         SettingsSection.Menu -> null
+        SettingsSection.Mcp,
+        SettingsSection.Skills,
+        SettingsSection.Subagents,
+        SettingsSection.Plugins -> if (expanded || section == initialSection) null else SettingsSection.Menu
         SettingsSection.Log -> logReturnSection.takeUnless { expanded && it == SettingsSection.Menu }
         SettingsSection.ThemePacks -> SettingsSection.Appearance
         SettingsSection.PluginDetail -> SettingsSection.Plugins
@@ -445,7 +449,7 @@ internal fun SettingsScreen(
         SettingsSection.ContainerDownloads -> SettingsSection.Container
             SettingsSection.CodexSessions,
         SettingsSection.CodexProvider,
-        SettingsSection.CodexAccount -> SettingsSection.AgentEngine
+        SettingsSection.CodexAccount -> if (section == initialSection) null else SettingsSection.AgentEngine
         else -> if (expanded) null else SettingsSection.Menu
     }
 

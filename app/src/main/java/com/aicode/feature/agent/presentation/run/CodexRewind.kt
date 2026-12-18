@@ -5,6 +5,8 @@ import com.aicode.feature.workspace.domain.FileAccessProvider
 import com.aicode.feature.workspace.domain.LocalFileAccess
 import com.aicode.feature.workspace.domain.sha256Fingerprint
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -46,6 +48,32 @@ internal fun expectedUpdate(before: String, diff: String): String? {
     return (lines.take(index) + new + lines.drop(index + old.size)).joinToString("\n", postfix = "\n")
 }
 
+private const val CODEX_ROOT = "/root/workspace"
+
+internal fun rewindTarget(root: String, name: String): File {
+    val relative = name.removePrefix("$CODEX_ROOT/").removePrefix("./")
+    require(relative.trim() == relative && relative.split('/').none { it.isEmpty() || it == ".." || it == "." })
+    val base = File(root).canonicalFile
+    require(base.parentFile != null && base.isDirectory)
+    val file = File(base, relative)
+    require(file.canonicalFile == file && file.isFile)
+    return file
+}
+
+internal fun restoreOriginal(target: File, bytes: ByteArray, expected: String, validate: () -> Unit): Boolean {
+    val temp = File.createTempFile(".rewind-", ".tmp", requireNotNull(target.parentFile))
+    try {
+        temp.outputStream().use { it.write(bytes); it.fd.sync() }
+        if (!temp.readBytes().contentEquals(bytes)) return false
+        validate()
+        if (sha256Fingerprint(target.readBytes()) != expected) return false
+        Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE)
+        return target.readBytes().contentEquals(bytes)
+    } finally {
+        temp.delete()
+    }
+}
+
 internal class CodexRewind(val messageId: String, private val root: String) {
     private var started: JsonObject? = null
     private var invalid = false
@@ -56,9 +84,10 @@ internal class CodexRewind(val messageId: String, private val root: String) {
 
     private fun local(files: FileAccessProvider): LocalFileAccess {
         val access = files.backendFor(path) as LocalFileAccess
-        val base = access.resolvePath(root).trimEnd('/')
-        val current = access.resolvePath(path)
-        check(base.isNotEmpty() && current.startsWith("$base/"))
+        // root 是宿主目录，只有 Codex 返回的路径需要经过容器映射。
+        val current = rewindTarget(root, path).path
+        check(File(access.resolvePath(CODEX_ROOT)).canonicalFile == File(root).canonicalFile)
+        check(File(access.resolvePath(path)).canonicalPath == current)
         check(resolved == null || resolved == current)
         resolved = current
         check(access.resolvePath(path, false) == access.resolvePath(path) && access.isFile(path))
@@ -81,7 +110,7 @@ internal class CodexRewind(val messageId: String, private val root: String) {
                 check(!completed && started == null && root.startsWith('/'))
                 started = item
                 val name = requireNotNull(change.text("path"))
-                path = if (name.startsWith('/')) name else File(root, name).path
+                path = if (name.startsWith('/')) name else "$CODEX_ROOT/$name"
                 val access = local(files)
                 val bytes = access.readBytes(path, 512 * 1024L)
                 val after = requireNotNull(expectedUpdate(bytes.decodeToString(throwOnInvalidSequence = true), requireNotNull(change.text("diff"))))
@@ -107,10 +136,9 @@ internal class CodexRewind(val messageId: String, private val root: String) {
         if (!ready() || workspace != root) return false
         val bytes = original ?: return false
         return try {
-            val access = local(files)
-            if (access.fingerprint(path) != expected) return false
-            access.writeBytes(path, bytes)
-            access.fingerprint(path) == sha256Fingerprint(bytes)
+            local(files)
+            val target = File(requireNotNull(resolved))
+            restoreOriginal(target, bytes, requireNotNull(expected)) { local(files) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

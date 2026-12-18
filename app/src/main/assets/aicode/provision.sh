@@ -11,7 +11,7 @@
 # 注意：apk 源分支 v3.21 需与 assets 内 alpine-rootfs 的 Alpine 分支一致（见 ContainerInstaller.ROOTFS_ASSET_VERSION）。
 # 不用 ContainerInstaller.INSTALL_VERSION 对照：那是「是否需要重装」的标记，刻意与 assets 的 Alpine 版本解耦。
 
-PROVISION_VERSION="provision-script-v9"
+PROVISION_VERSION="provision-script-v10"
 PROVISION_SKIPPED="provision-script-skipped"
 MARKER="/.provisioned"
 
@@ -147,6 +147,14 @@ if [ -f "$MARKER" ]; then
     state=$(cat "$MARKER" 2>/dev/null)
     if [ "$state" = "$PROVISION_VERSION" ]; then plog "标记已是 $PROVISION_VERSION，跳过菜单"; exit 0; fi
     if [ "$state" = "$PROVISION_SKIPPED" ]; then plog "用户曾选择手动安装，跳过菜单"; exit 0; fi
+fi
+
+if command -v git >/dev/null 2>&1 && command -v rg >/dev/null 2>&1 &&
+   command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1 &&
+   command -v npm >/dev/null 2>&1 && command -v bwrap >/dev/null 2>&1; then
+    printf '%s\n' "$PROVISION_VERSION" > "$MARKER"
+    plog "检测到镜像已内置完整基础环境，跳过初始化菜单"
+    exit 0
 fi
 
 plog "显示初始化菜单：PMGR=${PMGR:-未识别}"

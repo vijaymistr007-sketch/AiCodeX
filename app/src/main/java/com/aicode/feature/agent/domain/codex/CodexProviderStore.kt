@@ -20,6 +20,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal const val ENV_KEY = "AICODE_CODEX_API_KEY"
+
+internal fun needsCodexMetadataFilter(baseUrl: String): Boolean {
+    val uri = URI(baseUrl)
+    val host = requireNotNull(uri.host).lowercase().removeSuffix(".")
+    return !(uri.scheme.equals("https", true) && uri.rawUserInfo == null &&
+        uri.port in setOf(-1, 443) && (host == "api.openai.com" ||
+        (host in setOf("chatgpt.com", "chat.openai.com") &&
+            uri.normalize().path.trimEnd('/') == "/backend-api/codex")))
+}
+
 data class CodexKeyInfo(val id: String, val label: String, val active: Boolean)
 
 data class CodexProvider(
@@ -262,6 +273,9 @@ class CodexProviderStore internal constructor(
             val provider = entry.provider
             val prefix = "model_providers.$id"
             val env = mutableMapOf(ENV_KEY to entry.current().value)
+            if (needsCodexMetadataFilter(provider.baseUrl)) {
+                env["AICODE_CODEX_FILTER_BASE"] = provider.baseUrl
+            }
             val mappings = validateHeaders(entry.headers.orEmpty()).entries.mapIndexed { index, (name, value) ->
                 val variable = "AICODE_CODEX_HEADER_$index"
                 env[variable] = value
@@ -309,7 +323,6 @@ class CodexProviderStore internal constructor(
     }
 
     private companion object {
-        const val ENV_KEY = "AICODE_CODEX_API_KEY"
         const val FILE_NAME = "codex_providers.enc"
         val HEADER_NAME = Regex("[A-Za-z0-9!#$%&'*+.^_`|~-]+")
         val RESERVED_HEADERS = setOf(

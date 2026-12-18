@@ -1135,12 +1135,15 @@
 
     <!-- Checkpoint & Rewind -->
     <string name="checkpoint_rewind_title">检查点与撤销</string>
-    <string name="checkpoint_restore_blocked">无法安全恢复代码，已保留对话。请检查快照和文件改动。</string>
+    <string name="checkpoint_restore_blocked">未能恢复代码，已保留对话。请确认仍在原工作区，且文件未被再次修改。没有可用的单文件快照时，请通过版本历史手动恢复。</string>
     <string name="checkpoint_target_prompt">目标消息：%1$s</string>
     <string name="checkpoint_restore_code_and_conversation">恢复代码与对话</string>
     <string name="checkpoint_restore_code_and_conversation_desc">将代码与对话均回滚至此检查点之前</string>
     <string name="checkpoint_restore_conversation">仅恢复对话</string>
-    <string name="checkpoint_restore_conversation_desc">保持当前代码，将对话截断回滚至此点</string>
+    <string name="checkpoint_restore_conversation_desc">保留文件，移除目标消息及之后的对话，将原问题放回输入框</string>
+    <string name="checkpoint_no_changes">从这条消息起，未记录到代码变更。</string>
+    <string name="checkpoint_no_snapshot">此检查点没有可用的代码快照。如需恢复文件，请查看版本历史。</string>
+    <string name="checkpoint_unavailable">当前无法安全撤销，已保留对话。请等待任务结束后重新选择检查点。</string>
     <string name="checkpoint_restore_code">仅恢复代码</string>
     <string name="checkpoint_restore_code_desc">恢复代码至此点之前的快照，保持对话历史</string>
     <string name="checkpoint_skipped_single">已跳过 1 个文件：它在快照之后被其他会话或你改过，未回滚以保留这些改动\n%1$s</string>

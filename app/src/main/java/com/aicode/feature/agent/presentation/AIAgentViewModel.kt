@@ -2828,9 +2828,13 @@ class AIAgentViewModel @Inject constructor(
 
     }
 
-    // Checkpoint Rewind 选中的目标消息 id
-    private val _targetRewindMessageId = MutableStateFlow<String?>(null)
-    val targetRewindMessageId: StateFlow<String?> = _targetRewindMessageId.asStateFlow()
+    private val _rewindMenu = MutableStateFlow<RewindMenu?>(null)
+    internal val rewindMenu = _rewindMenu.asStateFlow()
+
+    private suspend fun readRewindMenu(sessionId: String, messageId: String): RewindMenu? {
+        val history = agentMessageDao.getMessagesBySessionOnce(sessionId)
+        return buildRewindMenu(sessionId, messageId, history, agentRunManager.hasSnapshot(sessionId, messageId))
+    }
 
     /**
      * 最近一次「回滚代码」因文件已被其他会话/用户改过而跳过的文件清单（逻辑路径）。
@@ -2845,12 +2849,19 @@ class AIAgentViewModel @Inject constructor(
         _rewindConflicts.value = emptyList()
     }
 
-    fun openRewindMenu(messageId: String) {
-        _targetRewindMessageId.value = messageId
+    fun openRewindMenu(messageId: String) = viewModelScope.launch {
+        val sessionId = _currentSessionId.value ?: return@launch
+        val menu = readRewindMenu(sessionId, messageId)
+        if (_currentSessionId.value != sessionId || _activeExternalSession.value != null) return@launch
+        if (menu == null) rewindUnavailable() else _rewindMenu.value = menu
     }
 
+    private fun rewindUnavailable() = android.widget.Toast.makeText(
+        context, R.string.checkpoint_unavailable, android.widget.Toast.LENGTH_LONG
+    ).show()
+
     fun dismissRewindMenu() {
-        _targetRewindMessageId.value = null
+        _rewindMenu.value = null
     }
 
     fun executeRewindOption(
@@ -2858,10 +2869,15 @@ class AIAgentViewModel @Inject constructor(
         option: RewindOption,
         onFillPrompt: (String, List<AgentAttachment>) -> Unit
     ) = viewModelScope.launch {
-        val sessionId = _currentSessionId.value ?: return@launch
+        val menu = _rewindMenu.value ?: return@launch
         dismissRewindMenu()
-
-        if (_activeExternalSession.value != null) return@launch
+        val sessionId = menu.sessionId
+        if (menu.messageId != messageId || _currentSessionId.value != sessionId ||
+            _activeExternalSession.value != null || !menu.code.allows(option) ||
+            agentRunManager.isSessionRunning(sessionId) || !agentRunManager.queuedRequests.value[sessionId].isNullOrEmpty()) {
+            rewindUnavailable()
+            return@launch
+        }
         fun blocked() = android.widget.Toast.makeText(
             context, R.string.checkpoint_restore_blocked, android.widget.Toast.LENGTH_LONG
         ).show()
@@ -2872,6 +2888,7 @@ class AIAgentViewModel @Inject constructor(
         }
         var restored = false
         agentRunManager.withSessionRewind(sessionId) {
+            if (readRewindMenu(sessionId, messageId) != menu) return@withSessionRewind
             val target = agentMessageDao.getMessageById(messageId) ?: return@withSessionRewind
             if (target.sessionId != sessionId || target.role != MessageRole.USER.name ||
                 target.isCompactionMarker || target.isContextSummary || _currentSessionId.value != sessionId ||
@@ -2879,12 +2896,15 @@ class AIAgentViewModel @Inject constructor(
 
             restored = runRewind(option, { agentRunManager.restoreSnapshot(sessionId, messageId) }) {
                 messagePersistenceUseCase.rewindConversation(sessionId, target.timestamp)
+                agentRunManager.forgetCodexSession(sessionId)
                 if (_currentSessionId.value == sessionId && _activeExternalSession.value == null) {
                     onFillPrompt(target.content, target.toUIMessage().attachments)
                 }
             }
         }
-        if (needsFiles && !restored) blocked()
+        if (!restored) {
+            if (needsFiles) blocked() else rewindUnavailable()
+        }
     }
 
     /** 重命名会话标题。仅更新 title，不改 updatedAt，列表顺序保持不变。 */

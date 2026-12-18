@@ -1,11 +1,39 @@
 package com.aicode.feature.agent.presentation.run
 
 import com.aicode.feature.agent.presentation.component.RewindOption.*
+import com.aicode.feature.workspace.domain.sha256Fingerprint
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.Assert.*
 import org.junit.Test
 
 class CodexRewindTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun mapsContainerPathsAndRejectsDirectoriesAndEscapes() {
+        val root = folder.root.path
+        val file = folder.newFile("a").canonicalFile
+        folder.newFolder("dir")
+        assertEquals(file, rewindTarget(root, "/root/workspace/a"))
+        assertEquals(file, rewindTarget(root, "./a"))
+        for (bad in listOf("dir", "dir/../a", "/root/workspace2/a", "../a")) {
+            assertThrows(IllegalArgumentException::class.java) { rewindTarget(root, bad) }
+        }
+    }
+
+    @Test fun verifiesDigestAfterStaging() {
+        val file = folder.newFile("a").apply { writeText("new") }
+        val expected = sha256Fingerprint(file.readBytes())
+        val original = "old".encodeToByteArray()
+        assertFalse(restoreOriginal(file, original, expected) { file.writeText("mine") })
+        assertEquals("mine", file.readText())
+        file.writeText("new")
+        assertTrue(restoreOriginal(file, original, expected) {})
+        assertEquals("old", file.readText())
+        assertEquals(1, folder.root.list()?.size)
+    }
+
     @Test fun failedRestoreNeverTruncates() = runBlocking {
         for (mode in listOf(RESTORE_CODE, RESTORE_CODE_AND_CONVERSATION)) {
             assertFalse(runRewind(mode, { false }) { error("unexpected truncate") })

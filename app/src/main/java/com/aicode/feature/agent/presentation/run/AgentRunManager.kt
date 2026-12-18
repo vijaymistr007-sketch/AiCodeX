@@ -78,7 +78,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -193,6 +194,11 @@ class AgentRunManager @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val rewindSnapshots = java.util.concurrent.ConcurrentHashMap<String, CodexRewind>()
 
+    internal suspend fun forgetCodexSession(sessionId: String) {
+        rewindSnapshots.remove(sessionId)
+        codexBackend.forgetSession(sessionId)
+    }
+
     internal fun hasSnapshot(sessionId: String, messageId: String) =
         rewindSnapshots[sessionId]?.messageId == messageId
 
@@ -223,7 +229,7 @@ class AgentRunManager @Inject constructor(
 
     // 准入和登记共用 sessionJobs 锁，回滚持有占用直到旧任务退出并提交截断。
     private fun isSessionBusy(sessionId: String): Boolean =
-        sessionJobs[sessionId]?.isCompleted == false || sessionId in _runningCommandSessions.value ||
+        sessionJobs.containsKey(sessionId) || sessionId in _runningCommandSessions.value ||
             sessionId in rewindingSessions.value
 
     private fun trackLocalJob(sessionId: String, job: Job) {
@@ -788,8 +794,6 @@ class AgentRunManager @Inject constructor(
     /** /compress：手动压缩当前会话上下文；结束后续跑队列。 */
     fun stopAgentSession(sessionId: String) {
         if (sessionId in rewindingSessions.value) return
-        // Codex 引擎：先让 app-server 中断当前 turn，再走通用的 job 取消收尾。
-        scope.launch { codexBackend.interrupt() }
         val job = sessionJobs[sessionId] ?: return
         if (!job.isActive) return
         val isExternal = sessionId in externalSessionIds
@@ -839,9 +843,6 @@ class AgentRunManager @Inject constructor(
                     sessionId, stoppedAssistant.messageId, stoppedAssistant.content, stoppedAssistant.reasoning
                 )
             }
-            setCompacting(sessionId, false)
-            setRetryState(sessionId, null)
-            processNextInQueue(sessionId)
         }
         synchronized(sessionJobs) {
             if (sessionId in rewindingSessions.value || sessionJobs[sessionId] !== job) {
@@ -851,7 +852,6 @@ class AgentRunManager @Inject constructor(
             if (settlement != null) trackLocalJob(sessionId, settlement)
             // 先登记「取消中」再取消 job：job 结束回调里会把它清掉，顺序反了会漏掉这段真空期。
             _cancellingSessions.update { it + sessionId }
-            job.cancel()
             setAgentState(sessionId, AgentUIState.Idle)
             _runningTools.update { it - sessionId }
             setPreparingTool(sessionId, null)
@@ -859,6 +859,7 @@ class AgentRunManager @Inject constructor(
             setRetryState(sessionId, null)
             setKeySwitchState(sessionId, null)
             settlement?.start()
+            job.cancel()
         }
     }
 
@@ -1041,7 +1042,16 @@ class AgentRunManager @Inject constructor(
                     emptyList()
                 }
                 val selection = sessionModels.read(sessionId)
+                val recent = agentMessageDao.getMessagesPageDescending(sessionId, null, null, 40)
+                    .filter { it.id != userMsgId && !it.isError && !it.isContextExcluded && !it.isCompacted &&
+                        (it.role == MessageRole.USER.name || it.role == MessageRole.ASSISTANT.name) && it.content.isNotBlank() }
+                    .let { rows ->
+                        if (!persistUserMessage && rows.firstOrNull()?.let {
+                                it.role == MessageRole.USER.name && it.content == request
+                            } == true) rows.drop(1) else rows
+                    }.take(12).asReversed()
                 val codex = codexBackend.open(
+                    historyFallback = recent.joinToString("\n") { "${it.role}: ${it.content.take(2000)}" }.ifBlank { null },
                     baseInstructions = context.getSharedPreferences("codex_prompts", Context.MODE_PRIVATE)
                         .getString("baseInstructions", null),
                     pluginTools = pluginTools,
@@ -1169,8 +1179,12 @@ class AgentRunManager @Inject constructor(
                     }
                 }
 
+                val lastProgress = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+                val waitingForTool = java.util.concurrent.atomic.AtomicBoolean(false)
                 val collector = launch(start = CoroutineStart.UNDISPATCHED) {
-                    codex.events().collect { ev ->
+                    collectCodexEvents(codex.events(), done) { ev ->
+                        lastProgress.set(System.nanoTime())
+                        waitingForTool.set(ev is CodexEvent.ApprovalRequested || ev is CodexEvent.BrowserCall || ev is CodexEvent.PluginCall)
                         when (ev) {
                             is CodexEvent.AgentMessageDelta -> {
                                 agentMessageDeltaItems.add(ev.itemId)
@@ -1328,6 +1342,8 @@ class AgentRunManager @Inject constructor(
                             }
                             else -> Unit
                         }
+                        waitingForTool.set(activeTools.isNotEmpty())
+                        lastProgress.set(System.nanoTime())
                     }
                 }
                 val startedAt = System.currentTimeMillis()
@@ -1335,14 +1351,22 @@ class AgentRunManager @Inject constructor(
                 try {
                     val turnId = codex.startTurn(request, fast = selection?.fast == true, images = inputImages.mapNotNull { it.path.takeIf { p -> p.isNotBlank() } })
                     expectedTurn.complete(turnId)
-                    val end = withTimeoutOrNull(30 * 60 * 1000L) { done.await() }
+                    val end = withTimeoutOrNull(30 * 60 * 1000L) {
+                        while (!done.isCompleted) {
+                            withTimeoutOrNull(15_000L) { done.join() }
+                            if (!done.isCompleted && !waitingForTool.get() &&
+                                System.nanoTime() - lastProgress.get() >= 180_000_000_000L
+                            ) break
+                        }
+                        if (done.isCompleted) done.await() else null
+                    }
                     when {
                         end is CodexEvent.TurnFailed -> {
                             if (end.interrupted) usageStatus = "cancelled"
                             setAgentState(sessionId, AgentUIState.Error(end.message))
                         }
                         end == null -> {
-                            setAgentState(sessionId, AgentUIState.Error("Codex 轮次超时"))
+                            setAgentState(sessionId, AgentUIState.Error("Codex 长时间无响应或已达到任务时限，已停止等待。请检查网络及供应商状态后继续。"))
                         }
                         else -> {
                             if (end is CodexEvent.TurnCompleted && end.status == "completed" && snapshot.ready()) {
@@ -1387,12 +1411,17 @@ class AgentRunManager @Inject constructor(
                     throw e
                 } finally {
                     withContext(NonCancellable) {
-                        collector.cancelAndJoin()
+                        collector.cancel()
+                        if (expectedTurn.isCompleted && !done.isCompleted) {
+                            withTimeoutOrNull(2_000L) { codex.interrupt() }
+                        }
+                        collector.join()
                         if (expectedTurn.isCompleted) {
                             recordCodexUsage(sessionId, codex, expectedTurn.await(), usageStatus, startedAt)
                         }
-                        clearStreamingAssistant(sessionId, keepSettled = true)
-                        finalizeActiveTools()
+                        if (usageStatus != "cancelled" || sessionId !in _cancellingSessions.value) {
+                            finalizeActiveTools()
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -1410,8 +1439,17 @@ class AgentRunManager @Inject constructor(
             sessionJobs[sessionId] = job
             trackLocalJob(sessionId, job)
             job.invokeOnCompletion {
-                val removed = sessionJobs.remove(sessionId, job)
-                if (removed) processNextInQueue(sessionId)
+                finishCodexRun(sessionJobs, _cancellingSessions, sessionId, job) {
+                    if (job.isCancelled) setAgentState(sessionId, AgentUIState.Idle)
+                    clearStreamingAssistant(sessionId, keepSettled = true)
+                    _runningTools.update { it - sessionId }
+                    setPreparingTool(sessionId, null)
+                    setCompacting(sessionId, false)
+                    setRetryState(sessionId, null)
+                    setRequestQueueState(sessionId, null)
+                    setKeySwitchState(sessionId, null)
+                    processNextInQueue(sessionId)
+                }
             }
             job.start()
         }
@@ -1456,5 +1494,42 @@ class AgentRunManager @Inject constructor(
         const val KEEPALIVE_TIMEOUT_MS = 60 * 60 * 1000L
         const val WAKE_LOCK_RENEW_MARGIN_MS = 10 * 60 * 1000L
         val TASK_NOTIFICATION_TITLE_REGEX = Regex("<title>([^<]+)</title>")
+    }
+}
+
+internal fun finishCodexRun(
+    jobs: ConcurrentHashMap<String, Job>,
+    cancelling: MutableStateFlow<Set<String>>,
+    sessionId: String,
+    owner: Job,
+    cleanup: () -> Unit
+) = synchronized(jobs) {
+    if (jobs.remove(sessionId, owner)) {
+        cancelling.update { it - sessionId }
+        cleanup()
+    }
+}
+
+internal suspend fun collectCodexEvents(
+    events: Flow<CodexEvent>,
+    done: CompletableDeferred<CodexEvent>,
+    handle: suspend (CodexEvent) -> Unit
+) = coroutineScope {
+    // 审批和工具可能长期挂起，传输断开必须能独立唤醒轮次等待者。
+    val queue = Channel<CodexEvent>(256)
+    val consumer = launch { for (event in queue) handle(event) }
+    try {
+        events.collect { event ->
+            if (event is CodexEvent.TurnFailed && event.threadId.isEmpty() && event.turnId.isEmpty()) {
+                done.complete(event)
+            } else {
+                if (withTimeoutOrNull(2_000L) { queue.send(event) } == null) {
+                    throw IllegalStateException("Codex 事件处理超时")
+                }
+            }
+        }
+    } finally {
+        queue.cancel()
+        consumer.cancel()
     }
 }

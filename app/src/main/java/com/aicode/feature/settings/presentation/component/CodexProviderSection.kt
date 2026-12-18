@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import com.aicode.core.theme.Radius
+import com.aicode.feature.settings.presentation.CodexCatalog
 import com.aicode.feature.settings.presentation.codexModelId
 import com.aicode.feature.settings.presentation.filterCodexModels
 import androidx.compose.runtime.key
@@ -194,7 +195,7 @@ fun CodexProviderSection(
         CodexProviderEditor(
             provider = currentEditing,
             busy = busy,
-            models = models,
+            catalog = models,
             querying = querying,
             queryError = queryError,
             elapsedMs = viewModel.elapsedMs.collectAsStateWithLifecycle().value,
@@ -256,7 +257,7 @@ fun CodexProviderSection(
 private fun CodexProviderEditor(
     provider: CodexProvider?,
     busy: Boolean,
-    models: List<String>,
+    catalog: CodexCatalog?,
     querying: Boolean,
     queryError: String?,
     elapsedMs: Long?,
@@ -285,6 +286,8 @@ private fun CodexProviderEditor(
     var timeout by remember(provider?.id) { mutableStateOf(provider?.streamIdleSeconds?.toString().orEmpty()) }
     val seconds = timeout.trim().toIntOrNull()
     val badTimeout = timeout.isNotBlank() && (seconds == null || seconds <= 0)
+    val entries = catalog?.forProvider(provider?.id, baseUrl).orEmpty()
+    val models = remember(entries) { entries.keys.toList() }
     var search by remember(provider?.id, models) { mutableStateOf("") }
     var modelTab by remember { mutableStateOf(false) }
     var attempted by remember { mutableStateOf(false) }
@@ -438,7 +441,8 @@ private fun CodexProviderEditor(
             if (showModelEditor) {
                 CodexModelEditor(
                     model = model.trim(),
-                    initial = profiles[model.trim()],
+                    saved = profiles,
+                    entries = entries,
                     onDismiss = { showModelEditor = false },
                     onApply = { modelId, profile ->
                         model = modelId

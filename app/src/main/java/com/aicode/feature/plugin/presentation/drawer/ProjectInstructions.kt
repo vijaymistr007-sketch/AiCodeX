@@ -14,6 +14,7 @@ import com.aicode.feature.agent.domain.container.BackendExecutionContext
 import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
 import com.aicode.feature.workspace.data.repository.WorkspaceRepository
 import com.aicode.feature.workspace.domain.FileAccessProvider
+import com.aicode.feature.workspace.domain.WorkspacePathMapper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -30,10 +31,36 @@ internal class ProjectInstructionsViewModel @Inject constructor(
     val files: FileAccessProvider
 ) : ViewModel()
 
-private data class InstructionsSnapshot(val target: String, val content: String?)
+internal data class InstructionsSnapshot(val target: String, val content: String?)
 
-private fun FileAccessProvider.snapshot(path: String): InstructionsSnapshot {
+internal fun FileAccessProvider.transferInstructions(
+    expectedRoot: String,
+    backendId: String,
+    baseline: InstructionsSnapshot? = null,
+    text: String? = null
+): InstructionsSnapshot {
+    val root = when (backendId) {
+        ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID,
+        ExecutionBackendRegistry.BUILTIN_REMOTE_SSH_ID -> WorkspacePathMapper.CONTAINER_ROOT
+        else -> {
+            check(!WorkspacePathMapper.isLocalFolderContainerPath(expectedRoot)) { "项目路径不匹配。" }
+            expectedRoot
+        }
+    }
+    check(expectedRoot.isNotBlank() && isDirectory(root)) { "项目目录不可用。" }
+    val path = "${root.trimEnd('/')}/AGENTS.md"
     val target = resolvePath(path, followFinalLink = false)
+    check(target == "${expectedRoot.trimEnd('/')}/AGENTS.md") { "项目路径不匹配，请重新打开。" }
+    val current = snapshot(path, target)
+    if (text != null) {
+        check(current == baseline) { "文件已在外部更改，请复制草稿后重新打开。" }
+        check(text.encodeToByteArray().size <= MAX_BYTES) { "内容超过 512 KiB。" }
+        writeFile(path, text, overwrite = current.content != null)
+    }
+    return current
+}
+
+private fun FileAccessProvider.snapshot(path: String, target: String): InstructionsSnapshot {
     check(resolvePath(path) == target) { "为保护链接目标，不能编辑符号链接。" }
     if (!exists(path)) return InstructionsSnapshot(target, null)
     check(isFile(path)) { "AGENTS.md 不是普通文件。" }
@@ -71,17 +98,11 @@ internal fun ProjectInstructions(workspacePath: String, onDismiss: () -> Unit) {
                 }
                 var loaded: InstructionsSnapshot? = null
                 check(vm.projects.withCurrentWorkspace(project.ref) {
-                    check(vm.projects.current.value?.path == root && vm.projects.isInitializedForActiveBackend()) {
+                    val active = vm.projects.current.value
+                    check(active?.path == root && active.available && vm.projects.isInitializedForActiveBackend()) {
                         "工作区已变化，请重新打开。"
                     }
-                    check(vm.files.isDirectory(root)) { "项目目录不可用。" }
-                    val current = vm.files.snapshot(path)
-                    if (save) {
-                        check(current == baseline) { "文件已在外部更改，请复制草稿后重新打开。" }
-                        check(text.encodeToByteArray().size <= MAX_BYTES) { "内容超过 512 KiB。" }
-                        vm.files.writeFile(path, text, overwrite = current.content != null)
-                    }
-                    loaded = current
+                    loaded = vm.files.transferInstructions(root, backend.id, baseline, if (save) text else null)
                     true
                 }) { "项目已切换，请重新打开。" }
                 checkNotNull(loaded)

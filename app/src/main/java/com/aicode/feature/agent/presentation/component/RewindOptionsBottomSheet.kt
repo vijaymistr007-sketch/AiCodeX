@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aicode.R
+import com.aicode.feature.agent.presentation.RewindCodeState
 import com.aicode.core.theme.Spacing
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.FileText
@@ -36,9 +37,9 @@ enum class RewindOption {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RewindOptionsBottomSheet(
+internal fun RewindOptionsBottomSheet(
     promptSnippet: String,
-    showCodeOptions: Boolean,
+    codeState: RewindCodeState,
     onOptionSelected: (RewindOption) -> Unit,
     onDismissRequest: () -> Unit
 ) {
@@ -72,13 +73,24 @@ fun RewindOptionsBottomSheet(
 
             Spacer(modifier = Modifier.height(Spacing.md))
 
-            if (showCodeOptions) OptionRow(
+            if (codeState != RewindCodeState.AVAILABLE) {
+                Text(
+                    text = stringResource(
+                        if (codeState == RewindCodeState.NO_RECORDED_CHANGES) R.string.checkpoint_no_changes
+                        else R.string.checkpoint_no_snapshot
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(Spacing.sm))
+            }
+
+            if (codeState.allows(RewindOption.RESTORE_CODE_AND_CONVERSATION)) OptionRow(
                 icon = FeatherIcons.RotateCcw,
                 title = stringResource(R.string.checkpoint_restore_code_and_conversation),
                 description = stringResource(R.string.checkpoint_restore_code_and_conversation_desc),
                 onClick = {
                     onOptionSelected(RewindOption.RESTORE_CODE_AND_CONVERSATION)
-                    onDismissRequest()
                 }
             )
 
@@ -88,17 +100,15 @@ fun RewindOptionsBottomSheet(
                 description = stringResource(R.string.checkpoint_restore_conversation_desc),
                 onClick = {
                     onOptionSelected(RewindOption.RESTORE_CONVERSATION)
-                    onDismissRequest()
                 }
             )
 
-            if (showCodeOptions) OptionRow(
+            if (codeState.allows(RewindOption.RESTORE_CODE)) OptionRow(
                 icon = FeatherIcons.FileText,
                 title = stringResource(R.string.checkpoint_restore_code),
                 description = stringResource(R.string.checkpoint_restore_code_desc),
                 onClick = {
                     onOptionSelected(RewindOption.RESTORE_CODE)
-                    onDismissRequest()
                 }
             )
 

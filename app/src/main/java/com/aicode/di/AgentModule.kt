@@ -246,6 +246,11 @@ object AgentModule {
     @Singleton
     fun provideCodexBackend(
         engine: LinuxContainerEngine,
-        providerStore: CodexProviderStore
-    ): CodexBackend = CodexBackend(engine = engine, providerStore = providerStore)
+        providerStore: CodexProviderStore,
+        @ApplicationContext context: Context
+    ): CodexBackend = CodexBackend(
+        engine = engine,
+        providerStore = providerStore,
+        threadDirectory = java.io.File(context.noBackupFilesDir, "codex-threads")
+    )
 }

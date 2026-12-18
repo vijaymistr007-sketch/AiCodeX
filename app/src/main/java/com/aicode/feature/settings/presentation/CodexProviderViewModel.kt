@@ -35,8 +35,8 @@ class CodexProviderViewModel @Inject constructor(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
-    private val _models = MutableStateFlow<List<String>>(emptyList())
-    val models: StateFlow<List<String>> = _models.asStateFlow()
+    private val _models = MutableStateFlow<CodexCatalog?>(null)
+    internal val models = _models.asStateFlow()
 
     private val _querying = MutableStateFlow(false)
     val querying: StateFlow<Boolean> = _querying.asStateFlow()
@@ -186,12 +186,12 @@ class CodexProviderViewModel @Inject constructor(
             val start = System.nanoTime()
             val result = runCatching {
                 val (key, fields) = store.requestCredentials(id, baseUrl, apiKey, headers)
-                CodexProviderQuery.listModels(baseUrl.trim().trimEnd('/'), key, fields)
+                CodexProviderQuery.modelCatalog(baseUrl.trim().trimEnd('/'), key, fields)
             }
             coroutineContext.ensureActive()
             val elapsed = (System.nanoTime() - start) / 1_000_000L
             result.onSuccess { list ->
-                _models.value = list
+                _models.value = CodexCatalog(id, baseUrl.trim().trimEnd('/'), list)
             }.onFailure {
                 val status = (it as? com.aicode.feature.agent.domain.codex.CodexQueryRejected)
                     ?.message?.takeIf { text -> text.startsWith("HTTP ") }
@@ -211,7 +211,7 @@ class CodexProviderViewModel @Inject constructor(
         queryJob?.cancel()
         queryJob = null
         _elapsedMs.value = null
-        _models.value = emptyList()
+        _models.value = null
         _queryError.value = null
         _querying.value = false
     }
@@ -220,6 +220,18 @@ class CodexProviderViewModel @Inject constructor(
         _message.value = null
     }
 }
+
+internal data class CodexCatalog(
+    val providerId: String?,
+    val baseUrl: String,
+    val entries: Map<String, CodexModelProfile?>
+) {
+    fun forProvider(id: String?, url: String) =
+        entries.takeIf { providerId == id && baseUrl == url.trim().trimEnd('/') }.orEmpty()
+}
+
+internal fun codexDraft(id: String, saved: CodexModelProfile?, entries: Map<String, CodexModelProfile?>) =
+    saved ?: entries[id.trim()] ?: CodexModelProfile(tools = false, reasoning = false)
 
 internal val codexModelId = Regex("[A-Za-z0-9][A-Za-z0-9._:/+-]*")
 

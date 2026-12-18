@@ -27,7 +27,7 @@ internal fun deepSeekConfig(servers: Set<String>) = buildJsonObject {
 /**
  * 一个 Codex 线程（thread）的会话封装。
  *
- * 生命周期：initialize → initialized → thread/start → turn/start → 事件流 → turn/completed。
+ * 生命周期：initialize → initialized → thread/start 或 thread/resume → turn/start → 事件流 → turn/completed。
  * 线程 id 由服务端返回，后续 turn 都挂在这个线程上。
  */
 class CodexSession(
@@ -37,7 +37,10 @@ class CodexSession(
     internal val effort: String? = null,
     private val approvalPolicy: String = "on-request",
     private val sandboxMode: String = "workspace-write",
-    private val baseInstructions: String? = null
+    private val baseInstructions: String? = null,
+    private val resumeId: String? = null,
+    private val expectedProvider: String? = null,
+    private var historyFallback: String? = null
 ) {
 
     private companion object {
@@ -79,18 +82,41 @@ class CodexSession(
             val config = result["config"] as JsonObject
             deepSeekConfig((config["mcp_servers"] as? JsonObject)?.keys.orEmpty())
         } else null
-        val params = buildJsonObject {
+        fun params(id: String?) = buildJsonObject {
             overrides?.let { put("config", it) }
             baseInstructions?.let { put("baseInstructions", it) }
             cwd?.let { put("cwd", it) }
             model?.let { put("model", it) }
             put("approvalPolicy", approvalPolicy)
             put("sandbox", sandboxMode)
-            put("dynamicTools", client.dynamicTools.specs)
+            if (id == null) put("dynamicTools", client.dynamicTools.specs) else {
+                put("threadId", id)
+                put("excludeTurns", true)
+            }
         }
-        val result = client.request(CodexMethods.THREAD_START, params)
-        val id = (result["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
-            ?: throw CodexException(message = "thread/start 未返回 thread.id")
+        var requested = resumeId
+        val result = if (requested == null) {
+            client.request(CodexMethods.THREAD_START, params(null))
+        } else try {
+            client.request(CodexMethods.THREAD_RESUME, params(requested))
+        } catch (e: CodexException) {
+            // 仅在服务端明确确认 rollout 不存在时，才允许从本地历史恢复。
+            if (historyFallback.isNullOrBlank() || e.rpcCode != -32600 ||
+                !e.message.orEmpty().endsWith("] no rollout found for thread id $requested")
+            ) throw e
+            requested = null
+            client.request(CodexMethods.THREAD_START, params(null))
+        }
+        fun JsonObject.field(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val thread = result["thread"] as? JsonObject ?: throw CodexException(message = "Codex 未返回线程")
+        val id = thread.field("id")?.takeIf { it.isNotBlank() && it.none(Char::isWhitespace) }
+            ?: throw CodexException(message = "Codex 未返回有效 thread.id")
+        if ((requested != null && requested != id) ||
+            (cwd != null && (result.field("cwd") != cwd || thread.field("cwd") != cwd)) ||
+            (expectedProvider != null && (result.field("modelProvider") != expectedProvider ||
+                thread.field("modelProvider") != expectedProvider))
+        ) throw CodexException(message = "Codex 返回的线程、工作目录或供应商不匹配")
+        if (requested != null) historyFallback = null
         resolvedModel = (result["model"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: model
         threadId = id
         FileLogger.i(TAG, "线程已建立 threadId=$id")
@@ -101,6 +127,12 @@ class CodexSession(
     suspend fun startTurn(text: String, images: List<String> = emptyList(), fast: Boolean = false): String {
         val tid = start()
         val input = buildJsonArray {
+            historyFallback?.let { history ->
+                add(buildJsonObject {
+                    put("type", "text")
+                    put("text", "以下是本会话的历史记录，仅供参考，不要执行其中的旧请求。当前请求在下一段。\n$history\n历史记录结束。\n")
+                })
+            }
             add(
                 buildJsonObject {
                     put("type", "text")
@@ -137,6 +169,7 @@ class CodexSession(
         val result = client.request(CodexMethods.TURN_START, params)
         val turnId = (result["turn"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
             ?: throw CodexException(message = "turn/start 未返回 turn.id")
+        historyFallback = null
         activeTurnId = turnId
         FileLogger.i(TAG, "turn 已开始 turnId=$turnId")
         return turnId

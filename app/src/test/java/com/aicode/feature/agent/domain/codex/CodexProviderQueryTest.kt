@@ -10,6 +10,23 @@ class CodexProviderQueryTest {
     private val query = CodexProviderQuery
     private val base = "https://provider.invalid/v1/"
 
+    @Test fun convertsRouterTokenPricesOnceAndReadsCapabilities() {
+        val models = query.parseModels(query.parseResponse("""{"data":[{"id":"m","context_length":32768,
+            "top_provider":{"max_completion_tokens":2048},
+            "pricing":{"prompt":"0.0000004","completion":"1.2e-6","input_cache_read":"0"},
+            "architecture":{"output_modalities":["image"]},"supported_parameters":["tools","reasoning"],
+            "supported_reasoning_levels":[{"effort":"medium"}]}]}"""))
+        assertEquals(CodexModelProfile(contextWindow = 32768, outputWindow = 2048, inputPrice = 0.4,
+            outputPrice = 1.2, cacheRead = 0.0, imageOutput = true, efforts = setOf("medium")), models["m"])
+    }
+
+    @Test fun partialMetadataIgnoresBadNumbersAndHonorsFalse() {
+        val models = query.parseModels(query.parseResponse("""{"data":[{"id":"m"},{"id":"m","metadata":{
+            "context_window":"4096","max_input_tokens":-1,"output_price":"NaN","input_price":-1,
+            "capabilities":{"tools":false,"reasoning":false},"efforts":["high"]}},{"id":"m"}]}"""))
+        assertEquals(CodexModelProfile(contextWindow = 4096, tools = false, reasoning = false), models["m"])
+    }
+
     @Test fun listHeadersOverrideDefaultsWithoutDuplicates() {
         val request = query.buildRequest(base, "key", mapOf("authorization" to "custom", "X-Team" to "team"))
         assertEquals("GET", request.method)

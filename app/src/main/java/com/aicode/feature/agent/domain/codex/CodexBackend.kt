@@ -3,6 +3,12 @@ package com.aicode.feature.agent.domain.codex
 import com.aicode.core.util.FileLogger
 import com.aicode.feature.agent.domain.container.ContainerProfile
 import com.aicode.feature.agent.domain.container.LinuxContainerEngine
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +33,8 @@ import kotlinx.serialization.json.put
 class CodexBackend(
     private val engine: LinuxContainerEngine,
     private val runtimeProfile: ContainerProfile? = null,
-    private val providerStore: CodexProviderStore? = null
+    private val providerStore: CodexProviderStore? = null,
+    private val threadDirectory: File? = null
 ) {
 
     private companion object {
@@ -50,7 +57,8 @@ class CodexBackend(
     private data class SessionConfig(
         val project: String?, val cwd: String?, val model: String?, val effort: String?,
         val approval: String, val sandbox: String, val revision: String?, val sessionId: String?,
-        val pluginTools: List<JsonObject>, val providerOverride: Pair<Boolean, String?>
+        val pluginTools: List<JsonObject>, val providerOverride: Pair<Boolean, String?>,
+        val instructions: String?
     )
 
     data class CompactTarget(val sessionId: String, val threadId: String) {
@@ -108,7 +116,8 @@ class CodexBackend(
         sessionId: String? = null,
         pluginTools: List<JsonObject> = emptyList(),
         providerOverride: Pair<Boolean, String?> = false to null,
-        baseInstructions: String? = null
+        baseInstructions: String? = null,
+        historyFallback: String? = null
     ): CodexSession {
         return clientMutex.withLock {
             val profile = runtimeProfile ?: engine.selectedProfile()
@@ -122,9 +131,16 @@ class CodexBackend(
             val options = launch?.profiles?.get(modelId.orEmpty()).cliEfforts()
             val cliEffort = effort?.takeIf { it.isNotEmpty() && it in options }
             val config = SessionConfig(projectPath, cwd, modelId, cliEffort,
-                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection)
+                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection, baseInstructions)
+            val owner = sessionId?.takeIf { it.isNotBlank() }
+            val provider = launch?.args?.single { it.startsWith("model_provider=") }
+                ?.substringAfter('=')?.removeSurrounding("\"") ?: "openai"
+            val scope = fingerprint(owner, profile.id, projectPath, cwd, provider, launch?.revision)
+            val saved = owner?.let { readThread(it, scope) }
             session?.let {
-                if (sessionConfig == config && client?.runningIn(profile) == true) return@withLock it
+                if (sessionConfig == config && client?.runningIn(profile) == true &&
+                    (owner == null || saved == it.threadId)
+                ) return@withLock it
             }
             close()
             val created = CodexAppServerClient(
@@ -136,9 +152,12 @@ class CodexBackend(
                 pluginTools = config.pluginTools
             )
             val s = CodexSession(created, cwd = cwd, model = config.model, baseInstructions = baseInstructions,
-                effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode)
+                effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode,
+                resumeId = saved, expectedProvider = provider,
+                historyFallback = historyFallback?.takeIf { owner != null && it.isNotBlank() })
             try {
-                s.start()
+                val id = s.start()
+                if (owner != null && saved != id) saveThread(owner, scope, id)
             } catch (e: Throwable) {
                 created.close()
                 throw e
@@ -153,6 +172,55 @@ class CodexBackend(
             clientRevision = launch?.revision
             s
         }
+    }
+
+    private val memoryThreads = mutableMapOf<String, Pair<String, String>>()
+
+    private fun fingerprint(vararg fields: String?): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (field in fields) {
+            digest.update("${field?.length ?: -1}:".toByteArray())
+            if (field != null) digest.update(field.toByteArray())
+        }
+        return java.math.BigInteger(1, digest.digest()).toString(16).padStart(64, '0')
+    }
+
+    private suspend fun readThread(owner: String, scope: String): String? = withContext(Dispatchers.IO) {
+        val entry = if (threadDirectory == null) memoryThreads[owner] else {
+            val file = File(threadDirectory, fingerprint(owner))
+            if (Files.notExists(file.toPath())) return@withContext null
+            val lines = file.readLines()
+            check(lines.size == 2 && lines[1].isNotBlank()) { "Codex 会话记录损坏" }
+            lines[0] to lines[1]
+        } ?: return@withContext null
+        check(entry.first == scope) { "Codex 会话的项目、容器或供应商已改变，请恢复原配置或新建会话" }
+        entry.second
+    }
+
+    private suspend fun saveThread(owner: String, scope: String, id: String) = withContext(Dispatchers.IO) {
+        val dir = threadDirectory
+        if (dir == null) {
+            memoryThreads[owner] = scope to id
+        } else {
+            check(dir.mkdirs() || dir.isDirectory) { "无法创建 Codex 会话目录" }
+            val temp = File.createTempFile("thread", null, dir)
+            try {
+                temp.outputStream().use { it.write("$scope\n$id".toByteArray()); it.fd.sync() }
+                Files.move(temp.toPath(), File(dir, fingerprint(owner)).toPath(), ATOMIC_MOVE)
+            } finally {
+                temp.delete()
+            }
+        }
+        Unit
+    }
+
+    suspend fun forgetSession(sessionId: String) = clientMutex.withLock {
+        if (sessionConfig?.sessionId == sessionId) close()
+        memoryThreads.remove(sessionId)
+        if (threadDirectory != null) withContext(Dispatchers.IO) {
+            Files.deleteIfExists(File(threadDirectory, fingerprint(sessionId)).toPath())
+        }
+        Unit
     }
 
     /** 当前 app-server 的事件流（含登录完成等账号事件）。 */

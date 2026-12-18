@@ -1136,12 +1136,15 @@
 
     <!-- Checkpoint & Rewind -->
     <string name="checkpoint_rewind_title">Checkpoint &amp; Rewind</string>
-    <string name="checkpoint_restore_blocked">Could not safely restore code. Conversation kept. Check the snapshot and file changes.</string>
+    <string name="checkpoint_restore_blocked">Code restore failed. Your conversation was kept. Check that the original workspace is open and the file has not changed again. If no single-file snapshot is available, restore manually from version history.</string>
     <string name="checkpoint_target_prompt">Target message: %1$s</string>
     <string name="checkpoint_restore_code_and_conversation">Restore code and conversation</string>
     <string name="checkpoint_restore_code_and_conversation_desc">Revert both code and conversation before this checkpoint</string>
     <string name="checkpoint_restore_conversation">Restore conversation only</string>
-    <string name="checkpoint_restore_conversation_desc">Keep current code, truncate conversation to this point</string>
+    <string name="checkpoint_restore_conversation_desc">Keep files, remove this message and all later messages, and return the prompt to the input field</string>
+    <string name="checkpoint_no_changes">No code changes recorded since this message.</string>
+    <string name="checkpoint_no_snapshot">No code snapshot is available for this checkpoint. Check version history to restore files.</string>
+    <string name="checkpoint_unavailable">Cannot safely rewind. Conversation kept. Wait for tasks to finish and select the checkpoint again.</string>
     <string name="checkpoint_restore_code">Restore code only</string>
     <string name="checkpoint_restore_code_desc">Revert code to snapshot before this point, keep conversation</string>
     <string name="checkpoint_skipped_single">Skipped 1 file: it changed after the snapshot, so it was left alone to keep those edits\n%1$s</string>

@@ -279,7 +279,7 @@ fun AIChatPanel(
     val currentTodoItems by viewModel.currentSessionTodoItems.collectAsStateWithLifecycle()
     val queuedRequests by viewModel.queuedRequests.collectAsStateWithLifecycle()
     val isCancelling by viewModel.isCancelling.collectAsStateWithLifecycle()
-    val targetRewindMessageId by viewModel.targetRewindMessageId.collectAsStateWithLifecycle()
+    val rewindMenu by viewModel.rewindMenu.collectAsStateWithLifecycle()
     val rewindConflicts by viewModel.rewindConflicts.collectAsStateWithLifecycle()
     val currentWorkspace = workspaceViewModel?.current?.collectAsStateWithLifecycle()?.value
     val workspaceInitError = workspaceViewModel?.initError?.collectAsStateWithLifecycle()?.value
@@ -1460,13 +1460,12 @@ fun AIChatPanel(
                 )
             }
 
-            targetRewindMessageId?.let { targetId ->
+            rewindMenu?.takeIf { it.sessionId == currentSessionId }?.let { menu ->
+                val targetId = menu.messageId
                 val targetMsg = messages.find { it.id == targetId }
                 RewindOptionsBottomSheet(
                     promptSnippet = targetMsg?.content ?: "",
-                    showCodeOptions = targetMsg != null && messages.any {
-                        it.timestamp >= targetMsg.timestamp && it.role == MessageRole.TOOL
-                    },
+                    codeState = menu.code,
                     onOptionSelected = { option ->
                         viewModel.executeRewindOption(targetId, option) { text, attachments ->
                             viewModel.updateInputDraft(text)

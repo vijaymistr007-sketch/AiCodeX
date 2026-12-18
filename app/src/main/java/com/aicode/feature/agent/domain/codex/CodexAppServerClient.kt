@@ -12,9 +12,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -65,6 +69,10 @@ class CodexAppServerClient(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycle = Any()
+    private var responsesFilter: CodexResponsesFilter? = null
+    private val shutdown = CompletableDeferred<String>()
+    @Volatile private var stderrHint: String? = null
     private val startMutex = Mutex()
     private val writeMutex = Mutex()
     private val idCounter = AtomicLong(0)
@@ -91,20 +99,49 @@ class CodexAppServerClient(
 
     /** 启动子进程并挂上读循环。幂等。 */
     suspend fun start() = startMutex.withLock {
-        if (started) return@withLock
         if (closed) throw CodexException(message = "Codex 客户端已关闭")
+        if (started) return@withLock
         val program = engine.prepareCodex(runtimeProfile)
         FileLogger.i(TAG, "启动 codex app-server: $program")
         val p = try {
-            engine.startStdioProcess(program, programArgs, projectPath, extraEnv, runtimeProfile)
+            val (args, env) = extraEnv["AICODE_CODEX_FILTER_BASE"]?.let { base ->
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    synchronized(lifecycle) {
+                        check(!closed)
+                        val filter = CodexResponsesFilter(base, extraEnv.getValue(ENV_KEY))
+                        responsesFilter = filter
+                        filter.start(programArgs, extraEnv)
+                    }
+                }
+            } ?: (programArgs to extraEnv)
+            engine.startStdioProcess(program, args, projectPath, env, runtimeProfile)
         } catch (e: Exception) {
+            runCatching { responsesFilter?.close() }
+            if (e is CancellationException) throw e
             throw CodexException(message = "启动 codex 子进程失败: ${e.message}", cause = e)
         }
-        process = p
-        writer = p.outputStream.bufferedWriter()
-        started = true
-        scope.launch { readLoop(p) }
+        try {
+            currentCoroutineContext().ensureActive()
+            synchronized(lifecycle) {
+                if (closed) throw CodexException(message = "Codex 客户端已关闭")
+                writer = p.outputStream.bufferedWriter()
+                process = p
+                started = true
+            }
+        } catch (e: Throwable) {
+            runCatching { responsesFilter?.close() }
+            dispose(p)
+            throw e
+        }
         scope.launch { drainStderr(p) }
+        scope.launch { readLoop(p) }
+        scope.launch {
+            val code = runCatching { p.waitFor() }.getOrNull() ?: return@launch
+            // 子进程可能继承管道，父进程退出后 stdout 仍没有 EOF。
+            delay(EXIT_WAIT_MS)
+            terminate(exitReason(code))
+        }
+        Unit
     }
 
     /** 发送请求并等待响应；返回 result（无 result 时返回空对象）。 */
@@ -113,25 +150,30 @@ class CodexAppServerClient(
         val id = idCounter.incrementAndGet()
         val payload = CodexRpcRequest(id = id, method = method, params = params)
         val deferred = CompletableDeferred<CodexRpcResponse>()
-        pending[id] = deferred
-        FileLogger.d(TAG, "→ $method id=$id")
-
+        synchronized(lifecycle) {
+            if (closed) throw CodexException(message = "Codex 客户端已关闭")
+            pending[id] = deferred
+        }
         try {
-            writeLine(json.encodeToString(CodexRpcRequest.serializer(), payload))
-        } catch (e: Exception) {
-            pending.remove(id)
-            throw CodexException(message = "写入 stdin 失败: ${e.message}", cause = e)
+            val response = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+                writeLine(json.encodeToString(CodexRpcRequest.serializer(), payload))
+                deferred.await()
+            } ?: run {
+                val reason = "请求 $method 超时（${REQUEST_TIMEOUT_MS}ms）"
+                terminate(reason)
+                throw CodexException(message = reason)
+            }
+            response.error?.let {
+                if (method == CodexMethods.TURN_INTERRUPT) close()
+                throw CodexException(rpcCode = it.code, message = "$method 返回错误 [${it.code}] ${it.message}")
+            }
+            return response.result ?: JsonObject(emptyMap())
+        } catch (e: CancellationException) {
+            if (method == CodexMethods.TURN_START || method == CodexMethods.TURN_INTERRUPT) close()
+            throw e
+        } finally {
+            pending.remove(id, deferred)
         }
-
-        val response = withTimeoutOrNull(REQUEST_TIMEOUT_MS) { deferred.await() }
-        if (response == null) {
-            pending.remove(id)
-            throw CodexException(message = "请求 $method 超时（${REQUEST_TIMEOUT_MS}ms）")
-        }
-        response.error?.let {
-            throw CodexException(rpcCode = it.code, message = "$method 返回错误 [${it.code}] ${it.message}")
-        }
-        return response.result ?: JsonObject(emptyMap())
     }
 
     /** 发送通知（无响应）。 */
@@ -139,8 +181,7 @@ class CodexAppServerClient(
         start()
         val payload = CodexRpcNotification(method = method, params = params)
         FileLogger.d(TAG, "→ notify $method")
-        runCatching { writeLine(json.encodeToString(CodexRpcNotification.serializer(), payload)) }
-            .onFailure { FileLogger.w(TAG, "发送通知 $method 失败: ${it.message}") }
+        writeLine(json.encodeToString(CodexRpcNotification.serializer(), payload))
     }
 
     /**
@@ -157,24 +198,73 @@ class CodexAppServerClient(
     }
 
     /** 关闭：结束进程、让所有在途请求以异常收尾。 */
-    fun close() {
-        if (closed) return
-        closed = true
-        FileLogger.i(TAG, "关闭 Codex app-server 客户端")
+    fun close() = terminate("Codex 客户端已关闭")
+
+    private fun terminate(reason: String) {
+        val p = synchronized(lifecycle) {
+            if (closed) return
+            closed = true
+            writer = null
+            process.also { process = null }
+        }
+        shutdown.complete(reason)
+        failAllPending(reason)
         scope.cancel()
-        runCatching { writer?.close() }
-        runCatching { process?.destroy() }
-        writer = null
-        process = null
-        failAllPending("客户端已关闭")
+        p?.let { dispose(it) }
+        responsesFilter?.let { filter ->
+            CoroutineScope(Dispatchers.IO).launch { runCatching { filter.close() } }
+        }
+        val failure = CodexEvent.TurnFailed("", "", reason)
+        if (!_events.tryEmit(failure)) {
+            CoroutineScope(Dispatchers.IO).launch { _events.emit(failure) }
+        }
+        FileLogger.i(TAG, reason)
     }
 
-    private suspend fun writeLine(line: String) = writeMutex.withLock {
-        val w = writer ?: throw CodexException(message = "Codex 客户端未启动")
-        withContext(Dispatchers.IO) {
-            w.write(line)
-            w.write("\n")
-            w.flush()
+    private fun dispose(p: Process) {
+        // 不在调用线程 close BufferedWriter，flush 可能正阻塞在已满的管道上。
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { p.destroy() }
+            runCatching { if (!p.waitFor(EXIT_WAIT_MS, TimeUnit.MILLISECONDS)) p.destroyForcibly() }
+            runCatching { p.outputStream.close() }
+            runCatching { p.inputStream.close() }
+            runCatching { p.errorStream.close() }
+        }
+    }
+
+    private suspend fun writeLine(line: String) {
+        val sent = CompletableDeferred<Unit>()
+        val writing = scope.launch {
+            try {
+                writeMutex.withLock {
+                    val w = writer ?: throw CodexException(message = "Codex 客户端已关闭")
+                    w.write(line)
+                    w.newLine()
+                    w.flush()
+                }
+                sent.complete(Unit)
+            } catch (e: Exception) {
+                sent.completeExceptionally(CodexException(message = "写入 stdin 失败", cause = e))
+                terminate("写入 stdin 失败")
+            }
+        }
+        writing.invokeOnCompletion {
+            sent.completeExceptionally(CodexException(message = "Codex 客户端已关闭"))
+        }
+        try {
+            val result = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+                select<Unit> {
+                    sent.onAwait { Unit }
+                    shutdown.onAwait { throw CodexException(message = it) }
+                }
+            }
+            if (result == null) {
+                terminate("写入 stdin 超时")
+                throw CodexException(message = "写入 stdin 超时")
+            }
+        } catch (e: CancellationException) {
+            if (!sent.isCompleted) close()
+            throw e
         }
     }
 
@@ -206,15 +296,15 @@ class CodexAppServerClient(
     }
 
     /** 逐行读 stdout，分别路由响应、工具调用、审批与通知。 */
-    private fun readLoop(p: Process) {
-        val reader = p.inputStream.bufferedReader()
+    private suspend fun readLoop(p: Process) {
         try {
+            val reader = p.inputStream.bufferedReader()
             while (true) {
                 val line = reader.readLine() ?: break
                 if (line.isBlank()) continue
                 val obj = runCatching { json.parseToJsonElement(line) as? JsonObject }.getOrNull()
                 if (obj == null) {
-                    FileLogger.i(TAG, "跳过非 JSON 行: $line")
+                    FileLogger.i(TAG, "跳过非 JSON 行")
                     continue
                 }
                 val rpcId = obj["id"] as? JsonPrimitive
@@ -245,12 +335,18 @@ class CodexAppServerClient(
                         val request = CodexServerRequest(id = id, method = method, params = params)
                         FileLogger.i(TAG, "← 服务端请求 $method id=$id")
                         val deferred = CompletableDeferred<JsonObject>()
-                        serverRequests[id] = deferred
-                        _events.tryEmit(CodexEvent.ApprovalRequested(request))
+                        synchronized(lifecycle) {
+                            if (closed) return
+                            serverRequests[id] = deferred
+                        }
+                        publish(CodexEvent.ApprovalRequested(request))
                         // 等客户端应答后写回响应
                         scope.launch {
-                            val result = withTimeoutOrNull(REQUEST_TIMEOUT_MS) { deferred.await() }
-                                ?: buildJsonObject { put("decision", "denied") }
+                            val result = try {
+                                withTimeoutOrNull(REQUEST_TIMEOUT_MS) { deferred.await() }
+                            } finally {
+                                serverRequests.remove(id, deferred)
+                            } ?: buildJsonObject { put("decision", "denied") }
                             runCatching {
                                 writeLine(
                                     json.encodeToString(
@@ -269,58 +365,66 @@ class CodexAppServerClient(
                         val params = obj["params"] as? JsonObject ?: JsonObject(emptyMap())
                         handleNotification(method, params)
                     }
-                    else -> FileLogger.d(TAG, "忽略无法识别的报文: $line")
+                    else -> FileLogger.d(TAG, "忽略无法识别的报文")
                 }
             }
         } catch (e: Exception) {
             FileLogger.w(TAG, "stdout 读循环异常结束: ${e.message}")
         } finally {
-            FileLogger.i(TAG, "stdout 已结束（进程可能已退出）")
-            _events.tryEmit(CodexEvent.TurnFailed("", "", "app-server stdout 已关闭"))
-            close()
-            logExitCode(p)
+            if (!closed) {
+                val code = runCatching {
+                    if (p.waitFor(250, TimeUnit.MILLISECONDS)) p.exitValue() else null
+                }.getOrNull()
+                terminate(exitReason(code))
+            }
         }
     }
 
-    private fun handleNotification(method: String, params: JsonObject) {
+    private suspend fun publish(event: CodexEvent) {
+        if (withTimeoutOrNull(EXIT_WAIT_MS) { _events.emit(event) } == null) {
+            terminate("Codex 事件队列已满")
+        }
+    }
+
+    private suspend fun handleNotification(method: String, params: JsonObject) {
         val threadId = (params["threadId"] as? JsonPrimitive)?.content
             ?: (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
             ?: ""
         when (method) {
             CodexMethods.THREAD_STARTED -> {
                 val id = (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content } ?: threadId
-                _events.tryEmit(CodexEvent.ThreadStarted(id))
+                publish(CodexEvent.ThreadStarted(id))
             }
             CodexMethods.TURN_STARTED -> {
                 val turnId = (params["turn"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content } ?: ""
-                _events.tryEmit(CodexEvent.TurnStarted(threadId, turnId))
+                publish(CodexEvent.TurnStarted(threadId, turnId))
             }
             CodexMethods.TOKEN_USAGE_UPDATED -> {
                 parseTokenUsage(params)?.let {
                     usageLedger.update(it)
-                    _events.tryEmit(it)
+                    publish(it)
                 }
             }
             CodexMethods.ITEM_AGENT_MESSAGE_DELTA -> {
                 val itemId = (params["itemId"] as? JsonPrimitive)?.content ?: ""
                 val delta = (params["delta"] as? JsonPrimitive)?.content ?: ""
-                if (delta.isNotEmpty()) _events.tryEmit(CodexEvent.AgentMessageDelta(threadId, itemId, delta))
+                if (delta.isNotEmpty()) publish(CodexEvent.AgentMessageDelta(threadId, itemId, delta))
             }
             CodexMethods.SUMMARY_DELTA, CodexMethods.SUMMARY_PART -> {
-                parseSummaryEvent(method, threadId, params)?.let { _events.tryEmit(it) }
+                parseSummaryEvent(method, threadId, params)?.let { publish(it) }
             }
             CodexMethods.ITEM_COMMAND_OUTPUT_DELTA -> {
                 val itemId = (params["itemId"] as? JsonPrimitive)?.content ?: ""
                 val delta = (params["delta"] as? JsonPrimitive)?.content ?: ""
-                if (delta.isNotEmpty()) _events.tryEmit(CodexEvent.CommandOutputDelta(threadId, itemId, delta))
+                if (delta.isNotEmpty()) publish(CodexEvent.CommandOutputDelta(threadId, itemId, delta))
             }
             CodexMethods.ITEM_STARTED -> {
                 val item = params["item"] as? JsonObject ?: JsonObject(emptyMap())
-                _events.tryEmit(CodexEvent.ItemStarted(threadId, item))
+                publish(CodexEvent.ItemStarted(threadId, item))
             }
             CodexMethods.ITEM_COMPLETED -> {
                 val item = params["item"] as? JsonObject ?: JsonObject(emptyMap())
-                _events.tryEmit(CodexEvent.ItemCompleted(threadId, item))
+                publish(CodexEvent.ItemCompleted(threadId, item))
             }
             CodexMethods.TURN_COMPLETED -> {
                 val turn = params["turn"] as? JsonObject
@@ -329,9 +433,9 @@ class CodexAppServerClient(
                 if (status != "completed") {
                     val message = (turn?.get("error") as? JsonObject)?.get("message")?.let { (it as? JsonPrimitive)?.content }
                         ?: "turn: $status"
-                    _events.tryEmit(CodexEvent.TurnFailed(threadId, turnId, message, status == "interrupted"))
+                    publish(CodexEvent.TurnFailed(threadId, turnId, message, status == "interrupted"))
                 } else {
-                    _events.tryEmit(CodexEvent.TurnCompleted(threadId, turnId, status))
+                    publish(CodexEvent.TurnCompleted(threadId, turnId, status))
                 }
             }
             CodexMethods.ERROR -> {
@@ -339,53 +443,63 @@ class CodexAppServerClient(
                     ?: (params["message"] as? JsonPrimitive)?.content ?: "error"
                 val turnId = (params["turnId"] as? JsonPrimitive)?.content.orEmpty()
                 if ((params["willRetry"] as? JsonPrimitive)?.content == "false" && threadId.isNotBlank() && turnId.isNotBlank()) {
-                    _events.tryEmit(CodexEvent.TurnFailed(threadId, turnId, message))
+                    publish(CodexEvent.TurnFailed(threadId, turnId, message))
                 } else {
-                    _events.tryEmit(CodexEvent.Notice(message))
+                    publish(CodexEvent.Notice(message))
                 }
             }
             CodexMethods.WARNING, CodexMethods.CONFIG_WARNING -> {
                 val message = (params["message"] as? JsonPrimitive)?.content
                     ?: (params["summary"] as? JsonPrimitive)?.content
                     ?: method
-                _events.tryEmit(CodexEvent.Notice(message))
+                publish(CodexEvent.Notice(message))
             }
             CodexMethods.ACCOUNT_LOGIN_COMPLETED -> {
                 val loginId = (params["loginId"] as? JsonPrimitive)?.content
                 val success = (params["success"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
                 val error = (params["error"] as? JsonPrimitive)?.content
-                _events.tryEmit(CodexEvent.LoginCompleted(loginId, success, error))
+                publish(CodexEvent.LoginCompleted(loginId, success, error))
             }
             CodexMethods.ACCOUNT_UPDATED -> {
                 val account = params["account"] as? JsonObject
-                _events.tryEmit(CodexEvent.AccountUpdated(account))
+                publish(CodexEvent.AccountUpdated(account))
             }
             else -> FileLogger.d(TAG, "← 通知 $method")
         }
     }
 
     private fun drainStderr(p: Process) {
-        val reader = p.errorStream.bufferedReader()
         runCatching {
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (line.isNotBlank()) FileLogger.i(TAG, "stderr: $line")
+            p.errorStream.reader().use { reader ->
+                val chunk = CharArray(2048)
+                var tail = ""
+                while (true) {
+                    val count = reader.read(chunk)
+                    if (count < 0) break
+                    val text = tail + String(chunk, 0, count).lowercase()
+                    stderrHint = listOf("permission denied", "not found", "out of memory",
+                        "no space left", "panicked", "invalid argument", "unsupported")
+                        .firstOrNull { it in text } ?: stderrHint
+                    tail = text.takeLast(32)
+                }
             }
-        }
+        }.onFailure { if (!closed) terminate("Codex stderr 读取失败") }
     }
 
-    private fun logExitCode(p: Process) {
-        val exited = runCatching { p.waitFor(EXIT_WAIT_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-        val code = if (exited) runCatching { p.exitValue() }.getOrNull() else null
-        if (code != null) FileLogger.i(TAG, "进程已退出 exitCode=$code")
+    private fun exitReason(code: Int?) = buildString {
+        append("app-server stdout 已关闭")
+        code?.let { append(" exitCode=$it") }
+        stderrHint?.let { append(" stderr=$it") }
     }
 
     private fun failAllPending(reason: String) {
+        toolRequests.values.forEach { it.cancel() }
+        toolRequests.clear()
         pending.keys.toList().forEach { id ->
             pending.remove(id)?.completeExceptionally(CodexException(message = reason))
         }
         serverRequests.keys.toList().forEach { id ->
-            serverRequests.remove(id)?.completeExceptionally(CodexException(message = reason))
+            serverRequests.remove(id)?.cancel()
         }
     }
 }
