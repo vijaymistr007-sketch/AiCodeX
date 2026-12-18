@@ -7,9 +7,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.concurrent.ConcurrentHashMap
 
 internal fun deepSeekConfig(servers: Set<String>) = buildJsonObject {
     put("web_search", "disabled")
@@ -59,6 +61,17 @@ class CodexSession(
 
     @Volatile var activeTurnId: String? = null
         private set
+
+    private val childThreadIds = ConcurrentHashMap.newKeySet<String>()
+
+    internal fun isRelatedThread(id: String): Boolean = id == threadId || id in childThreadIds
+
+    private fun observeChildThreads(item: JsonObject) {
+        (item["receiverThreadIds"] as? kotlinx.serialization.json.JsonArray)?.forEach {
+            (it as? JsonPrimitive)?.contentOrNull?.takeIf { value -> value.isNotBlank() }?.let(childThreadIds::add)
+        }
+        (item["agentsStates"] as? JsonObject)?.keys?.filter { it.isNotBlank() }?.let(childThreadIds::addAll)
+    }
 
     /** 初始化 app-server 并建立线程。幂等。 */
     suspend fun start(): String {
@@ -274,16 +287,24 @@ class CodexSession(
             is CodexEvent.AgentMessageDelta -> event.threadId == threadId
             is CodexEvent.ReasoningDelta -> event.threadId == threadId
             is CodexEvent.CommandOutputDelta -> event.threadId == threadId
-            is CodexEvent.ItemStarted -> event.threadId == threadId
-            is CodexEvent.ItemCompleted -> event.threadId == threadId
-            is CodexEvent.Progress -> event.threadId == threadId
-            is CodexEvent.TurnCompleted -> event.threadId == threadId
+            is CodexEvent.ItemStarted -> {
+                if (event.threadId == threadId) observeChildThreads(event.item)
+                isRelatedThread(event.threadId)
+            }
+            is CodexEvent.ItemCompleted -> {
+                if (event.threadId == threadId) observeChildThreads(event.item)
+                isRelatedThread(event.threadId)
+            }
+            is CodexEvent.Progress -> isRelatedThread(event.threadId)
+            is CodexEvent.TurnCompleted -> isRelatedThread(event.threadId)
             is CodexEvent.TurnFailed -> event.threadId == threadId ||
                 (event.threadId.isEmpty() && event.turnId.isEmpty())
             is CodexEvent.Notice -> true
-            is CodexEvent.BrowserCall -> event.threadId == threadId
-            is CodexEvent.PluginCall -> event.threadId == threadId
-            is CodexEvent.ApprovalRequested -> event.request.params["threadId"]?.let { it == JsonPrimitive(threadId) } == true
+            is CodexEvent.BrowserCall -> isRelatedThread(event.threadId)
+            is CodexEvent.PluginCall -> isRelatedThread(event.threadId)
+            is CodexEvent.ApprovalRequested -> event.request.params["threadId"]?.let {
+                (it as? JsonPrimitive)?.contentOrNull?.let(::isRelatedThread) == true
+            } == true
             is CodexEvent.LoginCompleted -> false
             is CodexEvent.AccountUpdated, is CodexEvent.RateLimitsUpdated -> false
         }

@@ -113,7 +113,7 @@ class CodexPluginBridge @Inject constructor(
             val session = sessions.getSessionById(sessionId) ?: return false
             return session.workspacePath == workspace.path &&
                 (session.workspaceRef == workspace.ref || (session.backendInstanceId == null && session.workspaceId == null)) &&
-                event.threadId.isNotBlank() && event.threadId == codex.threadId &&
+                event.threadId.isNotBlank() && codex.isRelatedThread(event.threadId) &&
                 workspaces.activeWorkspace() == workspace && active()[event.name]?.plugin === entry.plugin
         }
         if (!valid()) return stale

@@ -138,7 +138,7 @@ class CodexBrowserExecutor @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 synchronized(workspace.lock) {
                     workspace.requireCurrent(token)
-                    check(codex.threadId == event.threadId)
+                    check(codex.isRelatedThread(event.threadId))
                     replied = true
                     codex.respondBrowser(event.requestId, true, result.text, data)
                 }
