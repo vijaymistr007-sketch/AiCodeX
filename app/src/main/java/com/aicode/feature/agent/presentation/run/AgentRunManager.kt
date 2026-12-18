@@ -1269,7 +1269,7 @@ class AgentRunManager @Inject constructor(
                                 val item = ev.item
                                 snapshot.observe(item, false, rewindFiles)
                                 when (itemTypeOf(item)) {
-                                    "collabAgentToolCall" -> progress("codex.agents", agentProgress(item), itemId)
+                                    "collabAgentToolCall" -> progress("codex.agents", agentProgress(item), itemIdOf(item))
                                     "commandExecution" -> {
                                         val command = strOf(item, "command")
                                         startToolItem(item, "codex.exec", commandArgs(command))
@@ -1315,7 +1315,7 @@ class AgentRunManager @Inject constructor(
                                 snapshot.observe(item, true, rewindFiles)
                                 val itemId = itemIdOf(item)
                                 when (itemTypeOf(item)) {
-                                    "collabAgentToolCall" -> progress("codex.agents", agentProgress(item), itemId)
+                                    "collabAgentToolCall" -> progress("codex.agents", agentProgress(item), itemIdOf(item))
                                     "plan", "exitedReviewMode" -> {
                                         val content = if (itemTypeOf(item) == "plan") strOf(item, "text").ifBlank { planDraft.toString() } else strOf(item, "review")
                                         planDraft.clear()
