@@ -11,7 +11,5 @@ class BrowserViewModel @Inject constructor(
     val browserManager: BrowserManager,
     internal val workspace: BrowserWorkspaceState
 ) : ViewModel() {
-    internal val foregroundRequests = workspace.foregroundRequests
     internal val handoff = workspace.handoff
-    internal val preview = workspace.preview
 }

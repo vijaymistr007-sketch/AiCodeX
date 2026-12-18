@@ -3,6 +3,9 @@ package com.aicode.feature.agent.domain.codex
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -36,10 +39,10 @@ class CodexSessionProviderTest {
         assertFalse(session.ownsTurn("other", "first"))
         assertFalse(session.ownsTurn("main", "other"))
         assertFalse(session.ownsTurn("main", null))
-        val collector = launch(start = CoroutineStart.UNDISPATCHED) { session.events().collect() }
+        val collector = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) { session.events().collect() }
         coEvery { client.request(CodexMethods.TURN_START, any()) } coAnswers {
             events.emit(CodexEvent.TurnStarted("main", "second"))
-            assertEquals("second", session.activeTurnId)
+            assertNull(session.activeTurnId)
             assertFalse(session.ownsTurn("main", "first"))
             assertFalse(session.ownsTurn("main", "second"))
             Json.parseToJsonElement("""{"turn":{"id":"second"}}""").jsonObject
@@ -54,7 +57,7 @@ class CodexSessionProviderTest {
         val events = MutableSharedFlow<CodexEvent>()
         val session = CodexSession(client(events), null, resumeId = "main")
         session.startTurn("one")
-        val collector = launch(start = CoroutineStart.UNDISPATCHED) { session.events().collect() }
+        val collector = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) { session.events().collect() }
         events.emit(CodexEvent.ThreadStarted("foreign", "other"))
         events.emit(CodexEvent.TurnStarted("foreign", "first"))
         assertFalse(session.ownsTurn("foreign", "first"))
@@ -67,6 +70,13 @@ class CodexSessionProviderTest {
         assertTrue(session.ownsTurn("child", "new"))
         val item = Json.parseToJsonElement("""{"receiverThreadIds":["receiver"]}""").jsonObject
         events.emit(CodexEvent.ItemStarted("main", item, "first"))
+        assertFalse(session.isRelatedThread("receiver"))
+        val spawn = Json.parseToJsonElement("""{"type":"collabAgentToolCall","tool":"spawnAgent",
+            "status":"completed","senderThreadId":"main","receiverThreadIds":["receiver"],"agentsStates":{"other":{}}}""").jsonObject
+        events.emit(CodexEvent.ItemCompleted("main", spawn, "old"))
+        assertFalse(session.isRelatedThread("receiver"))
+        events.emit(CodexEvent.ItemCompleted("main", spawn, "first"))
+        assertFalse(session.isRelatedThread("other"))
         assertTrue(session.isRelatedThread("receiver"))
         assertFalse(session.ownsTurn("receiver", "new"))
         events.emit(CodexEvent.TurnStarted("receiver", "received"))
@@ -74,6 +84,60 @@ class CodexSessionProviderTest {
         events.emit(CodexEvent.TurnCompleted("child", "new", "completed"))
         assertFalse(session.ownsTurn("child", "new"))
         assertTrue(session.ownsTurn("main", "first"))
+        collector.cancelAndJoin()
+    }
+
+    @Test fun earlyEventsAreRoutedInOrderAndStaleRequestsDeclined() = runBlocking {
+        val events = MutableSharedFlow<CodexEvent>()
+        val client = client(events)
+        val session = CodexSession(client, null, resumeId = "main")
+        val seen = mutableListOf<CodexEvent>()
+        val collector = launch(Dispatchers.Unconfined) { session.events().collect { seen.add(it) } }
+        val params = Json.parseToJsonElement("""{"threadId":"main","turnId":"old"}""").jsonObject
+        val req = CodexServerRequest(JsonPrimitive(1), CodexMethods.COMMAND_EXEC_APPROVAL, params)
+        every { client.respondToServerRequest(any(), any()) } returns Unit
+        every { client.respondTool(any(), any()) } returns Unit
+        val text = CodexEvent.AgentMessageDelta("main", "item", "early", "first")
+        val end = CodexEvent.TurnCompleted("main", "first", "completed")
+        val error = CodexEvent.Progress("main", CodexMethods.ERROR, Json.parseToJsonElement("{}").jsonObject)
+        coEvery { client.request(CodexMethods.TURN_START, any()) } coAnswers {
+            events.emit(CodexEvent.TurnStarted("main", "old"))
+            events.emit(CodexEvent.ApprovalRequested(req))
+            events.emit(CodexEvent.BrowserCall("foreign", "b", params, "first"))
+            events.emit(CodexEvent.PluginCall("main", "p", "plugin", params, null))
+            events.emit(CodexEvent.McpCall("main", "old", "m", "server", null, "tool", params))
+            events.emit(text.copy(turnId = "old"))
+            events.emit(text)
+            events.emit(error)
+            events.emit(end)
+            assertTrue(seen.isEmpty())
+            Json.parseToJsonElement("""{"turn":{"id":"first"}}""").jsonObject
+        }
+        session.startTurn("one")
+        events.emit(text)
+        assertEquals(listOf(text, error, end), seen)
+        assertNull(session.activeTurnId)
+        verify(exactly = 1) { client.respondToServerRequest(req.id, req.declined()) }
+        for (id in listOf("b", "p", "m")) verify(exactly = 1) {
+            client.respondTool(id, match { it["success"] == JsonPrimitive(false) })
+        }
+        collector.cancelAndJoin()
+    }
+
+    @Test fun childTextAndLateTurnsStayOutOfMainText() = runBlocking {
+        val events = MutableSharedFlow<CodexEvent>()
+        val session = CodexSession(client(events), null, resumeId = "main")
+        val text = mutableListOf<String>()
+        session.startTurn("one")
+        val collector = launch(Dispatchers.Unconfined) { session.agentTextDeltas().collect { text.add(it) } }
+        events.emit(CodexEvent.ThreadStarted("child", "main"))
+        events.emit(CodexEvent.TurnStarted("child", "c"))
+        events.emit(CodexEvent.AgentMessageDelta("child", "i", "child", "c"))
+        events.emit(CodexEvent.AgentMessageDelta("main", "i", "main", "first"))
+        events.emit(CodexEvent.TurnFailed("main", "first", "failed"))
+        events.emit(CodexEvent.TurnStarted("child", "c"))
+        assertFalse(session.isRelatedThread("child"))
+        assertEquals(listOf("main"), text)
         collector.cancelAndJoin()
     }
 

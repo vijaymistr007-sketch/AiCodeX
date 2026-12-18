@@ -28,12 +28,11 @@ import kotlinx.serialization.json.put
 internal class McpToolOutput(val response: JsonObject, val display: String, val failed: Boolean)
 
 internal object CodexMcpBridge {
-    private val serverName = Regex("[A-Za-z0-9_-]{1,128}")
-    private val toolName = Regex("[A-Za-z0-9_.-]{1,128}")
+    private val name = Regex("[A-Za-z0-9_.-]{1,128}")
 
     fun validNames(server: String, environmentId: String?, tool: String) =
-        serverName.matches(server) && toolName.matches(tool) &&
-            (environmentId == null || (environmentId.isNotBlank() && environmentId.none { it.isISOControl() }))
+        name.matches(server) && name.matches(tool) &&
+            (environmentId == null || (environmentId.isNotBlank() && environmentId.length <= 128 && environmentId.none { it.isISOControl() }))
 
     fun accepts(
         target: CodexBackend.CompactTarget, current: CodexBackend.CompactTarget?,
@@ -197,20 +196,17 @@ class CodexBackend(
             val provider = launch?.args?.single { it.startsWith("model_provider=") }
                 ?.substringAfter('=')?.removeSurrounding("\"") ?: "openai"
             val toolScope = config.pluginTools.map { it.toString() }.sorted().joinToString("\u0000")
-            val fingerprintBase = arrayOf(owner, profile.id, projectPath, cwd, provider, launch?.revision,
-                modelId, cliEffort, toolScope)
+            val environment = arrayOf(owner, profile.id, projectPath, cwd, provider, launch?.revision)
             val deepSeek = modelId?.contains("deepseek", ignoreCase = true) == true
-            var scope = fingerprint(*fingerprintBase, "dynamic-tools-v3")
-            var saved = owner?.let { readThread(it, scope) }
+            val saved = owner?.let { readThread(it) }
+            fun binding(connection: CodexAppServerClient) = threadBinding(environment, saved, modelId, toolScope,
+                if (!deepSeek) "" else if (connection.dynamicTools.mcpLoaded) connection.dynamicTools.mcpFingerprint() else null,
+                historyFallback)
             session?.let { existing ->
                 val currentClient = client
                 if (sessionConfig == config && currentClient?.runningIn(profile) == true) {
-                    if (deepSeek) {
-                        if (!currentClient.dynamicTools.mcpLoaded) currentClient.loadMcpDynamicTools()
-                        scope = fingerprint(*fingerprintBase, currentClient.dynamicTools.mcpFingerprint(), "dynamic-tools-v4")
-                        saved = owner?.let { readThread(it, scope) }
-                    }
-                    if (owner == null || saved == existing.threadId) return@withLock existing
+                    if (deepSeek && !currentClient.dynamicTools.mcpLoaded) currentClient.loadMcpDynamicTools()
+                    if (owner == null || binding(currentClient).resumeId == existing.threadId) return@withLock existing
                 }
             }
             close()
@@ -222,19 +218,20 @@ class CodexBackend(
                 runtimeProfile = profile,
                 pluginTools = config.pluginTools
             )
-            if (deepSeek) {
-                created.initialize()
-                created.loadMcpDynamicTools()
-                scope = fingerprint(*fingerprintBase, created.dynamicTools.mcpFingerprint(), "dynamic-tools-v4")
-            }
-            val resumed = owner?.let { readThread(it, scope) }
-            val s = CodexSession(created, cwd = cwd, model = config.model, baseInstructions = baseInstructions,
-                effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode,
-                resumeId = resumed, expectedProvider = provider,
-                historyFallback = historyFallback?.takeIf { owner != null && it.isNotBlank() })
+            val s: CodexSession
             try {
+                if (deepSeek) {
+                    created.initialize()
+                    created.loadMcpDynamicTools()
+                }
+                val plan = binding(created)
+                s = CodexSession(created, cwd = cwd, model = config.model, baseInstructions = baseInstructions,
+                    effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode,
+                    resumeId = plan.resumeId, expectedProvider = provider, historyFallback = plan.history,
+                    imageInput = launch?.profiles?.get(modelId.orEmpty())?.imageInput)
                 val id = s.start()
-                if (owner != null && resumed != id) saveThread(owner, scope, id)
+                val scope = if (saved == null && deepSeek) binding(created).scope else plan.scope
+                if (owner != null && saved != (scope to id)) saveThread(owner, scope, id)
             } catch (e: Throwable) {
                 created.close()
                 throw e
@@ -262,16 +259,48 @@ class CodexBackend(
         return java.math.BigInteger(1, digest.digest()).toString(16).padStart(64, '0')
     }
 
-    private suspend fun readThread(owner: String, scope: String): String? = withContext(Dispatchers.IO) {
+    internal data class ThreadBinding(val scope: String, val resumeId: String?, val history: String?)
+
+    internal fun threadBinding(
+        environment: Array<out String?>, saved: Pair<String, String>?, model: String?, tools: String,
+        mcp: String?, history: String?
+    ): ThreadBinding {
+        val base = fingerprint(*environment)
+        val previous = saved?.first
+        // 六字段记录也用于手工恢复和分叉，不能用当前工具清单推断原 rollout 的工具。
+        if (saved != null && previous == base) return ThreadBinding(base, saved.second, null)
+        if (mcp == null && saved != null) {
+            if (saved.first.startsWith("$base:")) return ThreadBinding(saved.first, saved.second, null)
+            error("MCP 工具清单暂不可用，请重试，原线程绑定已保留")
+        }
+        val scope = "$base:${fingerprint(tools, mcp.orEmpty(), "dynamic-tools-v5")}"
+        if (saved == null) return ThreadBinding(scope, null, null)
+        val fallback = history?.takeIf { it.isNotBlank() }
+        if (previous == scope) return ThreadBinding(scope, saved.second, fallback)
+        if (saved.first.startsWith("$base:")) {
+            // CLI 0.179 仅在 thread/start 接受动态工具。
+            return if (fallback != null) ThreadBinding(scope, null, fallback)
+            else ThreadBinding(saved.first, saved.second, null)
+        }
+        val efforts = listOf(null, "none", "minimal", "low", "medium", "high", "xhigh", "max")
+        val compatible = efforts.any { effort ->
+            previous == fingerprint(*environment, model, effort, tools, "dynamic-tools-v3") ||
+                previous == fingerprint(*environment, model, effort, tools, mcp, "dynamic-tools-v4")
+        }
+        check(compatible) { "无法确认 Codex 线程的项目、容器、供应商或旧版工具配置一致，请恢复原配置或新建会话" }
+        return ThreadBinding(scope, saved.second, fallback)
+    }
+
+    private suspend fun readThread(owner: String): Pair<String, String>? = withContext(Dispatchers.IO) {
         val entry = if (threadDirectory == null) memoryThreads[owner] else {
             val file = File(threadDirectory, fingerprint(owner))
             if (Files.notExists(file.toPath())) return@withContext null
             val lines = file.readLines()
-            check(lines.size == 2 && lines[1].isNotBlank()) { "Codex 会话记录损坏" }
+            check(lines.size == 2 && lines[1].isNotBlank() &&
+                lines[0].matches(Regex("[0-9a-f]{64}(:[0-9a-f]{64})?"))) { "Codex 会话记录损坏" }
             lines[0] to lines[1]
         } ?: return@withContext null
-        if (entry.first != scope) return@withContext null
-        entry.second
+        entry
     }
 
     private suspend fun saveThread(owner: String, scope: String, id: String) = withContext(Dispatchers.IO) {
@@ -396,8 +425,25 @@ class CodexBackend(
         val id: String,
         val displayName: String,
         val efforts: List<String> = emptyList(),
-        val defaultEffort: String? = null
+        val defaultEffort: String? = null,
+        val imageInput: Boolean? = null
     )
+
+    internal suspend fun supportsImageInput(target: CodexSession): Boolean? {
+        target.imageInput?.let { return it }
+        val id = target.resolvedModel ?: return null
+        val connection = client?.takeIf { session === target } ?: return null
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(4000L) {
+                collectModels { connection.request(CodexMethods.MODEL_LIST, it) }
+                    .firstOrNull { it.id == id }?.imageInput
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /** 拉取 Codex 可用模型列表（model/list）。 */
     suspend fun listModels(): List<CodexModel> {
@@ -430,7 +476,10 @@ class CodexBackend(
                 id = id,
                 displayName = name,
                 efforts = efforts,
-                defaultEffort = obj.text("defaultReasoningEffort")
+                defaultEffort = obj.text("defaultReasoningEffort"),
+                imageInput = (obj["inputModalities"] as? JsonArray)?.mapNotNull { mode ->
+                    (mode as? JsonPrimitive)?.takeIf { it.isString }?.content
+                }?.takeIf { it.isNotEmpty() }?.contains("image")
             )
         }
     }
@@ -473,7 +522,8 @@ class CodexBackend(
         owner: ThreadOwner?, method: String, params: JsonObject
     ): Pair<JsonObject, String> {
         val profile = runtimeProfile ?: engine.selectedProfile()
-        val selection = owner?.provider ?: (false to null)
+        val selection = owner?.provider?.takeIf { it.first } ?: (false to null)
+        require(selection.second == null || providerStore != null) { "供应商不存在" }
         val launch = providerStore?.launchConfig(selection)
         val args = launch?.args ?: if (selection.first) listOf("-c", "model_provider=\"openai\"") else emptyList()
         val provider = launch?.args?.single { it.startsWith("model_provider=") }
@@ -520,7 +570,7 @@ class CodexBackend(
         return clientMutex.withLock {
             check(selected())
             saveThread(owner.id, scope, id)
-            if (sessionConfig?.sessionId == owner.id && session?.threadId != id) close()
+            if (sessionConfig?.sessionId == owner.id) close()
             id
         }
     }
@@ -679,36 +729,24 @@ class CodexBackend(
         }
     }
 
-    internal suspend fun writeCommandInput(target: CompactTarget, processId: String, input: String): Boolean {
-        val c = client ?: return false
-        if (target != compactTarget.value || session?.threadId != target.threadId || processId.isBlank() ||
-            input.length > 4096 || target.sessionId.isBlank()) return false
-        return try {
-            c.request(CodexMethods.COMMAND_EXEC_WRITE, buildJsonObject {
-                put("processId", processId)
-                put("deltaBase64", android.util.Base64.encodeToString(input.toByteArray(), android.util.Base64.NO_WRAP))
-            }, closeOnFailure = false)
-            target == compactTarget.value && client === c && session?.threadId == target.threadId
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
+    internal fun ownsThread(target: CompactTarget, threadId: String): Boolean {
+        val current = session ?: return false
+        return target == compactTarget.value && current.threadId == target.threadId && current.isRelatedThread(threadId)
     }
 
     /** 后台终端列表（thread/backgroundTerminals/list）。 */
-    suspend fun backgroundTerminals(target: CompactTarget): JsonObject? {
+    suspend fun backgroundTerminals(target: CompactTarget, threadId: String = target.threadId): JsonObject? {
         val c = client ?: return null
-        val tid = target.threadId
-        if (target != compactTarget.value || session?.threadId != tid) return null
+        val s = session ?: return null
+        if (target != compactTarget.value || s.threadId != target.threadId || !s.isRelatedThread(threadId)) return null
         return runCatching {
             val rows = mutableListOf<kotlinx.serialization.json.JsonElement>()
             val seen = mutableSetOf<String>()
             var cursor: String? = null
             do {
-                if (compactTarget.value != target || client !== c) return null
+                if (compactTarget.value != target || client !== c || !s.isRelatedThread(threadId)) return null
                 val page = c.request("thread/backgroundTerminals/list", buildJsonObject {
-                    put("threadId", tid)
+                    put("threadId", threadId)
                     cursor?.let { put("cursor", it) }
                 })
                 rows.addAll(page["data"] as? JsonArray ?: return null)
@@ -721,15 +759,17 @@ class CodexBackend(
     }
 
     /** 终止后台终端（thread/backgroundTerminals/terminate）。 */
-    suspend fun terminateBackgroundTerminal(target: CompactTarget, processId: String): Boolean {
+    suspend fun terminateBackgroundTerminal(
+        target: CompactTarget, processId: String, threadId: String = target.threadId
+    ): Boolean {
         val c = client ?: return false
-        val tid = target.threadId
-        if (target != compactTarget.value || session?.threadId != tid || processId.isBlank()) return false
+        val s = session ?: return false
+        if (target != compactTarget.value || s.threadId != target.threadId || !s.isRelatedThread(threadId) || processId.isBlank()) return false
         return runCatching {
             c.request(
                 "thread/backgroundTerminals/terminate",
                 buildJsonObject {
-                    put("threadId", tid)
+                    put("threadId", threadId)
                     put("processId", processId)
                 }
             )["terminated"] == JsonPrimitive(true)

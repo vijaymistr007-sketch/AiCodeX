@@ -80,6 +80,22 @@ class CodexDynamicToolsTest {
         }
     }
 
+    @Test fun mcpToolNamesPreserveUnambiguousScopes() {
+        val tools = CodexDynamicTools(emptyList())
+        val definitions = """{"run":{"inputSchema":{"type":"object"}}}"""
+        tools.addMcpServers(json("""{"data":[
+            {"name":"demo__prod","tools":$definitions},
+            {"name":"demo","environmentId":"prod","tools":$definitions},
+            {"name":"demo","environmentId":"测试","tools":$definitions},
+            {"name":"demo","environmentId":"","tools":$definitions}
+        ]}"""))
+        val names = tools.specs.drop(1).map { (it.jsonObject.getValue("name") as JsonPrimitive).content }
+        assertEquals(4, names.distinct().size)
+        assertTrue("mcp__demo__prod__run" in names)
+        assertTrue("mcp__demo__run" in names)
+        assertTrue(names.all { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) })
+    }
+
     @Test fun rejectsInvalidEnvelopeAndUnregisteredSpecs() {
         val tools = CodexDynamicTools(listOf(spec))
         assertNull(tools.parse("1", json(request.replaceFirst("{", "{\"namespace\":\"other\","))))

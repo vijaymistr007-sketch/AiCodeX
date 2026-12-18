@@ -1,25 +1,47 @@
 package com.aicode.feature.agent.domain.codex
 
 import com.aicode.core.util.FileLogger
+import com.aicode.feature.agent.domain.model.AgentImage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.util.concurrent.ConcurrentHashMap
+
+private fun JsonObject.routeId(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }
+    ?.content?.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) }
 
 internal fun ownsCodexTurn(
-    parentThreadId: String?, activeTurnId: String?, turnStartPending: Boolean,
+    parentThreadId: String?, activeTurnId: String?,
     childTurns: Map<String, String>, threadId: String, turnId: String?
 ): Boolean {
-    if (turnId.isNullOrBlank()) return false
-    return if (threadId == parentThreadId) !turnStartPending && activeTurnId == turnId
+    if (parentThreadId.isNullOrBlank() || activeTurnId.isNullOrBlank() || threadId.isBlank() ||
+        turnId.isNullOrBlank() || turnId.any(Char::isWhitespace)) return false
+    return if (threadId == parentThreadId) activeTurnId == turnId
     else childTurns[threadId] == turnId
+}
+
+internal fun codexImageInput(image: AgentImage): JsonObject {
+    require(image.mimeType in setOf("image/jpeg", "image/png", "image/webp", "image/gif") && image.base64Data.isNotBlank()) {
+        "图片不可读取，请重新添加图片"
+    }
+    return buildJsonObject {
+        put("type", "image")
+        put("url", "data:${image.mimeType};base64,${image.base64Data}")
+    }
 }
 
 internal fun deepSeekConfig() = buildJsonObject {
@@ -47,7 +69,8 @@ class CodexSession(
     private val baseInstructions: String? = null,
     private val resumeId: String? = null,
     private val expectedProvider: String? = null,
-    private var historyFallback: String? = null
+    private var historyFallback: String? = null,
+    internal val imageInput: Boolean? = null
 ) {
 
     private companion object {
@@ -66,16 +89,29 @@ class CodexSession(
 
     @Volatile var activeTurnId: String? = null
         private set
-    @Volatile private var turnStartPending = false
+    private val routing = Any()
+    @Volatile private var confirmation = CompletableDeferred(Unit)
+    private val childThreadIds = mutableSetOf<String>()
+    private val childThreadParents = mutableMapOf<String, String>()
+    private val childTurnIds = mutableMapOf<String, String>()
+    private val retired = mutableSetOf<Pair<String, String>>()
 
-    private val childThreadIds = ConcurrentHashMap.newKeySet<String>()
-    private val childThreadParents = ConcurrentHashMap<String, String>()
-    private val childTurnIds = ConcurrentHashMap<String, String>()
+    private fun clearTurn() {
+        activeTurnId?.let { retired.add(requireNotNull(threadId) to it) }
+        childTurnIds.forEach { (id, turn) -> retired.add(id to turn) }
+        childTurnIds.clear()
+        childThreadIds.clear()
+        childThreadParents.clear()
+        activeTurnId = null
+    }
 
-    internal fun isRelatedThread(id: String): Boolean = id == threadId || id in childThreadIds
+    internal fun isRelatedThread(id: String): Boolean = synchronized(routing) {
+        id == threadId || id in childThreadIds
+    }
 
     private fun registerChildThread(id: String, parentId: String?) {
-        if (id.isBlank() || parentId.isNullOrBlank() || id == parentId) return
+        if (activeTurnId == null || id == threadId || id.isBlank() || id.any(Char::isWhitespace) ||
+            parentId.isNullOrBlank() || id == parentId || id in childThreadParents) return
         childThreadParents[id] = parentId
         var changed: Boolean
         do {
@@ -86,13 +122,15 @@ class CodexSession(
         } while (changed)
     }
 
-    internal fun ownsTurn(id: String, turn: String?): Boolean =
-        isRelatedThread(id) && ownsCodexTurn(threadId, activeTurnId, turnStartPending, childTurnIds, id, turn)
+    internal fun ownsTurn(id: String, turn: String?): Boolean = synchronized(routing) {
+        isRelatedThread(id) && ownsCodexTurn(threadId, activeTurnId, childTurnIds, id, turn)
+    }
 
-    private fun observeChildThreads(item: JsonObject) {
-        (item["receiverThreadIds"] as? kotlinx.serialization.json.JsonArray)?.forEach {
-            (it as? JsonPrimitive)?.contentOrNull?.takeIf { value -> value.isNotBlank() }?.let(childThreadIds::add)
-        }
+    private fun observeChildThreads(sender: String, item: JsonObject) {
+        if (item.routeId("type") != "collabAgentToolCall" || item.routeId("tool") != "spawnAgent" ||
+            item.routeId("senderThreadId") != sender || item.routeId("status") !in setOf("inProgress", "completed")) return
+        val receiver = (item["receiverThreadIds"] as? JsonArray)?.singleOrNull() as? JsonPrimitive ?: return
+        if (receiver.isString) registerChildThread(receiver.content, sender)
     }
 
     /** 初始化 app-server 并建立线程。幂等。 */
@@ -100,11 +138,11 @@ class CodexSession(
         threadId?.let { return it }
         client.initialize()
         val isDeepSeek = model?.contains("deepseek", ignoreCase = true) == true
-        if (isDeepSeek && !client.dynamicTools.mcpLoaded) client.loadMcpDynamicTools()
         val overrides = if (isDeepSeek) deepSeekConfig() else null
         fun params(id: String?) = buildJsonObject {
             overrides?.let { put("config", it) }
             baseInstructions?.let { put("baseInstructions", it) }
+            put("developerInstructions", "在 AiCodex 中检查本地 HTML 时优先使用可用的 browser 工具在后台打开工作区路径并检查页面。无需让用户打开预览，只有确需用户本人操作时才使用 handoff。除非用户要求，否则不要为预览安装浏览器。完成文件任务时在回复中用 Markdown 链接列出实际交付文件及其工作区路径。")
             cwd?.let { put("cwd", it) }
             model?.let { put("model", it) }
             // 只有 thread/start 接受 dynamicTools；旧线程的工具集合由 Codex rollout 固定。
@@ -149,9 +187,12 @@ class CodexSession(
     }
 
     /** 在已建立的线程上开一轮，返回 turnId。 */
-    suspend fun startTurn(text: String, images: List<String> = emptyList(), fast: Boolean = false): String {
+    suspend fun startTurn(
+        text: String, images: List<AgentImage> = emptyList(), fast: Boolean = false,
+        hasAttachments: Boolean = images.isNotEmpty()
+    ): String {
         val tid = start()
-        val command = if (images.isEmpty()) text.takeWhile { !it.isWhitespace() } else ""
+        val command = if (hasAttachments) "" else text.takeWhile { !it.isWhitespace() }
         val body = text.removePrefix(command).trim()
         if (command == "/goal") {
             val clear = body == "clear"
@@ -190,16 +231,8 @@ class CodexSession(
                     put("text", if (command == "/plan" || command == "/goal") body else text)
                 }
             )
-            for (path in images) {
-                add(
-                    buildJsonObject {
-                        put("type", "localImage")
-                        put("path", path)
-                    }
-                )
-            }
+            if (imageInput != false) images.forEach { add(codexImageInput(it)) }
         }
-        activeTurnId = null
         val params = buildJsonObject {
             put("threadId", tid)
             put("input", input)
@@ -218,10 +251,13 @@ class CodexSession(
             if (fast) put("serviceTier", "fast") else put("serviceTier", kotlinx.serialization.json.JsonNull)
             put("summary", "auto")
         }
-        turnStartPending = true
-        activeTurnId = null
-        val result = try {
-            if (command == "/review") {
+        val gate = synchronized(routing) {
+            check(confirmation.isCompleted) { "已有 turn/start 请求等待确认" }
+            clearTurn()
+            CompletableDeferred<Unit>().also { confirmation = it }
+        }
+        try {
+            val result = if (command == "/review") {
                 client.request(CodexMethods.REVIEW_START, buildJsonObject {
                     put("threadId", tid)
                     put("delivery", "inline")
@@ -239,21 +275,19 @@ class CodexSession(
                     })
                 }
             })
-        } catch (error: Throwable) {
-            turnStartPending = false
-            activeTurnId = null
-            throw error
+            val turnId = (result["turn"] as? JsonObject)?.routeId("id")
+                ?: throw CodexException(message = "turn/start 未返回有效 turn.id")
+            synchronized(routing) {
+                check((tid to turnId) !in retired) { "Codex 返回已失效的 turn.id" }
+                activeTurnId = turnId
+            }
+            if (command != "/review") planMode = command == "/plan"
+            historyFallback = null
+            FileLogger.i(TAG, "turn 已开始 turnId=$turnId")
+            return turnId
+        } finally {
+            gate.complete(Unit)
         }
-        if (command != "/review") planMode = command == "/plan"
-        val turnId = (result["turn"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
-            ?: throw CodexException(message = "turn/start 未返回 turn.id")
-        historyFallback = null
-        val announcedTurn = activeTurnId
-        check(announcedTurn == null || announcedTurn == turnId) { "Codex turn/start 响应与通知的 turn.id 不匹配" }
-        activeTurnId = turnId
-        turnStartPending = false
-        FileLogger.i(TAG, "turn 已开始 turnId=$turnId")
-        return turnId
     }
 
     internal var goalResult = ""
@@ -313,73 +347,134 @@ class CodexSession(
 
     fun respondMcp(requestId: String, result: JsonObject) = client.respondTool(requestId, result)
 
+    internal fun respondToolFailure(requestId: String, message: String) =
+        client.respondTool(requestId, CodexBrowserTool.result(false, message))
+
     internal fun bindToolRequest(requestId: String, job: kotlinx.coroutines.Job): Boolean =
         client.bindToolRequest(requestId, job)
 
-    /** 只保留本线程的事件。 */
-    fun events(): Flow<CodexEvent> = client.events.filter { event ->
+    private fun requestOwner(event: CodexEvent): Pair<String, String?>? = when (event) {
+        is CodexEvent.BrowserCall -> event.threadId to event.turnId
+        is CodexEvent.PluginCall -> event.threadId to event.turnId
+        is CodexEvent.McpCall -> event.threadId to event.turnId
+        is CodexEvent.ApprovalRequested -> with(event.request.params) {
+            routeId("threadId").orEmpty() to routeId("turnId")
+        }
+        else -> null
+    }
+
+    private fun reject(event: CodexEvent) {
+        val requestId = when (event) {
+            is CodexEvent.ApprovalRequested -> {
+                respond(event.request, event.request.declined())
+                return
+            }
+            is CodexEvent.BrowserCall -> event.requestId
+            is CodexEvent.PluginCall -> event.requestId
+            is CodexEvent.McpCall -> event.requestId
+            else -> return
+        }
+        client.respondTool(requestId, CodexBrowserTool.result(false, "请求不属于当前回合", null))
+    }
+
+    // 读取通知不能等待 RPC 响应，否则密集输出可能堵住读取响应的同一客户端。
+    fun events(): Flow<CodexEvent> = flow {
+        coroutineScope {
+            val queue = Channel<Pair<CompletableDeferred<Unit>, CodexEvent>>(
+                Channel.UNLIMITED, onUndeliveredElement = { reject(it.second) }
+            )
+            val reader = launch(start = CoroutineStart.UNDISPATCHED) {
+                client.events.collect { event ->
+                    val gate = confirmation
+                    val invalid = requestOwner(event)?.let { (id, turn) ->
+                        id.isBlank() || turn.isNullOrBlank() || synchronized(routing) { (id to turn) in retired }
+                    } == true
+                    if (invalid) reject(event) else queue.send(gate to event)
+                }
+            }
+            try {
+                for ((gate, event) in queue) {
+                    try {
+                        gate.await()
+                    } catch (error: Throwable) {
+                        reject(event)
+                        throw error
+                    }
+                    val accepted = synchronized(routing) { gate === confirmation && route(event) }
+                    if (accepted) emit(event) else reject(event)
+                }
+            } finally {
+                reader.cancel()
+                queue.cancel()
+            }
+        }
+    }
+
+    private fun route(event: CodexEvent): Boolean =
         when (event) {
             is CodexEvent.ThreadStarted -> {
                 registerChildThread(event.threadId, event.parentThreadId)
                 isRelatedThread(event.threadId)
             }
             is CodexEvent.TurnStarted -> {
-                when {
-                    event.threadId == threadId && turnStartPending -> activeTurnId = event.turnId
-                    event.threadId != threadId && isRelatedThread(event.threadId) -> childTurnIds[event.threadId] = event.turnId
+                val id = event.threadId
+                val turn = event.turnId
+                if (id != threadId && isRelatedThread(id) && turn.isNotBlank() && turn.none(Char::isWhitespace) &&
+                    (id to turn) !in retired) {
+                    childTurnIds.put(id, turn)?.takeIf { it != turn }?.let { retired.add(id to it) }
                 }
-                isRelatedThread(event.threadId)
+                ownsTurn(id, turn)
             }
             is CodexEvent.TokenUsageUpdated -> ownsTurn(event.threadId, event.turnId)
             is CodexEvent.AgentMessageDelta -> ownsTurn(event.threadId, event.turnId)
             is CodexEvent.ReasoningDelta -> ownsTurn(event.threadId, event.turnId)
             is CodexEvent.CommandOutputDelta -> ownsTurn(event.threadId, event.turnId)
             is CodexEvent.ItemStarted -> {
-                if (event.threadId == threadId) observeChildThreads(event.item)
-                ownsTurn(event.threadId, event.turnId)
+                ownsTurn(event.threadId, event.turnId).also { owned ->
+                    if (owned) observeChildThreads(event.threadId, event.item)
+                }
             }
             is CodexEvent.ItemCompleted -> {
-                if (event.threadId == threadId) observeChildThreads(event.item)
-                ownsTurn(event.threadId, event.turnId)
+                ownsTurn(event.threadId, event.turnId).also { owned ->
+                    if (owned) observeChildThreads(event.threadId, event.item)
+                }
             }
             is CodexEvent.Progress -> {
-                val turn = (event.params["turnId"] as? JsonPrimitive)?.contentOrNull
-                if (turn != null) ownsTurn(event.threadId, turn)
+                val turn = event.params["turnId"]
+                if (turn != null && turn != JsonNull) ownsTurn(event.threadId, event.params.routeId("turnId"))
+                else if (event.method == CodexMethods.ERROR) event.threadId.isEmpty() || isRelatedThread(event.threadId)
                 else event.method in setOf("thread/goal/updated", "thread/goal/cleared", "hook/started", "hook/completed") &&
                     isRelatedThread(event.threadId)
             }
             is CodexEvent.TurnCompleted -> {
                 val accepted = ownsTurn(event.threadId, event.turnId)
-                if (accepted) {
-                    if (event.threadId != threadId) childTurnIds.remove(event.threadId, event.turnId)
-                    else if (activeTurnId == event.turnId) activeTurnId = null
-                }
+                if (accepted) finish(event.threadId, event.turnId)
                 accepted
             }
             is CodexEvent.TurnFailed -> {
                 val accepted = ownsTurn(event.threadId, event.turnId) ||
                     (event.threadId.isEmpty() && event.turnId.isEmpty())
-                if (accepted && event.threadId == threadId && activeTurnId == event.turnId) activeTurnId = null
-                if (accepted && event.threadId != threadId) childTurnIds.remove(event.threadId, event.turnId)
+                if (accepted) finish(event.threadId, event.turnId)
                 accepted
             }
             is CodexEvent.Notice -> true
-            is CodexEvent.BrowserCall -> ownsTurn(event.threadId, event.turnId)
-            is CodexEvent.PluginCall -> ownsTurn(event.threadId, event.turnId)
-            is CodexEvent.McpCall -> ownsTurn(event.threadId, event.turnId)
-            is CodexEvent.ApprovalRequested -> {
-                val thread = (event.request.params["threadId"] as? JsonPrimitive)?.contentOrNull
-                val turn = (event.request.params["turnId"] as? JsonPrimitive)?.contentOrNull
-                thread?.let { ownsTurn(it, turn) } == true
-            }
+            is CodexEvent.BrowserCall, is CodexEvent.PluginCall, is CodexEvent.McpCall,
+            is CodexEvent.ApprovalRequested -> requireNotNull(requestOwner(event)).let { (id, turn) -> ownsTurn(id, turn) }
             is CodexEvent.LoginCompleted -> false
             is CodexEvent.AccountUpdated, is CodexEvent.RateLimitsUpdated -> false
+        }
+
+    private fun finish(id: String, turn: String) {
+        if (id.isEmpty() || id == threadId) clearTurn()
+        else {
+            childTurnIds.remove(id)
+            retired.add(id to turn)
         }
     }
 
     /** 只保留本线程的助手文本增量。 */
     fun agentTextDeltas(): Flow<String> = events()
-        .filter { it is CodexEvent.AgentMessageDelta }
+        .filter { it is CodexEvent.AgentMessageDelta && it.threadId == threadId }
         .map { (it as CodexEvent.AgentMessageDelta).delta }
 
     /** 等待当前 turn 结束（completed / failed / interrupted）。 */

@@ -14,6 +14,9 @@ import com.aicode.feature.settings.presentation.CodexSessionsViewModel
 import com.aicode.feature.settings.presentation.SessionTerminal
 import com.aicode.feature.settings.presentation.CommandTerminal
 import com.aicode.feature.settings.presentation.TerminalPage
+import com.aicode.feature.settings.presentation.rechecked
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun CodexTerminalEntry(viewModel: CodexSessionsViewModel, busy: Boolean) {
@@ -28,7 +31,36 @@ internal fun CodexTerminalEntry(viewModel: CodexSessionsViewModel, busy: Boolean
         ) { Text("后台终端") }
     }
     if (!open) return
-    TerminalDialog(page.takeIf { it.target == target } ?: TerminalPage(target), busy, { open = false }, { viewModel.refreshTerminals(it) })
+    val scope = rememberCoroutineScope()
+    var checking by remember(target) { mutableStateOf(false) }
+    var warning by remember(target) { mutableStateOf<String?>(null) }
+    val visible = page.takeIf { it.target == target } ?: TerminalPage(target)
+    TerminalDialog(visible.copy(notice = warning ?: visible.notice), busy || checking, { open = false }, refresh@{ stop ->
+        if (checking || busy || page.loading) return@refresh
+        warning = null
+        if (stop == null) {
+            viewModel.refreshTerminals()
+            return@refresh
+        }
+        val original = target ?: return@refresh
+        if (viewModel.terminalTarget.value != original || viewModel.terminals.value.rows.none { it === stop }) return@refresh
+        checking = true
+        scope.launch {
+            try {
+                val before = viewModel.terminals.value
+                viewModel.refreshTerminals()
+                val fresh = viewModel.terminals.first { !it.loading }
+                val current = fresh.rechecked(original, stop)
+                if (fresh === before || current == null || viewModel.terminalTarget.value != original) {
+                    warning = "无法核实原终端，未发送终止请求"
+                } else {
+                    viewModel.refreshTerminals(current)
+                }
+            } finally {
+                checking = false
+            }
+        }
+    })
 }
 
 @Composable
@@ -67,21 +99,21 @@ internal fun TerminalDialog(
                     Text(link.command, fontFamily = FontFamily.Monospace, maxLines = 4)
                     Text("当前命令 · ID ${link.processId}")
                     if (!output.isNullOrBlank()) Text(output.takeLast(1500), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                    if (!page.loading && page.notice == null && page.rows.none { it.processId == link.processId }) {
-                        Text("该进程未在后台列表中，可能仍在前台执行或已结束。")
+                    if (!page.loading && page.notice == null && page.rows.none { link.matches(page, it) }) {
+                        Text("未找到与该命令匹配的后台终端。")
                     }
                 } else Text("会话后台任务仅支持查看和终止。", style = MaterialTheme.typography.bodySmall)
                 val thread = target?.threadId
                 if (thread == null) {
                     Text("暂无已连接的 Codex 会话，请先在聊天中启动会话。")
                 } else {
-                    Text("活动会话 · $thread", style = MaterialTheme.typography.bodySmall)
+                    Text(if (link != null && link.threadId != link.target.threadId) "子线程 · $thread" else "活动会话 · $thread", style = MaterialTheme.typography.bodySmall)
                     if (page.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     page.notice?.let { Text(it) }
                     if (!page.loading && page.rows.isEmpty() && page.notice == null && !page.more) Text("暂无后台终端")
-                    page.rows.sortedByDescending { it.processId == link?.processId }.forEach { row ->
+                    page.rows.sortedByDescending { link?.matches(page, it) == true }.forEach { row ->
                         SettingsDivider()
-                        Text(if (row.processId == link?.processId) "当前命令 · 后台运行中" else "后台运行中")
+                        Text(if (link?.matches(page, row) == true) "当前命令 · 后台运行中" else "后台运行中")
                         Text(row.command, fontFamily = FontFamily.Monospace, maxLines = 4)
                         Text(row.cwd, style = MaterialTheme.typography.bodySmall)
                         Text(listOfNotNull(

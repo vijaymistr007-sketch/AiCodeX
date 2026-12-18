@@ -1,0 +1,5 @@
+<resources>
+    <string name="artifact_directory">文件所在目录</string>
+    <string name="artifact_external">用其他应用打开</string>
+    <string name="artifact_save_as">另存为</string>
+</resources>

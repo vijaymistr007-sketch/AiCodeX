@@ -238,8 +238,7 @@ fun ChatDrawerContent(
     onSearchQueryChange: (String) -> Unit,
     onClearSearch: () -> Unit,
     onOpenSearchHit: (ChatSearchHit) -> Unit,
-    /** 编辑器左上角请求打开文件页；一次性递增/置空请求，不在重进时反复强制切 Tab。 */
-    openFilesRequest: Int? = null,
+    openFilesRequest: FileDrawerRequest? = null,
     onOpenFilesRequestHandled: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -260,11 +259,25 @@ fun ChatDrawerContent(
     // 文件树与横向滚动状态提升到 Tab 容器外：切去「会话」再回来不重置展开后的滚动位置。
     val fileListState = rememberLazyListState()
     val fileHScroll = rememberScrollState()
-    LaunchedEffect(openFilesRequest) {
-        if (openFilesRequest != null) {
+    LaunchedEffect(openFilesRequest, currentWorkspaceRef, currentSessionId, browseState) {
+        val request = openFilesRequest ?: return@LaunchedEffect
+        val target = request.directory
+        if (target == null) {
             selectedTab = 1
-            onOpenFilesRequestHandled()
+        } else {
+            val index = request.indexIn((browseState as? FileBrowseState.Success)?.nodes.orEmpty())
+            if (index < 0 || request.workspace != currentWorkspaceRef || request.session != currentSessionId ||
+                currentExternalSessionId != null || !request.handled.isActive) {
+                request.handled.complete(false)
+                onOpenFilesRequestHandled()
+                return@LaunchedEffect
+            }
+            selectedTab = 1
+            fileListState.requestScrollToItem(index)
+            fileHScroll.scrollTo(0)
         }
+        request.handled.complete(true)
+        onOpenFilesRequestHandled()
     }
 
     val allSessionIds: List<String> = remember(workspaceGroups, subSessionsByParent) {

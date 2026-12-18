@@ -9,7 +9,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
@@ -37,6 +40,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.RectangleShape
@@ -76,6 +80,7 @@ import com.aicode.feature.editor.presentation.CodeEditorScreen
 import com.aicode.feature.editor.presentation.CodeEditorViewModel
 import com.aicode.feature.editor.presentation.EditorDocumentDialogs
 import com.aicode.feature.editor.presentation.EditorEditSessionRegistry
+import com.aicode.feature.agent.domain.tool.browser.BrowserForeground
 import com.aicode.feature.browser.presentation.BrowserScreen
 import com.aicode.feature.browser.presentation.BrowserViewModel
 import com.aicode.feature.git.presentation.GitViewModel
@@ -186,7 +191,6 @@ fun AppNavigation(
     // Activity 级别的 ViewModel——Drawer 和 AIChatPanel 共享同一个实例。
     val agentViewModel: AIAgentViewModel = hiltViewModel()
     val browserViewModel: BrowserViewModel = hiltViewModel()
-    val browserForegroundRequest by browserViewModel.foregroundRequests.collectAsStateWithLifecycle()
     // 编辑器标签/文档状态也挂在 Activity 层：手机聊天区与宽屏工作台共用，切视图/旋屏都不丢。
     val codeEditorViewModel: CodeEditorViewModel = hiltViewModel()
     val editorTabs by codeEditorViewModel.tabs.collectAsStateWithLifecycle()
@@ -353,7 +357,7 @@ fun AppNavigation(
     // 隐藏的一侧完全离开组合，不抢 IME、点击与返回键。
     val homeStateHolder = rememberSaveableStateHolder()
     // 编辑器左上角「文件」入口：只发一次性请求，ChatDrawer 消费后清空，不在重进时反复强制切 Tab。
-    var drawerFilesRequest by remember { mutableStateOf<Int?>(null) }
+    var drawerFilesRequest by remember { mutableStateOf<com.aicode.feature.agent.presentation.component.FileDrawerRequest?>(null) }
     val drawerBlocksEditorBack = leftDrawerBlocking || rightDrawerState.isOpen
     // 右栏插件页只存 key，页面对象从插件快照重新解析；插件更新或卸载后不会继续用旧页面。
     val panePluginEntry = remember(pluginSlotEntries, panePluginKey) {
@@ -510,11 +514,13 @@ fun AppNavigation(
     }
 
     // 编辑器左上角文件入口：打开现有「文件」Tab；常驻侧栏仅展开，不重建内部状态。
+    fun showFiles(request: com.aicode.feature.agent.presentation.component.FileDrawerRequest) {
+        drawerFilesRequest?.handled?.complete(false)
+        drawerFilesRequest = request
+        if (latestExpanded.value) sidebarCollapsed = false else scope.launch { drawerState.open() }
+    }
     val openFileDrawer: () -> Unit = remember {
-        {
-            drawerFilesRequest = (drawerFilesRequest ?: 0) + 1
-            if (latestExpanded.value) sidebarCollapsed = false else scope.launch { drawerState.open() }
-        }
+        { showFiles(com.aicode.feature.agent.presentation.component.FileDrawerRequest()) }
     }
 
     // 文件树里点文件：图片进内置全屏查看器、APK 走系统安装器，其余仍进编辑器。
@@ -565,68 +571,22 @@ fun AppNavigation(
         }
     }
 
-    val browserApproval by agentViewModel.pendingCodexApproval.collectAsStateWithLifecycle()
     val browserHandoff by browserViewModel.handoff.collectAsStateWithLifecycle()
-    val htmlPreview by browserViewModel.preview.collectAsStateWithLifecycle()
     val manager = browserViewModel.browserManager
     val browserWorkspace = browserViewModel.workspace
-    LaunchedEffect(browserApproval, currentSessionId, currentRoute, browserHandoff) {
-        val approval = browserApproval ?: return@LaunchedEffect
-        if (approval.sessionId == currentSessionId && currentRoute == "browser" && browserHandoff == null &&
-            navController.previousBackStackEntry?.destination?.route == "chat") {
-            navController.popBackStack()
-        }
-    }
     LaunchedEffect(browserHandoff, currentSessionId, currentWorkspace?.ref) {
         val handoff = browserHandoff ?: return@LaunchedEffect
         if (handoff.target.sessionId != currentSessionId || handoff.target.token.workspaceRef != currentWorkspace?.ref) {
             manager.completeHandoff(handoff.id, false)
         }
     }
-    LaunchedEffect(browserForegroundRequest, currentRoute, browserApproval, browserHandoff, currentSessionId) {
-        val request = browserForegroundRequest ?: return@LaunchedEffect
-        val handoff = browserHandoff
-        val eligible = currentRoute in setOf("chat", "browser") && !isInitializingWorkspace && browserApproval == null &&
-            (handoff == null || handoff.target === request)
-        if (browserWorkspace.consumeForeground(request, agentViewModel.currentSessionId.value.takeIf { eligible },
-                currentWorkspace?.ref, manager.state.value.activeTabId) && currentRoute == "chat") {
-            if (expanded) paneKind = WorkbenchPaneKind.BROWSER
-            else navController.navigate("browser") { launchSingleTop = true }
-        }
-    }
-    htmlPreview?.takeIf {
-        it.sessionId == currentSessionId && it.token.workspaceRef == currentWorkspace?.ref &&
-            currentRoute == "chat" && browserApproval == null && browserHandoff == null && !isInitializingWorkspace
-    }?.let { request ->
-        AlertDialog(
-            onDismissRequest = { browserWorkspace.consumePreview(request, currentSessionId) },
-            title = { Text(stringResource(R.string.codex_web_open_html)) },
-            text = { Text(request.path) },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (browserWorkspace.consumePreview(request, currentSessionId)) scope.launch {
-                        try {
-                            browserWorkspace.withOperation(request.token) {
-                                manager.validateHtml(request.path, request.token)
-                                if (agentViewModel.currentSessionId.value != request.sessionId ||
-                                    agentViewModel.pendingCodexApproval.value != null || browserWorkspace.handoff.value != null) return@withOperation
-                                val id = manager.newTab()
-                                manager.openHtml(request.path, request.token, id)
-                                browserWorkspace.requestForeground(com.aicode.feature.agent.domain.tool.browser.BrowserForeground(
-                                    request.sessionId, request.token, id))
-                            }
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            Toast.makeText(context, R.string.codex_web_failed, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }) { Text(stringResource(R.string.codex_web_open)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { browserWorkspace.consumePreview(request, currentSessionId) }) { Text(stringResource(R.string.common_cancel)) }
-            }
-        )
+    fun showBrowser(target: BrowserForeground): Boolean {
+        if (navController.currentDestination?.route != "chat" || workspaceViewModel.isInitializing.value ||
+            !browserWorkspace.matchesTarget(target, agentViewModel.currentSessionId.value,
+                workspaceViewModel.current.value?.ref, manager.state.value.activeTabId)) return false
+        if (latestExpanded.value) paneKind = WorkbenchPaneKind.BROWSER
+        else navController.navigate("browser") { launchSingleTop = true }
+        return true
     }
 
     // 插件槽位入口：页面进右栏或全屏；提示词填草稿；动作交给插件 runtime。
@@ -888,7 +848,66 @@ fun AppNavigation(
             composable("chat") {
                 // 聊天区内覆盖 LocalUriHandler：Markdown 链接点击默认经此 handler 派发。
                 val defaultUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-                val browser: com.aicode.feature.browser.presentation.BrowserViewModel = hiltViewModel()
+                val chatScope = rememberCoroutineScope()
+                val root = currentWorkspace
+                val sessionId = currentSessionId
+                fun currentArtifact(item: AgentAttachment): Boolean {
+                    val session = agentViewModel.currentSessionState.value ?: return false
+                    return root != null && root.available && workspaceViewModel.current.value == root &&
+                        root.backendId == com.aicode.feature.agent.domain.container.ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID &&
+                        !workspaceViewModel.isInitializing.value && navController.currentDestination?.route == "chat" &&
+                        agentViewModel.activeExternalSession.value == null && session.id == sessionId &&
+                        agentViewModel.currentSessionId.value == sessionId && session.workspacePath == root.path &&
+                        (session.workspaceRef == null || session.workspaceRef == root.ref) &&
+                        com.aicode.feature.agent.presentation.component.artifactDirectories(root.path, item).isNotEmpty()
+                }
+                suspend fun openArtifactDirectory(item: AgentAttachment): Boolean {
+                    if (root == null || sessionId == null || !currentArtifact(item)) return false
+                    val path = agentViewModel.revealArtifactDirectory(item, root, sessionId) ?: return false
+                    if (!currentArtifact(item)) return false
+                    val request = com.aicode.feature.agent.presentation.component.FileDrawerRequest(path, root.ref, sessionId)
+                    showFiles(request)
+                    return try {
+                        kotlinx.coroutines.withTimeoutOrNull(750L) { request.handled.await() } == true
+                    } finally {
+                        request.handled.cancel()
+                        if (drawerFilesRequest === request) drawerFilesRequest = null
+                    }
+                }
+                suspend fun openManualHtml(local: String, item: AgentAttachment? = null): Boolean {
+                    val session = agentViewModel.currentSessionId.value ?: return false
+                    val token = browserWorkspace.token.value ?: return false
+                    fun current() = session == agentViewModel.currentSessionId.value && !workspaceViewModel.isInitializing.value &&
+                        token.workspaceRef != null && token.workspaceRef == workspaceViewModel.current.value?.ref &&
+                        browserWorkspace.isCurrent(token) && browserWorkspace.handoff.value == null &&
+                        navController.currentDestination?.route == "chat" && (item == null || currentArtifact(item))
+                    if (!current()) return false
+                    return try {
+                        kotlinx.coroutines.withTimeout(2_500L) {
+                            var opened = false
+                            browserWorkspace.withManualPreview(token) {
+                                manager.validateHtml(local, token)
+                                kotlinx.coroutines.yield()
+                                if (!current()) return@withManualPreview
+                                val id = manager.openNewTab(token) { manager.openHtml(local, token, it) }
+                                kotlinx.coroutines.yield()
+                                opened = current() && showBrowser(BrowserForeground(session, token, id))
+                            }
+                            opened
+                        }
+                    } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                        false
+                    } catch (_: com.aicode.feature.agent.domain.tool.browser.StaleBrowserWorkspaceException) {
+                        false
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                val openArtifactBrowser: suspend (AgentAttachment) -> Boolean = { item ->
+                    chatFileRoute(item.containerPath) == ChatFileRoute.HTML && openManualHtml(item.containerPath, item)
+                }
                 val latestOpenFile = rememberUpdatedState<(String, Int) -> Unit> { path, line ->
                     val name = path.substringAfterLast('/')
                     val ext = name.substringAfterLast('.', "").lowercase()
@@ -897,24 +916,12 @@ fun AppNavigation(
                             context, "${ext.uppercase()} · ${context.getString(R.string.editor_binary_unsupported)}",
                             Toast.LENGTH_SHORT
                         ).show()
-                        ChatFileRoute.HTML -> scope.launch {
+                        ChatFileRoute.HTML -> chatScope.launch {
                             val local = when {
                                 path.startsWith('/') || path.startsWith("~/") || path.startsWith("file:") -> path
                                 else -> "~/workspace/${path.removePrefix("./")}"
                             }
-                            val session = agentViewModel.currentSessionId.value ?: return@launch
-                            val token = browserWorkspace.token.value ?: return@launch
-                            try {
-                                browserWorkspace.withOperation(token) {
-                                    browser.browserManager.validateHtml(local, token)
-                                    if (session != agentViewModel.currentSessionId.value || browserWorkspace.handoff.value != null) return@withOperation
-                                    val id = browser.browserManager.newTab()
-                                    browser.browserManager.openHtml(local, token, id)
-                                    browserWorkspace.requestForeground(com.aicode.feature.agent.domain.tool.browser.BrowserForeground(session, token, id))
-                                }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
+                            if (!openManualHtml(local)) {
                                 Toast.makeText(context, R.string.chat_open_file_missing, Toast.LENGTH_SHORT).show()
                             }
                         }
@@ -943,10 +950,28 @@ fun AppNavigation(
                 var rowWidthPx by remember { mutableIntStateOf(0) }
                 var leftPaneWidthPx by remember { mutableIntStateOf(0) }
 
-                val chatSurface: @Composable () -> Unit = {
-                    CompositionLocalProvider(
-                        androidx.compose.ui.platform.LocalUriHandler provides fileUriHandler
-                    ) {
+                val chatPanel: @Composable () -> Unit = {
+                    val visibleHandoff = browserHandoff?.takeIf {
+                        it.target.sessionId == currentSessionId && it.target.token.workspaceRef == currentWorkspace?.ref &&
+                            !isInitializingWorkspace && !(expanded && paneKind == WorkbenchPaneKind.BROWSER)
+                    }
+                    val insets = if (visibleHandoff != null) Modifier.statusBarsPadding() else Modifier
+                    Column(Modifier.fillMaxSize().then(insets)) {
+                        visibleHandoff?.let { request ->
+                            Row(
+                                Modifier.background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(stringResource(R.string.codex_web_handoff_prompt), Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { manager.completeHandoff(request.id, false) }) {
+                                    Text(stringResource(R.string.common_cancel))
+                                }
+                                TextButton(onClick = {
+                                    if (browserWorkspace.handoff.value === request) showBrowser(request.target)
+                                }) { Text(stringResource(R.string.codex_web_handoff_open)) }
+                            }
+                        }
                         AIChatPanel(
                             viewModel = agentViewModel,
                             settingsViewModel = settingsViewModel,
@@ -979,6 +1004,15 @@ fun AppNavigation(
                                 }
                             }
                         )
+                    }
+                }
+                val chatSurface: @Composable () -> Unit = {
+                    CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalUriHandler provides fileUriHandler,
+                        com.aicode.feature.agent.presentation.component.LocalArtifactDirectory provides ::openArtifactDirectory,
+                        com.aicode.feature.agent.presentation.component.LocalArtifactBrowser provides openArtifactBrowser
+                    ) {
+                        chatPanel()
                     }
                 }
                 val editorSurface: @Composable () -> Unit = {
@@ -1613,7 +1647,7 @@ internal fun chatFileRoute(path: String): ChatFileRoute {
         "jks", "jceks", "keystore", "bks", "bcfks", "p12", "pfx", "pkcs12", "pem", "key",
         "der", "cer", "crt", "p8", "pk8", "ppk", "gpg", "kdbx", "db", "sqlite", "sqlite3",
         "bin", "dex", "so", "class", "exe", "dll" -> ChatFileRoute.BLOCK
-        "html", "htm", "xhtml" -> ChatFileRoute.HTML
+        "html", "htm" -> ChatFileRoute.HTML
         in PREVIEWABLE_IMAGE_EXTS, in INSTALLABLE_APK_EXTS -> ChatFileRoute.TREE
         "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub", "zip", "rar", "7z", "tar",
         "gz", "bz2", "xz", "mp3", "wav", "flac", "ogg", "m4a", "mp4", "mkv", "mov", "webm" -> ChatFileRoute.VIEW

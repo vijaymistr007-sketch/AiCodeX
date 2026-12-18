@@ -16,6 +16,7 @@ class ChatFileRouteTest {
     @Test fun dispatchUsesOnlyTheLastPathComponent() {
         assertEquals(ChatFileRoute.HTML, route("demo.HTML#section"))
         assertEquals(ChatFileRoute.HTML, route("./a b/page.htm:8"))
+        assertEquals(ChatFileRoute.TEXT, route("./page.XHTML#section"))
         assertEquals(ChatFileRoute.TREE, route("/tmp/test.PNG"))
         assertEquals(ChatFileRoute.TREE, route("app.apk"))
         assertEquals(ChatFileRoute.VIEW, route("slides.pdf"))

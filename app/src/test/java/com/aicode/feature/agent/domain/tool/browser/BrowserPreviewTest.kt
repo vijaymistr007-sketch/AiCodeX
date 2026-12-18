@@ -1,6 +1,15 @@
 package com.aicode.feature.agent.domain.tool.browser
 
+import com.aicode.feature.agent.domain.container.ContainerInstaller
+import com.aicode.feature.settings.data.repository.ContainerSettingsRepository
+import com.aicode.feature.workspace.data.repository.WorkspaceRepository
+import com.aicode.feature.workspace.domain.LocalFileAccess
+import com.aicode.feature.workspace.domain.PathHomeResolver
+import com.aicode.feature.workspace.domain.WorkspacePathMapper
 import com.aicode.feature.workspace.domain.model.WorkspaceRef
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.emptyFlow
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -36,7 +45,75 @@ class BrowserPreviewTest {
         assertEquals(inside.canonicalFile, checkedWorkspaceFile(root, inside))
     }
 
-    @Test fun foregroundAndHandoffAreSingleUseAndScoped() = runBlocking {
+    @Test fun localDirectoryAndSelectedDocumentAreResolvedSeparately() {
+        val workspace = mockk<WorkspaceRepository>()
+        val installer = mockk<ContainerInstaller>()
+        val settings = mockk<ContainerSettingsRepository>()
+        val home = mockk<PathHomeResolver>()
+        every { workspace.currentPath() } returns temp.root.absolutePath
+        every { installer.aicodeDir } returns temp.root.resolve("global")
+        every { installer.rootfsDirFor(any()) } returns temp.root.resolve("rootfs")
+        every { settings.activeProfileFlow } returns emptyFlow()
+        every { home.home() } returns "/root"
+        every { home.expandHome(any()) } answers { firstArg<String>().replaceFirst("~/", "/root/") }
+        val access = LocalFileAccess(WorkspacePathMapper(workspace, installer, settings, home))
+        val root = access.copyToLocal("~/workspace")
+        assertEquals(temp.root.canonicalFile, root.canonicalFile)
+        temp.newFile("a b.html").writeText("<title>first</title>")
+        temp.newFile("second.html").writeText("<title>second</title>")
+        temp.newFile("style.css")
+        val first = checkedWorkspaceFile(root, access.copyToLocal("~/workspace/a b.html"))
+        val second = checkedWorkspaceFile(root, access.copyToLocal("~/workspace/second.html"))
+        assertTrue(runCatching { checkedWorkspaceFile(first, first) }.isFailure)
+        assertEquals("<title>first</title>", previewResource(first, first.name, true).readText())
+        assertEquals("<title>second</title>", previewResource(second, second.name, true).readText())
+        assertTrue(previewResource(first, "style.css", false).isFile)
+        assertTrue(runCatching { previewResource(first, second.name, true) }.isFailure)
+        assertTrue(runCatching { previewResource(first, first.name, false) }.isFailure)
+        assertTrue(runCatching { previewResource(first, "style.css", true) }.isFailure)
+        Files.createSymbolicLink(root.resolve("alias.css").toPath(), root.resolve("style.css").toPath())
+        assertTrue(runCatching { previewResource(first, "alias.css", false) }.isFailure)
+    }
+
+    @Test fun manualNavigationRequiresCurrentSessionWorkspaceAndTab() = runBlocking {
+        val state = BrowserWorkspaceState()
+        val ref = WorkspaceRef("local", "one")
+        state.invalidate()
+        state.drainAndClear()
+        state.activate(ref)
+        val token = requireNotNull(state.token.value)
+        val target = BrowserForeground("s", token, "tab")
+        assertTrue(state.matchesTarget(target, "s", ref, "tab"))
+        assertFalse(state.matchesTarget(target, "other", ref, "tab"))
+        assertFalse(state.matchesTarget(target, "s", null, "tab"))
+        assertFalse(state.matchesTarget(target, "s", WorkspaceRef("local", "two"), "tab"))
+        assertFalse(state.matchesTarget(target, "s", ref, "other"))
+        state.invalidate()
+        state.drainAndClear()
+        state.activate(ref)
+        assertFalse(state.matchesTarget(target, "s", ref, "tab"))
+    }
+
+    @Test fun manualAndModelPreviewCannotOverlapOrReplay() = runBlocking {
+        val state = BrowserWorkspaceState()
+        val token = requireNotNull(state.token.value)
+        var opens = 0
+        state.withManualPreview(token) {
+            assertTrue(state.modelCalls.isLocked)
+            opens++
+            state.withManualPreview(token) { opens++ }
+        }
+        assertFalse(state.modelCalls.isLocked)
+        val pending = state.beginHandoff(BrowserForeground("s", token, "tab"))
+        state.withManualPreview(token) { opens++ }
+        state.completeHandoff(pending.id, false)
+        assertFalse(pending.completed.await())
+        assertEquals(1, opens)
+        assertTrue(runCatching { state.withManualPreview(token) { error("load failed") } }.isFailure)
+        assertFalse(state.modelCalls.isLocked)
+    }
+
+    @Test fun handoffRejectsStaleCompletionAndCancelsOnInvalidation() = runBlocking {
         val state = BrowserWorkspaceState()
         val ref = WorkspaceRef("local", "one")
         state.invalidate()
@@ -45,28 +122,19 @@ class BrowserPreviewTest {
         val token = requireNotNull(state.token.value)
         val event = BrowserForeground("s", token, "tab-1")
         val pending = state.beginHandoff(event)
-        assertTrue(state.consumeForeground(event, "s", ref, "tab-1"))
-        assertFalse(state.consumeForeground(event, "s", ref, "tab-1"))
+        assertTrue(state.handoff.value === pending)
         assertFalse(pending.completed.isCompleted)
         state.completeHandoff("stale", true)
         assertFalse(pending.completed.isCompleted)
         state.completeHandoff(pending.id, true)
         assertTrue(pending.completed.await())
-        val mismatch = state.beginHandoff(event)
-        assertFalse(state.consumeForeground(event, "other", ref, "tab-1"))
-        assertFalse(mismatch.completed.await())
-        state.requestForeground(event)
-        assertFalse(state.consumeForeground(event, "s", ref, "tab-2"))
-        state.offerHtmlPreview("s", token, "~/workspace/index.html")
-        val preview = requireNotNull(state.preview.value)
-        assertTrue(state.consumePreview(preview))
-        assertFalse(state.consumePreview(preview))
+        assertNull(state.handoff.value)
         val cancelled = state.beginHandoff(event)
+        state.completeHandoff(pending.id, true)
+        assertFalse(cancelled.completed.isCompleted)
         state.invalidate()
         assertTrue(cancelled.completed.isCancelled)
         assertNull(state.handoff.value)
-        assertNull(state.foregroundRequests.value)
-        state.offerHtmlPreview("s", token, "~/workspace/index.html")
-        assertNull(state.preview.value)
+        assertTrue(runCatching { state.beginHandoff(event) }.isFailure)
     }
 }

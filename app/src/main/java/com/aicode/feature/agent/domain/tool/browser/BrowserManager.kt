@@ -177,10 +177,22 @@ internal fun workspaceHtml(input: String): String {
 }
 
 internal fun checkedWorkspaceFile(root: File, file: File): File {
+    require(root.isDirectory)
     val canonical = file.canonicalFile
     require(canonical.toPath().startsWith(root.canonicalFile.toPath()) && canonical.isFile)
     require(canonical.extension.lowercase() == file.extension.lowercase())
     return canonical
+}
+
+internal fun previewResource(document: File, relative: String, mainFrame: Boolean): File {
+    val root = requireNotNull(document.parentFile)
+    require(root.canonicalFile == root && relative.split('/').none { it.isBlank() || it == "." || it == ".." })
+    val requested = File(root, relative)
+    val target = checkedWorkspaceFile(root, requested)
+    require(target == requested.absoluteFile)
+    if (mainFrame) require(target == document)
+    else require(target.extension.lowercase() !in setOf("html", "htm"))
+    return target
 }
 
 @Singleton
@@ -194,7 +206,6 @@ class BrowserManager @Inject constructor(
     internal val handoff get() = workspace.handoff
 
     internal fun completeHandoff(id: String, success: Boolean) = workspace.completeHandoff(id, success)
-    internal fun requestHandoffForeground(id: String) = workspace.requestHandoffForeground(id)
 
     internal suspend fun validateHtml(input: String, token: BrowserWorkspaceToken): File = withContext(Dispatchers.IO) {
         requireWorkspace(token)
@@ -214,13 +225,13 @@ class BrowserManager @Inject constructor(
         val file = validateHtml(path, token)
         return withContext(Dispatchers.Main.immediate) {
             requireWorkspace(token)
-            val tab = resolveTab(tabId)
+            val current = resolveTab(tabId)
+            check(current.id == activeTabId)
             val origin = "https://${UUID.randomUUID()}.invalid"
-            check(tab.id == activeTabId)
-            tab.preview = Preview(origin, path, file, token, workspace)
-            tab.webView.settings.allowFileAccess = false
-            tab.webView.settings.allowContentAccess = false
-            loadInto(tab, "$origin/${Uri.encode(file.name)}")
+            val preview = Preview(origin, path, file, token, workspace)
+            val tab = replaceDocument(current, preview)
+            val url = loadInto(tab, "$origin/${Uri.encode(file.name)}")
+            check(preview.served && url.startsWith("$origin/") && tab.webView.url == url && tab.error == null)
             tab.id
         }
     }
@@ -234,30 +245,31 @@ class BrowserManager @Inject constructor(
     }
 
     private class Preview(val origin: String, val path: String, val file: File, val token: BrowserWorkspaceToken, val workspace: BrowserWorkspaceState) {
+        @Volatile var served = false
+
         fun response(request: WebResourceRequest): WebResourceResponse {
+            if (request.isForMainFrame) served = false
             val denied = WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), null)
             return try {
                 workspace.requireCurrent(token)
                 val url = request.url
                 if (request.method != "GET" || !url.toString().startsWith("$origin/")) return denied
                 val relative = url.path?.removePrefix("/") ?: return denied
-                val root = requireNotNull(file.parentFile)
-                if (root.canonicalFile != root || relative.split('/').any { it == ".." }) return denied
-                val target = checkedWorkspaceFile(root, File(root, relative))
+                val target = previewResource(file, relative, request.isForMainFrame)
                 val mime = when (target.extension.lowercase()) {
-                    "html", "htm" -> if (target == file && request.isForMainFrame) "text/html" else return denied
+                    "html", "htm" -> "text/html"
                     "css" -> "text/css"
                     "js", "mjs" -> "text/javascript"
                     "png", "jpeg", "jpg", "gif", "webp", "woff", "woff2", "svg" ->
                         android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(target.extension.lowercase()) ?: return denied
                     else -> return denied
                 }
-                if (request.isForMainFrame && target != file) return denied
                 val headers = mapOf("Cache-Control" to "no-store", "Content-Security-Policy" to
                     "default-src 'self' 'unsafe-inline' data:; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'")
-                if (target != File(root, relative).absoluteFile) return denied
                 val stream = java.nio.file.Files.newInputStream(target.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                WebResourceResponse(mime, if (mime.startsWith("text/")) "UTF-8" else null, 200, "OK", headers, stream)
+                WebResourceResponse(mime, if (mime.startsWith("text/")) "UTF-8" else null, 200, "OK", headers, stream).also {
+                    if (request.isForMainFrame) served = true
+                }
             } catch (_: Exception) { denied }
         }
     }
@@ -317,6 +329,7 @@ class BrowserManager @Inject constructor(
         var dialogTimeout: Runnable? = null,
         val pendingJsCalls: ConcurrentHashMap<String, CompletableDeferred<String>> = ConcurrentHashMap(),
         @Volatile var preview: Preview? = null,
+        var loadCount: Long = 0,
         var loadDeferred: CompletableDeferred<Result<String>>? = null
     ) {
         fun toState(): BrowserTabState = BrowserTabState(
@@ -570,6 +583,19 @@ class BrowserManager @Inject constructor(
         }
     }
 
+    // Keep history, callbacks and resource permissions bound to one browsing context.
+    private fun replaceDocument(old: TabHolder, preview: Preview?): TabHolder {
+        val tab = TabHolder(old.id, WebView(old.themedContext), old.themedContext, old.contextWrapper,
+            old.workspaceToken, preview = preview, loadCount = old.loadCount)
+        configureWebView(tab)
+        tabs[tabs.indexOf(old)] = tab
+        destroyTab(old)
+        updateContainerView()
+        ensureTabReadyForAutomation(tab)
+        publishState()
+        return tab
+    }
+
     private fun configureWebView(tab: TabHolder) {
         val wv = tab.webView
         val tabId = tab.id
@@ -596,20 +622,24 @@ class BrowserManager @Inject constructor(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val tab = tabHolderRef() ?: return
+                if (tab.preview != null && view?.url != url) return
+                val pending = tab.loadDeferred
                 tab.loading = false
                 tab.url = url.orEmpty()
                 if (view != null && nightMode) applyNightModeTo(view)
                 if (view != null && tab.devToolsOpen) injectEruda(view, autoShow = false)
                 val finish = {
-                    tab.loadDeferred?.complete(Result.success(url.orEmpty()))
-                    tab.loadDeferred = null
-                    publishState()
+                    if (tab.loadDeferred === pending) {
+                        tab.loadDeferred = null
+                        publishState()
+                        pending?.complete(Result.success(url.orEmpty()))
+                    }
                 }
                 if (view == null) {
                     finish()
                 } else {
                     view.evaluateJavascript("(function(){return document.title})()") { result ->
-                        if (tabHolderRef() == null) return@evaluateJavascript
+                        if (tabHolderRef() == null || tab.loadDeferred !== pending) return@evaluateJavascript
                         val title = result?.trim()?.trim('"') ?: ""
                         tab.title = title
                         finish()
@@ -1203,6 +1233,30 @@ class BrowserManager @Inject constructor(
 
     // ================= 多标签页管理 API =================
 
+    internal suspend fun openNewTab(token: BrowserWorkspaceToken, load: suspend (String) -> Unit): String =
+        withContext(Dispatchers.Main.immediate) {
+            requireWorkspace(token)
+            val previous = activeTabId
+            check(tabs.size < MAX_TABS)
+            val id = createTabInternal("tab-${tabSeq++}", null, token).id
+            try {
+                load(id)
+                requireWorkspace(token)
+                id
+            } catch (failure: Throwable) {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    val tab = findTab(id)
+                    if (tab != null && tab.loadCount <= 1 && tab.workspaceToken === token && workspace.isCurrent(token) &&
+                        (tab.url.isBlank() || tab.url == "about:blank" || tab.error != null || tab.loading || tab.preview?.served == false)) {
+                        val restore = activeTabId == id
+                        closeTab(id)
+                        if (restore && previous.isNotBlank()) selectTab(previous)
+                    }
+                }
+                throw failure
+            }
+        }
+
     suspend fun newTab(url: String? = null): String = withContext(Dispatchers.Main) {
         if (tabs.size >= MAX_TABS) {
             throw IllegalStateException("已达到最大标签页数量限制 ($MAX_TABS)")
@@ -1270,10 +1324,12 @@ class BrowserManager @Inject constructor(
             else -> SEARCH_ENGINE_URL + Uri.encode(target)
         }
         return withContext(Dispatchers.Main) {
-            val tab = resolveTab(tabId)
-            val preview = tab.preview
-            if (preview != null && resolved?.startsWith(preview.origin + "/") != true) tab.preview = null
-            tab.webView.settings.allowFileAccess = resolved?.startsWith("file://") == true
+            val current = resolveTab(tabId)
+            val preview = current.preview
+            val fileAccessRequired = resolved?.startsWith("file://") == true
+            val tab = if ((preview != null && resolved?.startsWith(preview.origin + "/") != true) ||
+                current.webView.settings.allowFileAccess != fileAccessRequired) replaceDocument(current, null) else current
+            tab.webView.settings.allowFileAccess = fileAccessRequired
             if (resolved != null) {
                 loadInto(tab, resolved)
             } else {
@@ -1343,9 +1399,15 @@ class BrowserManager @Inject constructor(
 
     private suspend fun loadInto(tab: TabHolder, finalUrl: String): String {
         val deferred = CompletableDeferred<Result<String>>()
+        tab.loadCount++
+        tab.loadDeferred?.cancel()
         tab.loadDeferred = deferred
-        tab.webView.loadUrl(finalUrl)
-        return withTimeout(NAVIGATE_TIMEOUT_MS) { deferred.await() }.getOrThrow()
+        try {
+            tab.webView.loadUrl(finalUrl)
+            return withTimeout(NAVIGATE_TIMEOUT_MS) { deferred.await() }.getOrThrow()
+        } finally {
+            if (tab.loadDeferred === deferred) tab.loadDeferred = null
+        }
     }
 
     suspend fun evaluateJavaScript(script: String, tabId: String? = null): String? = withContext(Dispatchers.Main) {

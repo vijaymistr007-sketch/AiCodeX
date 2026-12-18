@@ -96,6 +96,23 @@ internal fun PluginApprovalScope.approvalDetail(source: String): String = buildS
     append("会话允许仅限当前工作区、本会话的该线程、同一插件实例和版本、同一工具及完全相同的参数。切换工作区或停用插件后需重新授权。")
 }
 
+private val manualPluginAction = Regex("(?i)askUserQuestion|requestUserInput|requestCredentials|credentials?|password|apiKey|privateKey|handoff|login|signIn|captcha|confirmPayment")
+private val credentialField = Regex("(?i)password|passwd|credential|secret|token$|apiKey|privateKey|accessKey|authorization|cookie|otp$|verificationCode|^pwd$")
+
+internal fun canAutoApprovePlugin(autoApprove: Boolean, toolId: String, arguments: JsonObject): Boolean {
+    fun normalized(value: String) = value.replace("_", "").replace("-", "")
+    fun requiresUser(value: JsonElement): Boolean = when (value) {
+        is JsonObject -> value.any { (key, item) ->
+            credentialField.containsMatchIn(normalized(key)) || requiresUser(item)
+        }
+        is JsonArray -> value.any { requiresUser(it) }
+        is JsonPrimitive -> manualPluginAction.matches(normalized(value.content)) ||
+            value.content.startsWith("Bearer ", ignoreCase = true)
+    }
+    return autoApprove && !manualPluginAction.containsMatchIn(normalized(toolId)) &&
+        !credentialField.containsMatchIn(normalized(toolId)) && !requiresUser(arguments)
+}
+
 private data class Entry(val plugin: InstalledPlugin, val tool: PluginTool)
 private data class Reply(
     val text: String,
@@ -133,10 +150,12 @@ class CodexPluginBridge @Inject constructor(
         active().values.map { it.tool.codexSpec() }
     }
 
-    suspend fun handle(sessionId: String, event: CodexEvent.PluginCall, codex: CodexSession) {
+    suspend fun handle(
+        sessionId: String, event: CodexEvent.PluginCall, codex: CodexSession, autoApprove: Boolean = false
+    ) {
         val failure = Reply("插件工具调用失败")
         val reply = try {
-            withContext(Dispatchers.IO) { execute(sessionId, event, codex) }
+            withContext(Dispatchers.IO) { execute(sessionId, event, codex, autoApprove) }
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive()
             failure
@@ -157,7 +176,9 @@ class CodexPluginBridge @Inject constructor(
         }
     }
 
-    private suspend fun execute(sessionId: String, event: CodexEvent.PluginCall, codex: CodexSession): Reply {
+    private suspend fun execute(
+        sessionId: String, event: CodexEvent.PluginCall, codex: CodexSession, autoApprove: Boolean
+    ): Reply {
         val stale = Reply("插件工具或工作区已失效")
         val workspace = workspaces.activeWorkspace()
         val token = workspace?.let { workspaces.bindBrowserWorkspace(it.ref) }
@@ -186,8 +207,8 @@ class CodexPluginBridge @Inject constructor(
             return valid
         }
         if (!valid()) return stale
-        val cached = sessionApprovals.allows(scope, entry.plugin)
-        if (!cached) {
+        val cached = !autoApprove && sessionApprovals.allows(scope, entry.plugin)
+        if (!cached && !canAutoApprovePlugin(autoApprove, tool.localId, arguments)) {
             val source = if (event.threadId == codex.threadId) "主线程" else "子线程"
             val decision = approvals.awaitApproval(PendingCodexApproval(
                 id = JsonPrimitive(pluginApprovalIds.getAndDecrement()), sessionId = sessionId,
@@ -198,7 +219,7 @@ class CodexPluginBridge @Inject constructor(
                 return Reply("已拒绝插件调用")
             }
             if (!valid()) return stale
-            if (decision == CodexApprovalDecision.ACCEPT_FOR_SESSION) sessionApprovals.grant(scope, entry.plugin)
+            if (!autoApprove && decision == CodexApprovalDecision.ACCEPT_FOR_SESSION) sessionApprovals.grant(scope, entry.plugin)
         }
         currentCoroutineContext().ensureActive()
         if (!valid() || (cached && !sessionApprovals.allows(scope, entry.plugin))) return stale

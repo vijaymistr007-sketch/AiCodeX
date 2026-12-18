@@ -36,7 +36,7 @@ internal class CodexDynamicTools(pluginTools: List<JsonObject>) {
         for (entry in (value["data"] as? JsonArray).orEmpty()) {
             val server = entry as? JsonObject ?: continue
             val serverName = server.string("name") ?: continue
-            val environment = server.string("environmentId")
+            val environment = server.string("environmentId")?.takeIf { it.isNotBlank() }
             if (server.string("authStatus") == "notLoggedIn" ||
                 server.string("runtimeStatus") in setOf("disabled", "failed", "cancelled", "authenticationRequired") ||
                 !server.string("toolsError").isNullOrBlank()) continue
@@ -44,6 +44,7 @@ internal class CodexDynamicTools(pluginTools: List<JsonObject>) {
             for (toolEntry in tools) {
                 val tool = toolEntry.value as? JsonObject ?: continue
                 val toolName = toolEntry.key.takeIf { it.isNotBlank() } ?: continue
+                if (!CodexMcpBridge.validNames(serverName, environment, toolName)) continue
                 val name = mcpName(serverName, environment, toolName)
                 val inputSchema = tool["inputSchema"] as? JsonObject ?: continue
                 val description = tool.string("description") ?: "MCP tool $serverName/$toolName"
@@ -77,10 +78,13 @@ internal class CodexDynamicTools(pluginTools: List<JsonObject>) {
 
     private fun mcpName(server: String, environment: String?, tool: String): String {
         val stable = "mcp__$server${environment?.let { "__${it}" }.orEmpty()}__$tool"
-        if (stable.matches(Regex("[A-Za-z0-9_-]{1,64}"))) return stable
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(stable.toByteArray())
+        val parts = listOfNotNull(server, environment, tool)
+        val canonical = parts.all { "__" !in it && !it.startsWith('_') && !it.endsWith('_') }
+        if (canonical && stable.matches(Regex("[A-Za-z0-9_-]{1,64}"))) return stable
+        val identity = if (canonical) stable else parts.joinToString("\u0000")
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
             .take(6).joinToString("") { "%02x".format(it) }
-        val safe = stable.map { if (it.isLetterOrDigit() || it == '_' || it == '-') it else '_' }.joinToString("")
+        val safe = stable.replace(Regex("[^A-Za-z0-9_-]"), "_")
         return safe.take(50).trimEnd('_', '-') + "__" + digest
     }
 

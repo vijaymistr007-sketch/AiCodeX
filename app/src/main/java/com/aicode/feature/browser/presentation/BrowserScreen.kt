@@ -142,10 +142,11 @@ fun BrowserScreen(
     embedded: Boolean = false
 ) {
     val state by browserManager.state.collectAsStateWithLifecycle()
-    val handoff by browserManager.handoff.collectAsStateWithLifecycle()
+    val pendingHandoff by browserManager.handoff.collectAsStateWithLifecycle()
     val activeTab = state.activeTab
     val activeTabId = state.activeTabId
     val workspaceToken = state.workspaceToken
+    val handoff = pendingHandoff?.takeIf { it.target.token === workspaceToken && it.target.tabId == activeTabId }
     val scope = rememberCoroutineScope()
 
     // 每个页面实例各持一个容器：NavHost 过渡期间新旧页面会短暂共存，若共用同一个 FrameLayout，
@@ -232,7 +233,7 @@ fun BrowserScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            handoff?.takeIf { it.target.token === workspaceToken && it.target.tabId == activeTabId }?.let { request ->
+            handoff?.let { request ->
                 Surface(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.md),
                     shape = RoundedCornerShape(16.dp),
@@ -246,8 +247,12 @@ fun BrowserScreen(
                         Text(stringResource(R.string.codex_web_handoff_waiting), modifier = Modifier.weight(1f))
                         TextButton(onClick = ::leaveBrowser) { Text(stringResource(R.string.common_cancel)) }
                         TextButton(onClick = {
-                            browserManager.completeHandoff(request.id, true)
-                            if (!embedded) onNavigateBack()
+                            val current = browserManager.state.value
+                            if (browserManager.handoff.value === request && current.workspaceToken === request.target.token &&
+                                current.activeTabId == request.target.tabId) {
+                                browserManager.completeHandoff(request.id, true)
+                                if (!embedded) onNavigateBack()
+                            }
                         }) {
                             Text(stringResource(R.string.codex_web_handoff_done))
                         }

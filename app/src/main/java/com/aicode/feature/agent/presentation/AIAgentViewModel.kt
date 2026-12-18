@@ -1219,6 +1219,33 @@ class AIAgentViewModel @Inject constructor(
         sendBrowse(BrowseReload(full = true))
     }
 
+    internal suspend fun revealArtifactDirectory(item: AgentAttachment, root: Workspace, sessionId: String): String? {
+        val scope = browseScope ?: return null
+        fun current(): Boolean {
+            val session = currentSessionState.value ?: return false
+            return root.available && scope === browseScope && scope.workspaceModel == root &&
+                _currentWorkspaceModel.value == root && scope.backendId == ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID &&
+                root.backendId == scope.backendId && activeExternalSession.value == null &&
+                currentSessionId.value == sessionId && session.id == sessionId && session.workspacePath == root.path &&
+                (session.workspaceRef == null || session.workspaceRef == root.ref)
+        }
+        if (!current()) return null
+        val paths = com.aicode.feature.agent.presentation.component.artifactDirectories(root.path, item)
+        val target = paths.lastOrNull() ?: return null
+        val updated = _expandedPaths.value + paths
+        _expandedPaths.value = updated
+        saveExpansion(scope, updated)
+        refreshBrowseDirs(paths.toSet())
+        return kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+            val state = browseState.first { state ->
+                !current() || state is FileBrowseState.Error ||
+                    (state is FileBrowseState.Success && state.nodes.any { it.path == target && it.isExpanded })
+            }
+            if (!current() || state !is FileBrowseState.Success) return@withTimeoutOrNull null
+            target.takeIf { state.nodes.any { node -> node.path == target && node.isExpanded && !node.hasError } }
+        }
+    }
+
     /** 让指定目录失效并在下一轮重读（写操作后只刷新受影响的父目录）。 */
     private fun refreshBrowseDirs(paths: Set<String>) {
         if (paths.isEmpty()) return
@@ -1670,12 +1697,11 @@ class AIAgentViewModel @Inject constructor(
                     ChatMessagesState(
                         sessionId = id,
                         messages = list.asSequence()
-                            .filterNot {
-                                it.role == MessageRole.ASSISTANT.name &&
-                                    !it.content.hasVisibleContent() &&
-                                    it.reasoning.isNullOrEmpty()
-                            }
                             .map { entity -> entity.toUIMessage() }
+                            .filterNot {
+                                it.role == MessageRole.ASSISTANT && !it.content.hasVisibleContent() &&
+                                    it.reasoning.isNullOrEmpty() && it.attachments.isEmpty()
+                            }
                             .toList(),
                         loaded = true,
                         hasMore = list.size >= limit,
@@ -2037,6 +2063,7 @@ class AIAgentViewModel @Inject constructor(
     ): EnqueueAgentRequestResult {
         val ext = _activeExternalSession.value
         if (ext != null && (targetSessionId == null || targetSessionId == ext.id)) {
+            if (inputAttachments.isNotEmpty() || inputImages.isNotEmpty()) return EnqueueAgentRequestResult.AttachmentsUnsupported
             if (agentRunManager.isSessionRunning(ext.id)) {
                 return EnqueueAgentRequestResult.ExternalSessionBusy
             }
@@ -2095,27 +2122,37 @@ class AIAgentViewModel @Inject constructor(
 
     internal suspend fun commandTerminals(link: CommandTerminal, stop: SessionTerminal?): TerminalPage {
         val target = link.target
+        val terminalTarget = link.terminalTarget
         fun active(): Boolean {
             val state = messagesState.value
             return target == compactTarget.value && target.matches(currentSessionId.value, target.threadId) &&
+                codexBackend.ownsThread(target, link.threadId) &&
                 activeExternalSession.value == null && state.loaded && state.sessionId == target.sessionId
         }
-        val unavailable = TerminalPage(target, notice = "会话已切换或连接已断开")
+        val unavailable = TerminalPage(terminalTarget, notice = "会话已切换或连接已断开")
         if (!active()) return unavailable
-        val page = codexBackend.backgroundTerminals(target)?.toTerminalPage(target)
-            ?: return TerminalPage(target, notice = "读取失败，请检查连接和 Codex 版本")
-        if (!active()) return unavailable
+        suspend fun readPage(failure: String): TerminalPage {
+            val result = codexBackend.backgroundTerminals(target, link.threadId)?.toTerminalPage(terminalTarget)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!active()) return unavailable
+            return result ?: TerminalPage(terminalTarget, notice = failure)
+        }
+        val page = readPage("读取失败，请检查连接和 Codex 版本")
+        if (page.notice != null) return page
         if (stop == null) return page
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (!link.matches(page, stop)) return page.copy(notice = "终端已变化，未发送终止请求")
-        val sent = codexBackend.terminateBackgroundTerminal(target, link.processId)
         if (!active()) return unavailable
-        val updated = codexBackend.backgroundTerminals(target)?.toTerminalPage(target)
-            ?: return TerminalPage(target, notice = "无法确认终止结果，请刷新")
+        val sent = codexBackend.terminateBackgroundTerminal(target, link.processId, link.threadId)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (!active()) return unavailable
+        val updated = readPage("无法确认终止结果，请刷新")
+        if (updated.notice != null) return updated
         return updated.copy(notice = when {
             !sent -> "终止请求失败，请检查列表"
-            updated.rows.any { it.processId == link.processId } -> "终端仍在列表中，请稍后刷新"
+            link.matches(updated, stop) -> "终端仍在列表中，请稍后刷新"
+            updated.rows.any { it.processId == link.processId } -> "进程 ID 已被其他终端使用"
+            updated.more -> "首页未找到该终端，无法确认退出"
             else -> "该终端已不在列表中"
         })
     }

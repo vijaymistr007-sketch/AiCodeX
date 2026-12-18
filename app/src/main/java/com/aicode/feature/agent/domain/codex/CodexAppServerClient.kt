@@ -115,7 +115,6 @@ class CodexAppServerClient(
         } catch (e: Exception) {
             FileLogger.w(TAG, "MCP 工具清单读取失败: ${e.javaClass.simpleName}")
             dynamicTools.clearMcp()
-            dynamicTools.addMcpServers(buildJsonObject { put("data", JsonArray(emptyList())) })
         }
     }
     private val toolRequests = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()

@@ -7,24 +7,29 @@ import org.junit.Test
 class CodexTurnOwnershipTest {
     private val children = mapOf("child" to "child-turn", "sibling" to "sibling-turn")
 
+    private fun owns(parent: String?, active: String?, children: Map<String, String>, thread: String, turn: String?) =
+        ownsCodexTurn(parent, active, children, thread, turn)
+
     @Test fun mainThreadRequiresConfirmedActiveTurn() {
-        assertTrue(ownsCodexTurn("main", "current", false, children, "main", "current"))
-        assertFalse(ownsCodexTurn("main", "current", true, children, "main", "current"))
-        assertFalse(ownsCodexTurn("main", "current", false, children, "main", "previous"))
-        assertFalse(ownsCodexTurn("main", null, false, children, "main", "current"))
+        assertTrue(owns("main", "current", children, "main", "current"))
+        assertFalse(owns("main", null, children, "main", "current"))
+        assertFalse(owns("main", "current", children, "main", "previous"))
+        assertFalse(owns("main", null, children, "child", "child-turn"))
+        assertFalse(owns(null, "current", children, "child", "child-turn"))
+        assertFalse(owns("main", "current", mapOf("main" to "old"), "main", "old"))
     }
 
     @Test fun childTurnMustMatchItsOwnThread() {
-        assertTrue(ownsCodexTurn("main", "current", false, children, "child", "child-turn"))
-        assertFalse(ownsCodexTurn("main", "current", false, children, "child", "sibling-turn"))
-        assertFalse(ownsCodexTurn("main", "current", false, children, "child", "current"))
-        assertFalse(ownsCodexTurn("main", "current", false, children, "unknown", "current"))
+        assertTrue(owns("main", "current", children, "child", "child-turn"))
+        assertFalse(owns("main", "current", children, "child", "sibling-turn"))
+        assertFalse(owns("main", "current", children, "child", "current"))
+        assertFalse(owns("main", "current", children, "unknown", "current"))
     }
 
     @Test fun missingOrBlankTurnNeverMatches() {
-        assertFalse(ownsCodexTurn("main", null, false, children, "main", null))
-        assertFalse(ownsCodexTurn("main", "current", false, children, "unknown", null))
-        assertFalse(ownsCodexTurn("main", " ", false, children, "main", " "))
-        assertFalse(ownsCodexTurn("main", "current", false, mapOf("child" to ""), "child", ""))
+        assertFalse(owns("main", null, children, "main", null))
+        assertFalse(owns("main", "current", children, "unknown", null))
+        assertFalse(owns("main", " ", children, "main", " "))
+        assertFalse(owns("main", "current", mapOf("child" to ""), "child", ""))
     }
 }

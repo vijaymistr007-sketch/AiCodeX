@@ -76,7 +76,6 @@ internal class BrowserRequest(args: JsonObject) {
     val tabId = fields["tabId"]
     val local = url?.takeUnless { it.startsWith("http://") || it.startsWith("https://") }?.let(::workspaceHtml)
     val exports = action in setOf("status", "listTabs", "getText", "getBackbone", "console", "screenshot")
-
     init {
         val allowed = when (action) {
             "navigate", "newTab" -> setOf("url").also {
@@ -100,6 +99,9 @@ internal class BrowserRequest(args: JsonObject) {
     }
 }
 
+internal fun BrowserRequest.requiresExportConfirmation(autoApprove: Boolean, localPage: Boolean) =
+    exports && (!autoApprove || (!localPage && action != "listTabs"))
+
 private data class BrowserOutput(val text: String, val image: AgentImage? = null)
 
 class CodexBrowserExecutor @Inject constructor(
@@ -111,7 +113,10 @@ class CodexBrowserExecutor @Inject constructor(
 ) {
     private val grants = java.util.concurrent.ConcurrentHashMap.newKeySet<BrowserGrant>()
 
-    suspend fun handle(sessionId: String, token: BrowserWorkspaceToken?, codex: CodexSession, event: CodexEvent.BrowserCall) {
+    suspend fun handle(
+        sessionId: String, token: BrowserWorkspaceToken?, codex: CodexSession,
+        event: CodexEvent.BrowserCall, autoApprove: Boolean = false
+    ) {
         var action = "browser"
         var replied = false
         val failed = context.getString(R.string.codex_web_failed)
@@ -158,7 +163,11 @@ class CodexBrowserExecutor @Inject constructor(
                     BrowserGrant(sessionId, event.threadId, token, scope, action, browserArgumentFingerprint(event.arguments))
                 } else null
                 val manual = action == "handoff"
-                if (!confirm(sessionId, if (manual) R.string.codex_web_manual else R.string.codex_web_run, detail, grant)) {
+                if (manual && local != null) {
+                    status = "本地文件可直接在聊天里查看，请继续后台检查并返回文件链接。"
+                    return@withLock
+                }
+                if (!manual && !autoApprove && !confirm(sessionId, R.string.codex_web_run, detail, grant)) {
                     status = denied
                     return@withLock
                 }
@@ -187,8 +196,7 @@ class CodexBrowserExecutor @Inject constructor(
                     }
                 }
                 workspace.requireCurrent(token)
-                workspace.requestForeground(BrowserForeground(sessionId, token, browser.state.value.activeTabId))
-                if (request.exports) {
+                if (request.requiresExportConfirmation(autoApprove, local != null)) {
                     val preview = context.getString(R.string.codex_web_preview, action, result.text)
                     record(preview, result.image)
                     if (!confirm(sessionId, R.string.codex_web_send, "$origin\n$preview")) {
@@ -245,9 +253,12 @@ class CodexBrowserExecutor @Inject constructor(
         val done = context.getString(R.string.codex_web_done)
         when (request.action) {
             "navigate", "newTab" -> {
-                val target = if (request.action == "newTab") browser.newTab() else tab
-                if (request.local != null) browser.openHtml(request.local, token, target)
-                else browser.navigate(requireNotNull(request.url), target)
+                suspend fun load(id: String) {
+                    if (request.local != null) browser.openHtml(request.local, token, id)
+                    else browser.navigate(requireNotNull(request.url), id)
+                }
+                if (request.action == "newTab" || tab == null) browser.openNewTab(token, ::load)
+                else load(tab)
                 return BrowserOutput(done)
             }
             "selectTab", "closeTab" -> {

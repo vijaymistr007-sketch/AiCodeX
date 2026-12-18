@@ -2759,7 +2759,7 @@
     <string name="settings_agent_engine_codex_desc">External Codex app-server, JSON-RPC over stdio</string>
     <string name="settings_agent_engine_active">Active</string>
     <string name="settings_agent_engine_auto_approve">Auto-approve</string>
-    <string name="settings_agent_engine_auto_approve_desc">Allow Codex command / file-change requests automatically; turn off to confirm in a panel</string>
+    <string name="settings_agent_engine_auto_approve_desc">Automatically approve routine commands, file operations, basic actions and local previews in the built-in browser, and routine MCP and plugin calls. Sending external web content back to Codex and actions that require your involvement, such as entering credentials, still require your confirmation.</string>
     <string name="settings_agent_engine_note">Codex CLI is bundled. Sign in or configure a provider.</string>
     <string name="settings_codex_prompt">Prompts</string>
     <string name="cx_builtin_prompt">Default: Codex built-in prompt + AGENTS.md</string>

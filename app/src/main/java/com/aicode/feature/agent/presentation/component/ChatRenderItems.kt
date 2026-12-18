@@ -318,12 +318,10 @@ internal fun splitChatTurns(messages: List<AgentUIMessage>): Pair<List<AgentUIMe
 /**
  * 该消息在整轮折叠里是否「常显」——不参与过程折叠，无论轮展开与否都显示。
  *
- * 仅限带附件的工具（sendFile / generateImage 产出的文件行）：文件就是结果本身，折进
- * 「N 次工具调用」或整轮折叠等于把产出物藏起来。后台通知与压缩卡片是过程性提示，
- * 随过程一起折叠（见 [isSystemCardInTurn]）。
+ * 文件可能先于最后一条回复生成，折叠过程时仍需保留附件。
  */
 private fun AgentUIMessage.isPersistentInTurn(): Boolean =
-    role == MessageRole.TOOL && attachments.isNotEmpty()
+    (role == MessageRole.TOOL || role == MessageRole.ASSISTANT) && attachments.isNotEmpty() && !isSystemCardInTurn()
 
 /**
  * 系统注入的卡片型消息（后台通知条 / 压缩标记·摘要·失败）：折进轮过程，且不得被选为
@@ -334,7 +332,7 @@ private fun AgentUIMessage.isSystemCardInTurn(): Boolean =
 
 /** 能否作为一轮的「结果」：最后一条有可见正文的普通助手消息（系统卡片不算，见 [isSystemCardInTurn]）。 */
 internal fun AgentUIMessage.isResultCandidate(): Boolean =
-    role == MessageRole.ASSISTANT && !isSystemCardInTurn() && content.hasVisibleContent()
+    role == MessageRole.ASSISTANT && !isSystemCardInTurn() && (content.hasVisibleContent() || attachments.isNotEmpty())
 
 /**
  * 只把普通、已完成、未拆块的助手正文交给显示转化；流式尾部、思考、工具、用户、
@@ -389,7 +387,6 @@ private fun buildTurnProcessItems(
             continue
         }
         when {
-            message.isPersistentInTurn() -> Unit
             message.id == resultId -> {
                 if (!message.reasoning.isNullOrEmpty()) {
                     out += ChatRenderItem(
@@ -399,6 +396,7 @@ private fun buildTurnProcessItems(
                     )
                 }
             }
+            message.isPersistentInTurn() -> Unit
             message.role == MessageRole.ASSISTANT && !message.isSystemCardInTurn() -> {
                 if (!message.reasoning.isNullOrEmpty()) {
                     out += ChatRenderItem(

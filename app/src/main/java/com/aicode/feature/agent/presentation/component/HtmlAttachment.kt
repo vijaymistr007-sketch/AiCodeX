@@ -47,14 +47,14 @@ internal fun AgentAttachment.isLocalHtml() = !hasExternalSource && !isImage && (
         mimeType.substringBefore(';').trim().equals("text/html", true)
     )
 
-private const val MaxBytes = 2 * 1024 * 1024
+internal const val HtmlPreviewMaxBytes = 2 * 1024 * 1024
 private data class HtmlSnapshot(val bytes: ByteArray, val source: String, val page: String)
 
 private fun snapshot(path: String): HtmlSnapshot {
     val file = File(path)
-    require(file.isAbsolute && file.canonicalFile == file && file.isFile && file.length() <= MaxBytes)
+    require(file.isAbsolute && file.canonicalFile == file && file.isFile && file.length() <= HtmlPreviewMaxBytes)
     val bytes = Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
-        val buffer = ByteArray(file.length().coerceIn(0L, MaxBytes.toLong()).toInt() + 1)
+        val buffer = ByteArray(file.length().coerceIn(0L, HtmlPreviewMaxBytes.toLong()).toInt() + 1)
         var size = 0
         while (size < buffer.size) {
             val count = input.read(buffer, size, buffer.size - size)
@@ -91,8 +91,16 @@ private fun snapshot(path: String): HtmlSnapshot {
 private val blockedAttributes = setOf("action", "formaction", "srcdoc", "srcset", "poster", "ping", "background", "autofocus", "contenteditable")
 
 @Composable
-internal fun HtmlAttachment(attachment: AgentAttachment, header: @Composable (() -> Unit) -> Unit) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+internal fun HtmlAttachment(
+    attachment: AgentAttachment,
+    actions: (@Composable (() -> Unit) -> Unit)? = null,
+    header: @Composable (() -> Unit) -> Unit
+) {
+    var expanded by if (actions == null) {
+        rememberSaveable { mutableStateOf(false) }
+    } else {
+        remember { mutableStateOf(false) }
+    }
     var failed by remember { mutableStateOf(false) }
     val snapshot by produceState<HtmlSnapshot?>(null, attachment.localPath) {
         value = withContext(Dispatchers.IO) { runCatching { snapshot(attachment.localPath) }.getOrNull() }
@@ -100,7 +108,11 @@ internal fun HtmlAttachment(attachment: AgentAttachment, header: @Composable (()
     }
     val data = snapshot
     if (failed) {
-        Text(attachment.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (actions == null) Text(attachment.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        else Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(attachment.fileName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            actions {}
+        }
         Text(stringResource(R.string.chat_html_error), style = MaterialTheme.typography.bodySmall)
         return
     }
@@ -116,11 +128,11 @@ internal fun HtmlAttachment(attachment: AgentAttachment, header: @Composable (()
         }
         Text(stringResource(R.string.chat_html_mode), style = MaterialTheme.typography.labelSmall)
     }
-    if (expanded && data != null) HtmlViewer(attachment.fileName, data) { expanded = false }
+    if (expanded && data != null) HtmlViewer(attachment.fileName, data, actions) { expanded = false }
 }
 
 @Composable
-private fun HtmlViewer(name: String, data: HtmlSnapshot, close: () -> Unit) {
+private fun HtmlViewer(name: String, data: HtmlSnapshot, actions: (@Composable (() -> Unit) -> Unit)?, close: () -> Unit) {
     var source by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -144,7 +156,8 @@ private fun HtmlViewer(name: String, data: HtmlSnapshot, close: () -> Unit) {
                     TextButton(onClick = { source = !source }) {
                         Text(stringResource(if (source) R.string.chat_html_preview else R.string.chat_html_source))
                     }
-                    TextButton(onClick = { save.launch(File(name).name.ifBlank { "page.html" }) }) {
+                    if (actions != null) actions(close)
+                    else TextButton(onClick = { save.launch(File(name).name.ifBlank { "page.html" }) }) {
                         Text(stringResource(R.string.common_save))
                     }
                 }

@@ -539,8 +539,12 @@ fun AIChatPanel(
 
     fun handlePickedAttachments(uris: List<Uri>, images: Boolean) {
         if (uris.isEmpty()) return
-        val useDraftCache = false
-        if (projectRoot.isBlank() && !useDraftCache) {
+        if (uploadingCount > 0) return
+        if (activeExternalSession != null) {
+            Toast.makeText(context, R.string.chat_attachment_workflow_unsupported, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (projectRoot.isBlank() || currentSessionId == null) {
             Toast.makeText(context, emptyWorkspaceMessage(context), Toast.LENGTH_SHORT).show()
             return
         }
@@ -555,14 +559,11 @@ fun AIChatPanel(
             val failures = mutableListOf<String>()
             uploadingCount = selected.size
             try {
-                selected.forEach { uri ->
+                for (uri in selected) {
+                    if (viewModel.currentSessionId.value != targetSessionId) break
                     runCatching {
-                        if (useDraftCache) {
-                            copyUriToDraftAttachment(context, uri, includeImageData = images)
-                        } else {
-                            copyUriToWorkspace(context, uri, viewModel.fileAccess, includeImageData = images)
-                                .toPendingAttachment()
-                        }
+                        copyUriToWorkspace(context, uri, viewModel.fileAccess, includeImageData = images)
+                            .toPendingAttachment()
                     }.onSuccess { uploaded ->
                         viewModel.addAttachmentDraft(uploaded, targetSessionId)
                         successCount += 1
@@ -860,16 +861,9 @@ fun AIChatPanel(
         val text = (planRequest ?: inputText).trim()
         val attachments = if (planRequest == null) pendingAttachments else emptyList()
         if (text.isNotEmpty() || attachments.isNotEmpty()) {
-            val modelSupportsVision = false
-            val usesPluginAttachmentWorkflow = false
-            val promptAttachments = if (modelSupportsVision) attachments.filterNot { it.isImage } else attachments
-            val modelRequest = appendAttachmentsToRequest(context, text, promptAttachments)
-            // 插件工作流只从附件列表建立句柄；同一张图不再同时塞进 images，避免重复下发。
-            val images = if (modelSupportsVision && !usesPluginAttachmentWorkflow) {
-                attachments.toAgentImages()
-            } else {
-                emptyList()
-            }
+            if (uploadingCount > 0 || currentSessionId == null || currentSessionId != viewModel.currentSessionId.value) return false
+            val modelRequest = appendAttachmentsToRequest(context, text, attachments)
+            val images = attachments.toAgentImages()
             // 统一走队列：AI 忙时入队（等本轮结束后自动发送下一条），空闲时直接发送。
             // 斜杠命令在 ViewModel 内（agent workflow 之前）分流执行，无需在此区分。
             val result = viewModel.enqueueAgentRequest(

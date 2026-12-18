@@ -1,9 +1,8 @@
 <resources>
-    <string name="codex_web_open_html">在浏览器中运行此 HTML 及其本地脚本？</string>
-    <string name="codex_web_open">打开预览</string>
+    <string name="codex_web_handoff_prompt">请在浏览器中完成登录或验证</string>
+    <string name="codex_web_handoff_open">去浏览器</string>
     <string name="codex_web_run">允许此浏览器操作？会话授权仅限当前线程、工作区、来源和同一只读操作。涉及凭据请拒绝。</string>
-    <string name="codex_web_manual">请在内置浏览器完成需要人工处理的操作；浏览器页面底部会显示“已完成”按钮。不要在聊天中输入凭据。</string>
-    <string name="codex_web_handoff_waiting">AI 正在等待你完成浏览器操作</string>
+    <string name="codex_web_handoff_waiting">登录或验证后，点“已完成”继续</string>
     <string name="codex_web_handoff_done">已完成</string>
     <string name="codex_web_send">允许将本次结果发送给 Codex？请先检查聊天预览，含敏感信息请拒绝。</string>
     <string name="codex_web_preview">%1$s · 本地预览，尚未发送\n%2$s</string>

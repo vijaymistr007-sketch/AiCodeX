@@ -18,6 +18,23 @@ class CodexPluginBridgeTest {
     private val scope = PluginApprovalScope(PluginWorkspaceIdentity(token), "session", "thread", "plugin", "1", "tool",
         pluginArgumentFingerprint(Json.parseToJsonElement("""{"nested":["private-value",1]}""")))
 
+    @Test fun ordinaryPluginCallsFollowCurrentAutoApprovalSetting() {
+        val args = buildJsonObject { put("prompt", "preview") }
+        assertFalse(canAutoApprovePlugin(false, "generate-image", args))
+        assertTrue(canAutoApprovePlugin(true, "generate-image", args))
+        assertFalse(canAutoApprovePlugin(false, "generate-image", args))
+    }
+
+    @Test fun autoApprovalExcludesUserInteractionAndCredentialArguments() {
+        for (tool in listOf("ask_user_question", "requestUserInput", "request_credentials", "login", "handoff")) {
+            assertFalse(canAutoApprovePlugin(true, tool, buildJsonObject {}))
+        }
+        for (args in listOf(
+            """{"action":"handoff"}""", """{"items":[{"api_key":"example"}]}""",
+            """{"brmToken":"example"}""", """{"headers":{"Authorization":"example"}}"""
+        )) assertFalse(canAutoApprovePlugin(true, "invoke", Json.parseToJsonElement(args).jsonObject))
+    }
+
     @Test fun approvalRequiresExactScopeAndInstanceEvenForEqualPlugins() {
         val cache = PluginApprovalCache()
         val plugin = listOf("plugin")

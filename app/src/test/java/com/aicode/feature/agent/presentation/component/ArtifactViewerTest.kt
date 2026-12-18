@@ -1,0 +1,115 @@
+package com.aicode.feature.agent.presentation.component
+
+import com.aicode.feature.agent.presentation.AgentAttachment
+import com.aicode.feature.agent.presentation.AgentUIMessage
+import com.aicode.feature.agent.presentation.MessageRole
+import com.aicode.feature.agent.presentation.StreamingAssistantMessage
+import org.junit.Assert.assertTrue
+import com.aicode.feature.agent.presentation.run.codexArtifacts
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class ArtifactViewerTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun persistedAttachmentOnlyMessageReplacesMatchingStream() {
+        val file = AgentAttachment("a.pdf", "~/workspace/a.pdf", "/project/a.pdf", "application/pdf", 3, false)
+        val message = AgentUIMessage("a1", MessageRole.ASSISTANT, "", attachments = listOf(file))
+        val stream = StreamingAssistantMessage("s1", "a1", content = "working")
+        val messages = listOf(AgentUIMessage("u1", MessageRole.USER, "generate"), message)
+        val items = flattenChatProcesses(buildChatItems(messages, emptyMap(), activeTurnKey = "turn:u1"))
+        assertTrue(message.rendersActionRow())
+        assertEquals(listOf(file), items.single { it.key == "a1" && it.isChunkFooter }.message.attachments)
+        assertTrue(reconcileStreamingAssistants(listOf(stream), stream, messages, "s1").isEmpty())
+    }
+
+    @Test fun validatesGeneratedAndLinkedTypesWithOriginalNames() {
+        val root = temp.newFolder("project").canonicalFile
+        for (ext in listOf("png", "HTML", "pdf", "docx", "xlsx", "pptx", "zip", "kt", "txt")) {
+            val file = File(root, "报告 (1)+.$ext").apply { writeText("sample") }
+            val item = codexArtifacts("[file](<${file.name}>)", root.path).single()
+            assertEquals(file, validatedArtifact(root.path, item, file.lastModified()))
+        }
+    }
+
+    @Test fun localUploadsRequireUserRoleAndExactWorkspaceMetadata() {
+        val root = temp.newFolder("project").canonicalFile
+        val folder = File(root, ".aicode/attachments").apply { mkdirs() }
+        val other = temp.newFolder("other").canonicalFile
+        for ((name, mime) in listOf("图.png" to "image/png", "说明.txt" to "text/plain", "a.pdf" to "application/pdf",
+            "文档.doc" to "application/msword", "page.html" to "text/html")) {
+            val file = File(folder, name).apply { writeText("abc") }
+            val item = AgentAttachment(name, "~/workspace/.aicode/attachments/$name", file.path, mime, 3, name.endsWith("png"))
+            assertEquals(file, validatedArtifact(root.path, item, file.lastModified(), upload = true))
+            assertNull(validatedArtifact(root.path, item, Long.MAX_VALUE))
+            assertNull(validatedArtifact(other.path, item, Long.MAX_VALUE, upload = true))
+            for (changed in listOf(item.copy(sizeBytes = 2), item.copy(externalSessionId = "stale"),
+                item.copy(containerPath = "~/workspace/$name"), item.copy(localPath = File(other, name).path))) {
+                assertNull(validatedArtifact(root.path, changed, Long.MAX_VALUE, upload = true))
+            }
+        }
+    }
+
+    @Test fun uploadsRejectSensitiveNamesAndSwappedDirectory() {
+        val root = temp.newFolder("project").canonicalFile
+        val folder = File(root, ".aicode/attachments").apply { mkdirs() }
+        fun upload(name: String): AgentAttachment {
+            val file = File(folder, name).apply { writeText("abc") }
+            return AgentAttachment(name, "~/workspace/.aicode/attachments/$name", file.path, "text/plain", 3, false)
+        }
+        for (name in listOf(".hidden.txt", "api-key.txt", "token.txt", "密码.txt")) {
+            assertNull(validatedArtifact(root.path, upload(name), Long.MAX_VALUE, upload = true))
+        }
+        val item = upload("report.txt")
+        val moved = Files.move(folder.toPath(), root.toPath().resolve("moved"))
+        Files.createSymbolicLink(folder.toPath(), moved)
+        assertNull(validatedArtifact(root.path, item, Long.MAX_VALUE, upload = true))
+    }
+
+    @Test fun rejectsDifferentWorkspaceAndForgedMetadata() {
+        val root = temp.newFolder("project").canonicalFile
+        val other = temp.newFolder("project-copy").canonicalFile
+        val file = File(root, "document.pdf").apply { writeText("abc") }
+        val second = File(other, file.name).apply { writeText("def") }
+        val item = codexArtifacts("[pdf](document.pdf)", root.path).single()
+        assertNull(validatedArtifact(other.path, item, Long.MAX_VALUE))
+        for (changed in listOf(
+            item.copy(localPath = second.path),
+            item.copy(containerPath = "~/workspace/../project-copy/document.pdf"),
+            item.copy(fileName = "other.pdf"),
+            item.copy(isImage = true),
+            item.copy(mimeType = "text/html"),
+            item.copy(sizeBytes = 1),
+            item.copy(externalSessionId = "unbound")
+        )) assertNull(validatedArtifact(root.path, changed, Long.MAX_VALUE))
+    }
+
+    @Test fun rejectsSensitiveAndHiddenPathsEvenWithMatchingMetadata() {
+        val root = temp.newFolder("project").canonicalFile
+        for (path in listOf("api-key.txt", "secrets/output.txt", ".config/report.txt", "id_rsa.txt")) {
+            val file = File(root, path).apply { parentFile.mkdirs(); writeText("abc") }
+            val item = AgentAttachment(file.name, "~/workspace/$path", file.path, "text/plain", file.length(), false)
+            assertNull(validatedArtifact(root.path, item, Long.MAX_VALUE))
+        }
+    }
+
+    @Test fun rejectsReplacedFileAndLinkedParentAfterMessageWasRecorded() {
+        val root = temp.newFolder("project").canonicalFile
+        val folder = File(root, "out").apply { mkdir() }
+        val file = File(folder, "page.html").apply { writeText("abc") }
+        val item = codexArtifacts("[page](out/page.html)", root.path).single()
+        val recorded = file.lastModified()
+        file.writeText("def")
+        check(file.setLastModified(recorded + 60_000))
+        assertNull(validatedArtifact(root.path, item, recorded))
+        val moved = Files.move(folder.toPath(), root.toPath().resolve("renamed"))
+        assertNull(validatedArtifact(root.path, item, Long.MAX_VALUE))
+        Files.createSymbolicLink(folder.toPath(), moved)
+        assertNull(validatedArtifact(root.path, item, Long.MAX_VALUE))
+    }
+}

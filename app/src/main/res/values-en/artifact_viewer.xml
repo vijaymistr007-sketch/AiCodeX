@@ -1,0 +1,5 @@
+<resources>
+    <string name="artifact_directory">Show in folder</string>
+    <string name="artifact_external">Open with another app</string>
+    <string name="artifact_save_as">Save as</string>
+</resources>

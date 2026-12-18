@@ -270,21 +270,18 @@ internal suspend fun copyUriToWorkspace(
     val fileName = uniqueUploadName(fileAccess, attachmentsDir, safeUploadFileName(context, uri))
     val containerPath = "$attachmentsDir/$fileName"
 
-    val mimeType = if (includeImageData) {
-        imageMimeType(context, uri, fileName)
-    } else {
-        fileMimeType(context, uri, fileName)
-    }
+    val declaredMime = fileMimeType(context, uri, fileName)
+    val asImage = includeImageData || isChatImage(fileName, declaredMime)
+    val mimeType = if (asImage) imageMimeType(context, uri, fileName) else declaredMime
 
-    // 原图要整份读进内存再缩小，这里只拦会顶爆堆的超大文件；发给模型的副本在缩小后再按上限校验。
-    if (includeImageData) {
+    if (asImage) {
         val declared = context.contentSize(uri)
         if (declared != null && declared > MAX_IMAGE_SOURCE_BYTES) error(imageLimitError(context, MAX_IMAGE_SOURCE_BYTES))
     }
 
     val sizeBytes: Long
     val image: AgentImage?
-    if (includeImageData) {
+    if (asImage) {
         // 先流式落入 cache 临时文件再走 BitmapFactory.decodeFile，避免最高 40MB 原图整份读入 Java 堆。
         val tempFile = File.createTempFile("aicode-img-", ".upload", context.cacheDir)
         try {
@@ -392,6 +389,10 @@ private fun resolveImageMimeType(context: Context, uri: Uri, fileName: String): 
     if (byExtension != null) return byExtension
     error(unsupportedImageTypeError(context))
 }
+
+internal fun isChatImage(fileName: String, mimeType: String) =
+    mimeType.lowercase() in SUPPORTED_IMAGE_MIME_TYPES ||
+        fileName.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp")
 
 private val SUPPORTED_IMAGE_MIME_TYPES = setOf(
     "image/jpeg",

@@ -1,8 +1,15 @@
 package com.aicode.feature.agent.presentation.component
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,43 +21,398 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.R
 import com.aicode.core.theme.Brand
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import com.aicode.core.ui.LocalImageViewer
 import com.aicode.core.ui.ThumbnailCache
+import com.aicode.core.ui.ZoomableImage
+import com.aicode.core.ui.decodeSampledBitmap
+import com.aicode.core.ui.rememberViewerDecodeSpec
 import com.aicode.core.util.ApkInstaller
+import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
+import com.aicode.feature.agent.presentation.AIAgentViewModel
 import com.aicode.feature.agent.presentation.AgentAttachment
+import com.aicode.feature.agent.presentation.AgentUIMessage
+import com.aicode.feature.agent.presentation.MessageRole
+import com.aicode.feature.agent.presentation.run.revalidateCodexArtifact
+import com.aicode.feature.agent.presentation.run.validCodexUpload
 import com.aicode.feature.workspace.domain.FileAccessProvider
+import com.aicode.feature.workspace.domain.WorkspacePathMapper
+import com.aicode.feature.workspace.presentation.WorkspaceViewModel
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.ChevronRight
 import compose.icons.feathericons.FileText
 import compose.icons.feathericons.Image
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 附件缩略图边长：一行一个文件时左侧的小图，够看清是截图还是照片即可。 */
 private val AttachmentThumbSize = 44.dp
+
+@Composable
+internal fun ChatMessageAttachments(message: AgentUIMessage) {
+    Column(Modifier.fillMaxWidth().padding(top = Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        message.attachments.forEach { attachment ->
+            key(message.id, attachment) {
+                when {
+                    attachment.hasExternalSource -> MessageAttachmentRow(attachment)
+                    message.role == MessageRole.USER && !attachment.isWorkspaceUpload() ->
+                        MessageAttachmentList(listOf(attachment))
+                    else -> LocalArtifact(message, attachment)
+                }
+            }
+        }
+    }
+}
+
+private fun AgentAttachment.isWorkspaceUpload() =
+    containerPath.startsWith("${WorkspacePathMapper.CONTAINER_ROOT}/.aicode/attachments/")
+
+@Composable
+private fun LocalArtifact(message: AgentUIMessage, attachment: AgentAttachment) {
+    val context = LocalContext.current
+    // 聊天页位于 NavHost 内，须与 AppNavigation 共用 Activity 级会话和工作区。
+    val owner = remember(context) {
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<ComponentActivity>().firstOrNull()
+    }
+    if (owner == null) {
+        Text(stringResource(R.string.chat_open_file_unshareable))
+        return
+    }
+    val agent: AIAgentViewModel = hiltViewModel(owner)
+    val workspaces: WorkspaceViewModel = hiltViewModel(owner)
+    val session by agent.currentSessionState.collectAsStateWithLifecycle()
+    val workspace by workspaces.current.collectAsStateWithLifecycle()
+    val historyState by agent.messagesState.collectAsStateWithLifecycle()
+    val sessionId by agent.currentSessionId.collectAsStateWithLifecycle()
+    val external by agent.activeExternalSession.collectAsStateWithLifecycle()
+    val selected = session ?: return
+    val root = workspace ?: return
+    if (external != null || sessionId != selected.id || historyState.sessionId != selected.id || !historyState.loaded) return
+    val upload = message.role == MessageRole.USER
+    if (!root.available || selected.workspacePath != root.path ||
+        (selected.workspaceRef != null && selected.workspaceRef != root.ref)
+    ) return
+    if (upload && root.backendId != ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID) {
+        MessageAttachmentList(listOf(attachment))
+        return
+    }
+    val current: () -> Boolean = {
+        val history = agent.messagesState.value
+        agent.activeExternalSession.value == null && agent.currentSessionId.value == selected.id &&
+            agent.currentSessionState.value?.let {
+                it.id == selected.id && it.workspacePath == root.path && (it.workspaceRef == null || it.workspaceRef == root.ref)
+            } == true && workspaces.current.value == root && root.available &&
+            root.backendId == ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID && history.loaded &&
+            history.sessionId == selected.id && history.messages.any {
+                it.id == message.id && it.timestamp == message.timestamp && it.attachments == message.attachments && it.role == message.role
+            }
+    }
+    key(selected.id, root.ref, root.path, message.timestamp) {
+        if (current()) ArtifactRow(attachment, root.path, message.timestamp, upload, current)
+    }
+}
+
+private val sensitiveUpload = Regex(
+    "credential|secret|password|passwd|token|cookie|keystore|private[-_ ]?key|api[-_ ]?key|access[-_ ]?key|" +
+        "id_(rsa|dsa|ecdsa|ed25519)|google-services|service[-_ ]?account|local\\.properties|gradle\\.properties|" +
+        "密钥|密码|凭据|私钥|(^|[._ -])(env|netrc|npmrc|pypirc|auth|pem|key|p12|pfx|jks|kdbx|pub|ssh|gpg)([._ -]|$)",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun validatedArtifact(root: String, item: AgentAttachment, timestamp: Long, upload: Boolean = false): File? = runCatching {
+    if (upload) {
+        require(item.isWorkspaceUpload() && validCodexUpload(item, root))
+        require(item.fileName == item.fileName.trim() && !sensitiveUpload.containsMatchIn(item.fileName))
+        require(item.mimeType.length <= 256 && item.mimeType.none { it.isISOControl() })
+    } else {
+        require(revalidateCodexArtifact(root, item))
+    }
+    File(item.localPath).also { require(it.lastModified() <= timestamp) }
+}.getOrNull()
+
+private data class ArtifactStamp(val device: Long, val inode: Long, val changed: Long, val modified: java.nio.file.attribute.FileTime)
+
+private fun artifactStamp(file: File): ArtifactStamp {
+    val stat = Os.lstat(file.path)
+    require(OsConstants.S_ISREG(stat.st_mode) && stat.st_nlink.toLong() == 1L)
+    return ArtifactStamp(stat.st_dev, stat.st_ino, stat.st_ctime, Files.getLastModifiedTime(file.toPath(), LinkOption.NOFOLLOW_LINKS))
+}
+
+private fun artifactCopy(context: Context, file: File, stamp: ArtifactStamp, size: Long): File {
+    val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+    val descriptor = try { ParcelFileDescriptor.dup(fd) } finally { Os.close(fd) }
+    return ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+        val stat = Os.fstat(descriptor.fileDescriptor)
+        require(stat.st_dev == stamp.device && stat.st_ino == stamp.inode && stat.st_size == size && stat.st_nlink.toLong() == 1L)
+        require(Os.readlink("/proc/self/fd/${descriptor.fd}") == file.path && artifactStamp(file) == stamp)
+        // 授权仅指向独立副本，旧的只读 URI 不能读到同名文件的下一版。
+        val dir = Files.createTempDirectory(context.cacheDir.toPath(), "artifact-").toFile()
+        val copy = File(dir, file.name)
+        try {
+            copy.outputStream().use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var remaining = size
+                while (remaining > 0) {
+                    val count = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                    check(count > 0)
+                    output.write(buffer, 0, count)
+                    remaining -= count
+                }
+                check(input.read() == -1 && artifactStamp(file) == stamp)
+            }
+            copy
+        } catch (e: Exception) {
+            copy.delete()
+            dir.delete()
+            throw e
+        }
+    }
+}
+
+@Composable
+private fun ArtifactRow(item: AgentAttachment, root: String, timestamp: Long, upload: Boolean, current: () -> Boolean) {
+    val context = LocalContext.current
+    val directory = if (upload) null else LocalArtifactDirectory.current
+    val browser = if (upload) null else LocalArtifactBrowser.current
+    var viewing by remember { mutableStateOf(false) }
+    var granted by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val html = item.isLocalHtml()
+    var stamp by remember { mutableStateOf<ArtifactStamp?>(null) }
+    var preview by remember { mutableStateOf<File?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    fun notify(id: Int) = Toast.makeText(context, id, Toast.LENGTH_SHORT).show()
+    LaunchedEffect(Unit) {
+        val initial = withContext(Dispatchers.IO) {
+            runCatching {
+                val file = checkNotNull(validatedArtifact(root, item, timestamp, upload))
+                val identity = artifactStamp(file)
+                val copy = if (item.isImage || (html && item.sizeBytes <= HtmlPreviewMaxBytes)) {
+                    artifactCopy(context, file, identity, item.sizeBytes)
+                } else null
+                identity to copy
+            }.getOrNull()
+        }
+        if (current()) {
+            stamp = initial?.first
+            preview = initial?.second
+            failed = initial == null
+        }
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(item.mimeType)) { uri ->
+        val identity = stamp.takeIf { pending }
+        pending = false
+        if (uri != null) scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    require(identity != null && current() && uri.scheme == "content" && !uri.authority.isNullOrBlank())
+                    require(uri.authority != "${context.packageName}.fileprovider")
+                    val uid = android.os.Process.myUid()
+                    val provider = checkNotNull(context.packageManager.resolveContentProvider(uri.authority!!, 0))
+                    require(checkNotNull(provider.applicationInfo).uid != uid)
+                    val permission = context.checkUriPermission(
+                        uri, android.os.Process.myPid(), uid, Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                    require(permission == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    val file = checkNotNull(validatedArtifact(root, item, timestamp, upload))
+                    check(artifactStamp(file) == identity && current())
+                    val copy = checkNotNull(preview)
+                    check(current() && copy.length() == item.sizeBytes)
+                    copy.inputStream().use { input ->
+                        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { output ->
+                            check(current() && input.copyTo(output) == item.sizeBytes)
+                        }
+                    }
+                }.isSuccess
+            }
+            notify(if (saved) R.string.editor_save_success else R.string.editor_save_failed)
+        }
+    }
+    fun act(action: ArtifactAction, close: () -> Unit = {}) {
+        if (busy || pending || (stamp == null && !failed)) return
+        val identity = stamp
+        if (identity == null || !current()) {
+            notify(R.string.chat_open_file_missing)
+            return
+        }
+        busy = true
+        scope.launch {
+            try {
+                val copy = withContext(Dispatchers.IO) {
+                    val file = checkNotNull(validatedArtifact(root, item, timestamp, upload))
+                    check(artifactStamp(file) == identity && current())
+                    if (action == ArtifactAction.Preview || action == ArtifactAction.External) {
+                        preview ?: artifactCopy(context, file, identity, item.sizeBytes)
+                    } else null
+                }
+                check(current())
+                if (copy != null) {
+                    check(copy.isFile && copy.length() == item.sizeBytes)
+                    preview = copy
+                }
+                when (action) {
+                    ArtifactAction.Save -> {
+                        pending = true
+                        save.launch(item.fileName)
+                    }
+                    ArtifactAction.Preview -> viewing = true
+                    ArtifactAction.Browser -> {
+                        check(checkNotNull(browser).invoke(item))
+                        close()
+                    }
+                    ArtifactAction.Directory -> {
+                        check(checkNotNull(directory).invoke(item))
+                        close()
+                    }
+                    ArtifactAction.External -> {
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", checkNotNull(copy))
+                        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, item.mimeType)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        try {
+                            context.startActivity(intent)
+                            granted = true
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            notify(R.string.chat_open_file_no_app)
+                        }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                pending = false
+                notify(if (action == ArtifactAction.Save) R.string.editor_save_failed else R.string.chat_open_file_unshareable)
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val safe = item.copy(localPath = preview?.path.orEmpty(), containerPath = "")
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!granted) preview?.let { copy ->
+                copy.delete()
+                copy.parentFile?.delete()
+            }
+        }
+    }
+    val actions: @Composable (() -> Unit) -> Unit = { close ->
+        ArtifactMenu(html, directory != null, browser != null) { act(it, close) }
+    }
+    if (html && preview != null && item.sizeBytes <= HtmlPreviewMaxBytes) {
+        HtmlAttachment(safe, actions) { expand ->
+            MessageAttachmentRow(item, { expand() }, preview = true, thumb = safe)
+        }
+    } else {
+        MessageAttachmentRow(item, { act(ArtifactAction.Preview) }, preview = true, thumb = safe)
+    }
+    if (failed) Text(stringResource(R.string.chat_open_file_missing), style = MaterialTheme.typography.bodySmall)
+    if (busy || (stamp == null && !failed)) CircularProgressIndicator(Modifier.size(20.dp))
+    val file = preview
+    if (viewing && file != null) {
+        val close = { viewing = false }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize()) {
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = close) { Text(stringResource(R.string.common_close)) }
+                        Text(item.fileName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        actions(close)
+                    }
+                    when {
+                        item.isImage -> ArtifactImage(file, item.fileName, close)
+                        else -> ArtifactContent(file, safe, Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class ArtifactAction { Preview, Directory, External, Browser, Save }
+
+@Composable
+private fun ArtifactMenu(html: Boolean, hasDirectory: Boolean, hasBrowser: Boolean, select: (ArtifactAction) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }) { Text(stringResource(R.string.common_more)) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            val entries = buildList {
+                if (hasDirectory) add(R.string.artifact_directory to ArtifactAction.Directory)
+                if (html && hasBrowser) add(R.string.chat_open_browser to ArtifactAction.Browser)
+                if (!html) add(R.string.artifact_external to ArtifactAction.External)
+                add(R.string.artifact_save_as to ArtifactAction.Save)
+            }
+            entries.forEach { (label, action) ->
+                DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                    expanded = false
+                    select(action)
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtifactImage(file: File, name: String, close: () -> Unit) {
+    val spec = rememberViewerDecodeSpec()
+    var loaded by remember(file, spec) { mutableStateOf(false) }
+    val bitmap by produceState<ImageBitmap?>(null, file, spec) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { decodeSampledBitmap(file.path, spec.maxEdge, spec.maxPixels) }.getOrNull()
+        }
+        loaded = true
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val image = bitmap
+        when {
+            image != null -> ZoomableImage(image, name, close, Modifier.fillMaxSize())
+            loaded -> Text(stringResource(R.string.common_image_load_failed))
+            else -> CircularProgressIndicator()
+        }
+    }
+}
 
 /**
  * 已发送 / 已生成附件的列表：**一行一个文件**。
@@ -60,7 +422,7 @@ private val AttachmentThumbSize = 44.dp
  * 一行一个才能一眼看清发的是哪几份。
  *
  * 点击语义：图片一律走内置全屏查看器（隐式依赖组合树上层提供 [LocalImageViewer]，聊天区都满足）；
- * 本地 HTML 使用隔离预览，其余非图片用调用方给的 [onClick] —— 工具卡片传的是「系统 app 打开」，助手气泡不传即不可点。
+ * 本地 HTML 使用隔离预览，其余非图片用调用方给的 [onClick] —— 工具卡片传的是「系统 app 打开」，本地聊天附件由 ChatMessageAttachments 单独校验。
  */
 @Composable
 internal fun MessageAttachmentList(
@@ -91,11 +453,14 @@ internal fun MessageAttachmentList(
 private fun MessageAttachmentRow(
     attachment: AgentAttachment,
     onClick: ((AgentAttachment) -> Unit)? = null,
-    preview: Boolean = false
+    preview: Boolean = false,
+    thumb: AgentAttachment = attachment
 ) {
     val viewer = LocalImageViewer.current
     val externalOpener = LocalAttachmentOpener.current
-    val handler: (() -> Unit)? = if (attachment.hasExternalSource) {
+    val handler: (() -> Unit)? = if (preview && onClick != null) {
+        { onClick(attachment) }
+    } else if (attachment.hasExternalSource) {
         { externalOpener.open(attachment) }
     } else if (attachment.isImage) {
         { viewer.show(attachment.toViewerRequest()) }
@@ -141,7 +506,7 @@ private fun MessageAttachmentRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
-            AttachmentThumb(attachment = attachment)
+            AttachmentThumb(attachment = thumb)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = name,
@@ -158,7 +523,6 @@ private fun MessageAttachmentRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            // 有动作才给指示箭头：不可点的行不该长得像能点（如助手气泡里的非图片附件）
             if (handler != null) {
                 Icon(
                     FeatherIcons.ChevronRight,
