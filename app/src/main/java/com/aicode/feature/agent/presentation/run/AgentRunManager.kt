@@ -1289,7 +1289,10 @@ class AgentRunManager @Inject constructor(
                                         progress("codex.hook", body, "hook_$id")
                                     }
                                     "turn/plan/updated" -> codexPlan(p)?.let { progress("todo", it) }
-                                    "turn/diff/updated" -> progress("codex.diff", strOf(p, "diff"))
+                                    "turn/diff/updated", "item/fileChange/outputDelta" -> {
+                                        val diff = strOf(p, "diff").ifBlank { strOf(p, "delta") }
+                                        if (diff.isNotBlank()) progress("codex.diff", diff, "diff_${strOf(p, "itemId")}")
+                                    }
                                     "item/fileChange/patchUpdated" -> {
                                         val patch = (p["changes"] as? JsonArray).orEmpty().mapNotNull { value ->
                                             val change = value as? JsonObject ?: return@mapNotNull null

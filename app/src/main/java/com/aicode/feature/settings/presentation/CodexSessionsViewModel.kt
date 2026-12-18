@@ -38,7 +38,16 @@ class CodexSessionsViewModel @Inject constructor(
                         it.jsonObject["text"]?.jsonPrimitive?.contentOrNull ?: "[附件]"
                     }
                     "agentMessage" -> "Codex\n" + obj.getValue("text").jsonPrimitive.content
-                    else -> null
+                    "commandExecution" -> "终端\n" + listOfNotNull(
+                        obj["command"]?.jsonPrimitive?.contentOrNull,
+                        obj["aggregatedOutput"]?.jsonPrimitive?.contentOrNull
+                    ).joinToString("\n").ifBlank { obj.toString() }
+                    "fileChange" -> "文件修改\n" + obj["changes"]?.toString().orEmpty().ifBlank { obj.toString() }
+                    "reasoning", "reasoningSummary" -> "推理\n" + obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { obj.toString() }
+                    "collabAgentToolCall" -> "子代理\n" + obj.toString()
+                    else -> if (obj["type"]?.jsonPrimitive?.contentOrNull?.contains("mcp", ignoreCase = true) == true) {
+                        "MCP\n" + obj.toString()
+                    } else null
                 }
             }
             val error = (turn["error"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull

@@ -425,8 +425,8 @@ class CodexAppServerClient(
             ?: (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
             ?: ""
         when (method) {
-            "turn/plan/updated", "turn/diff/updated", "item/plan/delta", "thread/goal/updated", "thread/goal/cleared",
-            "hook/started", "hook/completed", "model/rerouted" ->
+            "turn/plan/updated", "turn/diff/updated", "item/plan/delta", "item/fileChange/outputDelta",
+            "thread/goal/updated", "thread/goal/cleared", "hook/started", "hook/completed", "model/rerouted" ->
                 publish(CodexEvent.Progress(threadId, method, params))
             CodexMethods.THREAD_STARTED -> {
                 val id = (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content } ?: threadId
