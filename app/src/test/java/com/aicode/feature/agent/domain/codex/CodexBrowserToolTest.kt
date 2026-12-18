@@ -3,6 +3,7 @@ package com.aicode.feature.agent.domain.codex
 import com.aicode.feature.agent.domain.tool.browser.BrowserWorkspaceToken
 import com.aicode.feature.agent.presentation.run.BrowserGrant
 import com.aicode.feature.agent.presentation.run.BrowserRequest
+import com.aicode.feature.agent.presentation.run.browserArgumentFingerprint
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
