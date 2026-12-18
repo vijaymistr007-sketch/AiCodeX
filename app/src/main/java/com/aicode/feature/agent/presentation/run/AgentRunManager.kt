@@ -1427,18 +1427,6 @@ class AgentRunManager @Inject constructor(
                                         removeRunningTool(sessionId, msgId)
                                         persistedToolMessage = true
                                     }
-                                    else -> if (itemTypeOf(item).contains("mcp", ignoreCase = true)) {
-                                        val state = activeTools.remove(itemId)
-                                        val result = strOf(item, "result").ifBlank { strOf(item, "output") }.ifBlank { item.toString() }
-                                        val msgId = state?.msgId ?: "tool_$itemId"
-                                        messagePersistenceUseCase.persist(
-                                            sessionId, MessageRole.TOOL, result,
-                                            id = msgId, toolCallId = itemId, toolName = "mcp",
-                                            toolArgs = state?.toolArgs.orEmpty(), isError = itemFailed(item)
-                                        )
-                                        removeRunningTool(sessionId, msgId)
-                                        persistedToolMessage = true
-                                    }
                                     "reasoning" -> {
                                         reasoning.complete(itemId, item)
                                         refreshAssistant()
@@ -1452,6 +1440,18 @@ class AgentRunManager @Inject constructor(
                                                 refreshAssistant()
                                             }
                                         }
+                                    }
+                                    else -> if (itemTypeOf(item).contains("mcp", ignoreCase = true)) {
+                                        val state = activeTools.remove(itemId)
+                                        val result = strOf(item, "result").ifBlank { strOf(item, "output") }.ifBlank { item.toString() }
+                                        val msgId = state?.msgId ?: "tool_$itemId"
+                                        messagePersistenceUseCase.persist(
+                                            sessionId, MessageRole.TOOL, result,
+                                            id = msgId, toolCallId = itemId, toolName = "mcp",
+                                            toolArgs = state?.toolArgs.orEmpty(), isError = itemFailed(item)
+                                        )
+                                        removeRunningTool(sessionId, msgId)
+                                        persistedToolMessage = true
                                     }
                                 }
                             }
