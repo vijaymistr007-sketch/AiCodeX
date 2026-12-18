@@ -56,7 +56,7 @@ internal data class BrowserGrant(
 
 internal fun browserArgumentFingerprint(arguments: JsonObject): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256").digest(arguments.toString().encodeToByteArray())
-    return android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+    return java.util.Base64.getEncoder().encodeToString(digest)
 }
 
 internal class BrowserRequest(args: JsonObject) {

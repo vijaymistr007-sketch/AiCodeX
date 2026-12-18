@@ -45,9 +45,10 @@ class CodexMcpBridgeTest {
         val json = """{"content":[{"type":"text","text":"ok"},{"type":"image","data":"YWJj","mimeType":"image/png"},{"type":"text","text":"Authorization: Bearer private-value"}],"structuredContent":{"count":3,"credentials":"hidden-value","base64":"c2Vj"},"isError":false}"""
         val result = output(json)
         assertFalse(result.failed)
-        assertEquals(setOf("content", "isError"), result.response.keys)
-        val block = (result.response["content"] as JsonArray).single().jsonObject
-        assertEquals(JsonPrimitive("text"), block["type"])
+        assertEquals(setOf("contentItems", "success"), result.response.keys)
+        assertEquals(JsonPrimitive(true), result.response["success"])
+        val block = (result.response["contentItems"] as JsonArray).single().jsonObject
+        assertEquals(JsonPrimitive("inputText"), block["type"])
         assertEquals(JsonPrimitive(result.display), block["text"])
         assertTrue(result.display.contains("ok"))
         assertTrue(result.display.contains("count"))
@@ -71,7 +72,7 @@ class CodexMcpBridgeTest {
         for (json in listOf("{}", """{"content":null}""", """{"content":"private-value"}""", """{"error":{"message":"private-value"}}""")) {
             val failure = output(json)
             assertTrue(failure.failed)
-            assertEquals(JsonPrimitive(true), failure.response["isError"])
+            assertEquals(JsonPrimitive(false), failure.response["success"])
             assertFalse(failure.display.contains("private-value"))
             assertFalse(failure.response.toString().contains("private-value"))
         }
@@ -82,7 +83,7 @@ class CodexMcpBridgeTest {
             """"errors":["private-value"]""", """"structuredContent":{"isError":true}""")) {
             val result = output("""{"content":[],$field}""")
             assertTrue(result.failed)
-            assertEquals(JsonPrimitive(true), result.response["isError"])
+            assertEquals(JsonPrimitive(false), result.response["success"])
             assertFalse(result.display.contains("private-value"))
         }
     }
