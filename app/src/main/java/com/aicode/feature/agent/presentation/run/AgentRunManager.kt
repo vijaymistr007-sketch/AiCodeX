@@ -24,6 +24,7 @@ import com.aicode.feature.agent.domain.codex.CodexEvent
 import com.aicode.feature.agent.domain.codex.CodexSummary
 import com.aicode.feature.agent.domain.codex.CodexSession
 import com.aicode.feature.agent.domain.codex.codexPlan
+import com.aicode.feature.agent.domain.codex.hookProgress
 import com.aicode.feature.agent.domain.codex.agentProgress
 import com.aicode.feature.agent.domain.codex.reply
 import com.aicode.feature.agent.domain.container.LinuxContainerEngine
@@ -194,11 +195,26 @@ class AgentRunManager @Inject constructor(
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val fileSnapshots = ConcurrentHashMap<String, Map<String, Pair<String, CodexRewind>>>()
     private val rewindSnapshots = java.util.concurrent.ConcurrentHashMap<String, CodexRewind>()
 
     internal suspend fun forgetCodexSession(sessionId: String) {
         rewindSnapshots.remove(sessionId)
+        fileSnapshots.remove(sessionId)
         codexBackend.forgetSession(sessionId)
+    }
+
+    internal fun fileTargets(sessionId: String, messageId: String) = fileSnapshots[sessionId].orEmpty()
+        .filterValues { it.second.messageId == messageId }.mapValues { it.value.first }
+
+    internal suspend fun restoreFile(sessionId: String, messageId: String, path: String): Boolean = withContext(Dispatchers.IO) {
+        val files = fileSnapshots[sessionId] ?: return@withContext false
+        val snapshot = files[path]?.second ?: return@withContext false
+        val session = sessionUseCase.getSessionById(sessionId) ?: return@withContext false
+        if (snapshot.messageId != messageId || !snapshot.restore(rewindFiles, session.workspacePath)) return@withContext false
+        fileSnapshots.replace(sessionId, files, files - path)
+        rewindSnapshots.remove(sessionId)
+        true
     }
 
     internal fun hasSnapshot(sessionId: String, messageId: String) =
@@ -209,6 +225,7 @@ class AgentRunManager @Inject constructor(
         val session = sessionUseCase.getSessionById(sessionId) ?: return@withContext false
         if (snapshot.messageId != messageId || !snapshot.restore(rewindFiles, session.workspacePath)) return@withContext false
         rewindSnapshots.remove(sessionId, snapshot)
+        fileSnapshots.remove(sessionId)
         true
     }
 
@@ -725,16 +742,17 @@ class AgentRunManager @Inject constructor(
             if (!steering.add(sessionId)) return
             val delivery = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    turn.steer(req.modelRequest)
-                    removeQueuedRequest(sessionId, id)
-                    if (req.persistUserMessage) {
-                        messagePersistenceUseCase.persist(sessionId, MessageRole.USER, req.request)
-                        messagePersistenceUseCase.invalidateHistory(sessionId)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    FileLogger.w(TAG, "Codex 插话未确认，检查队列")
+                    deliverQueuedInterjection(
+                        steer = { turn.steer(req.modelRequest) },
+                        dequeue = { removeQueuedRequest(sessionId, id) },
+                        persist = {
+                            if (req.persistUserMessage) {
+                                messagePersistenceUseCase.persist(sessionId, MessageRole.USER, req.request)
+                                messagePersistenceUseCase.invalidateHistory(sessionId)
+                            }
+                        },
+                        warn = { FileLogger.w(TAG, it) }
+                    )
                 } finally {
                     steering.remove(sessionId)
                     processNextInQueue(sessionId)
@@ -800,11 +818,13 @@ class AgentRunManager @Inject constructor(
         processNextInQueue(sessionId)
     }
 
-    suspend fun withSessionRewind(sessionId: String, rewind: suspend () -> Unit): Boolean {
+    suspend fun withSessionRewind(sessionId: String, idleOnly: Boolean = false, rewind: suspend () -> Unit): Boolean {
         val session = sessionUseCase.getSessionById(sessionId) ?: return false
         val runContext = resolveRunContext(session) ?: return false
         val jobs = synchronized(sessionJobs) {
             if (sessionId in rewindingSessions.value) return false
+            if (idleOnly && (isSessionRunning(sessionId) || !_queuedRequests.value[sessionId].isNullOrEmpty() ||
+                    localJobs[sessionId].orEmpty().any { it.isActive })) return false
             rewindingSessions.update { it + sessionId }
             _queuedRequests.update { it - sessionId }
             localJobs[sessionId].orEmpty().toList()
@@ -1064,6 +1084,7 @@ class AgentRunManager @Inject constructor(
     ): Job? {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             rewindSnapshots.remove(sessionId)
+            fileSnapshots.remove(sessionId)
             val userMsgId = UUID.randomUUID().toString()
             try {
                 if (persistUserMessage && !isAutoTrigger) {
@@ -1116,6 +1137,7 @@ class AgentRunManager @Inject constructor(
                 var persistedToolMessage = false
                 val activeTools = mutableMapOf<String, CodexToolState>()
                 val snapshot = CodexRewind(userMsgId, cwd)
+                val perFile = FileRewinds(userMsgId, cwd)
                 val done = CompletableDeferred<CodexEvent>()
                 val expectedTurn = CompletableDeferred<String>()
 
@@ -1243,14 +1265,29 @@ class AgentRunManager @Inject constructor(
                         when (ev) {
                             is CodexEvent.Progress -> {
                                 val p = ev.params
-                                val turn = strOf(p, "turnId")
+                                val turn = (p["turnId"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
                                 if (turn.isBlank() || turn == expectedTurn.await()) when (ev.method) {
+                                    "hook/started", "hook/completed" -> hookProgress(p)?.let { (id, body) ->
+                                        progress("codex.hook", body, "hook_$id")
+                                    }
                                     "turn/plan/updated" -> codexPlan(p)?.let { progress("todo", it) }
                                     "turn/diff/updated" -> progress("codex.diff", strOf(p, "diff"))
+                                    "item/fileChange/patchUpdated" -> {
+                                        val patch = (p["changes"] as? JsonArray).orEmpty().mapNotNull { value ->
+                                            val change = value as? JsonObject ?: return@mapNotNull null
+                                            val path = strOf(change, "path")
+                                            val diff = strOf(change, "diff")
+                                            if (diff.isBlank()) null else "--- a/$path\n+++ b/$path\n$diff"
+                                        }.joinToString("\n")
+                                        if (patch.isNotBlank()) progress("codex.diff", patch, "patch_${strOf(p, "id")}")
+                                    }
                                     "item/plan/delta" -> {
                                         planDraft.append(strOf(p, "delta"))
                                         refreshAssistant()
                                     }
+                                    "model/rerouted" -> progress("codex.model",
+                                        "模型已切换 ${strOf(p, "fromModel")} → ${strOf(p, "toModel")} · ${strOf(p, "reason")}")
+                                    "thread/goal/cleared" -> progress("codex.goal", "目标已清除")
                                     "thread/goal/updated" -> (p["goal"] as? JsonObject)?.let {
                                         progress("codex.goal", strOf(it, "objective") + " · " + strOf(it, "status"))
                                     }
@@ -1267,6 +1304,7 @@ class AgentRunManager @Inject constructor(
                             }
                             is CodexEvent.ItemStarted -> {
                                 val item = ev.item
+                                perFile.observe(item, false, rewindFiles)
                                 snapshot.observe(item, false, rewindFiles)
                                 when (itemTypeOf(item)) {
                                     "collabAgentToolCall" -> progress("codex.agents", agentProgress(item), itemIdOf(item))
@@ -1312,6 +1350,7 @@ class AgentRunManager @Inject constructor(
                             }
                             is CodexEvent.ItemCompleted -> {
                                 val item = ev.item
+                                perFile.observe(item, true, rewindFiles)
                                 snapshot.observe(item, true, rewindFiles)
                                 val itemId = itemIdOf(item)
                                 when (itemTypeOf(item)) {
@@ -1435,8 +1474,9 @@ class AgentRunManager @Inject constructor(
                             setAgentState(sessionId, AgentUIState.Error("Codex 长时间无响应或已达到任务时限，已停止等待。请检查网络及供应商状态后继续。"))
                         }
                         else -> {
-                            if (end is CodexEvent.TurnCompleted && end.status == "completed" && snapshot.ready()) {
-                                rewindSnapshots[sessionId] = snapshot
+                            if (end is CodexEvent.TurnCompleted && end.status == "completed") {
+                                if (snapshot.ready()) rewindSnapshots[sessionId] = snapshot
+                                perFile.available().takeIf { it.isNotEmpty() }?.let { fileSnapshots[sessionId] = it }
                             }
                             usageStatus = "success"
                             val content = (text.toString() + planDraft).trim()
@@ -1600,5 +1640,30 @@ internal suspend fun collectCodexEvents(
     } finally {
         queue.cancel()
         consumer.cancel()
+    }
+}
+
+internal suspend fun deliverQueuedInterjection(
+    steer: suspend () -> Unit,
+    dequeue: () -> Unit,
+    persist: suspend () -> Unit,
+    warn: (String) -> Unit
+) {
+    try {
+        steer()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        warn("Codex 插话未确认，检查队列")
+        return
+    }
+
+    dequeue()
+    try {
+        persist()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        warn("Codex 插话已确认，本地历史更新失败，不重发")
     }
 }

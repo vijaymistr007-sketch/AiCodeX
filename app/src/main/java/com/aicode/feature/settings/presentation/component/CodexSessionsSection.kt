@@ -1,6 +1,9 @@
 package com.aicode.feature.settings.presentation.component
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -17,6 +20,46 @@ import compose.icons.FeatherIcons
 import compose.icons.feathericons.MessageSquare
 
 @Composable
+private fun CodexHistoryDialog(thread: CodexThread, model: CodexSessionsViewModel, onClose: () -> Unit) {
+    val rows = remember { mutableStateListOf<Pair<String, String>>() }
+    val seenCursors = remember { mutableSetOf<String>() }
+    val seen = remember { mutableSetOf<String>() }
+    var cursor by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    if (loading) LaunchedEffect(Unit) {
+        try {
+            val (page, next) = model.historyPage(thread.id, cursor)
+            rows.addAll(page.toList().filter { seen.add(it.first) })
+            cursor = next?.takeIf { it.isNotBlank() && seenCursors.add(it) }
+            failed = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+        loading = false
+    }
+    AlertDialog(onDismissRequest = onClose, title = { Text("会话历史 · 最新在前") }, text = {
+        LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            items(rows, key = { it.first }) { row ->
+                Text(row.second)
+                HorizontalDivider()
+            }
+            item {
+                when {
+                    loading -> Text("正在读取历史…")
+                    failed -> TextButton(onClick = { loading = true }) { Text("读取失败，点击重试") }
+                    cursor != null -> TextButton(onClick = { loading = true }) { Text("加载更早回合") }
+                    rows.isEmpty() -> Text("暂无历史消息")
+                    else -> Text("已到最早回合")
+                }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = onClose) { Text("关闭") } })
+}
+
+@Composable
 fun CodexSessionsSection(viewModel: CodexSessionsViewModel = hiltViewModel()) {
     val threads by viewModel.threads.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
@@ -27,6 +70,7 @@ fun CodexSessionsSection(viewModel: CodexSessionsViewModel = hiltViewModel()) {
     val archived by viewModel.archived.collectAsStateWithLifecycle()
     val acting by viewModel.acting.collectAsStateWithLifecycle()
     val busy = loading || loadingMore || acting
+    var history by remember(archived) { mutableStateOf<CodexThread?>(null) }
     var deleting by remember(archived) { mutableStateOf<CodexThread?>(null) }
     var editing by remember(archived) { mutableStateOf<CodexThread?>(null) }
     val inset = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)
@@ -37,6 +81,7 @@ fun CodexSessionsSection(viewModel: CodexSessionsViewModel = hiltViewModel()) {
             FilterChip(selected = archived, onClick = { viewModel.selectArchive(true) }, enabled = !busy, label = { Text("已归档") })
             TextButton(onClick = viewModel::refresh, enabled = !busy) { Text(stringResource(R.string.common_refresh)) }
         }
+        if (!archived) CodexTerminalEntry(viewModel, busy)
         message?.let { Text(it, inset, style = MaterialTheme.typography.bodySmall, maxLines = 3) }
         if (acting || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         key(archived) {
@@ -54,6 +99,7 @@ fun CodexSessionsSection(viewModel: CodexSessionsViewModel = hiltViewModel()) {
                                     Box {
                                         TextButton(enabled = !busy, onClick = { expanded = true }) { Text(stringResource(R.string.common_more)) }
                                         DropdownMenu(expanded = expanded && !busy, onDismissRequest = { expanded = false }) {
+                                            DropdownMenuItem(text = { Text("查看历史") }, onClick = { expanded = false; history = thread })
                                             if (archived) {
                                                 DropdownMenuItem(text = { Text("取消归档") }, onClick = { expanded = false; viewModel.unarchive(thread.id) })
                                             } else {
@@ -84,6 +130,9 @@ fun CodexSessionsSection(viewModel: CodexSessionsViewModel = hiltViewModel()) {
                 }
             }
         }
+    }
+    history?.let { thread ->
+        key(thread.id) { CodexHistoryDialog(thread, viewModel, onClose = { history = null }) }
     }
     editing?.let { thread ->
         var name by remember(thread.id) { mutableStateOf(thread.title) }

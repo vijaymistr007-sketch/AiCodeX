@@ -67,6 +67,7 @@ internal fun ChatModelSwitch(
             "medium" -> base[2]
             "high" -> base[3]
             "xhigh" -> base[4]
+            "max" -> stringResource(R.string.chat_reasoning_effort_max)
             else -> base.first()
         }
     }

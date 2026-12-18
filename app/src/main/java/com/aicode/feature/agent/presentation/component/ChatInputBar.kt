@@ -308,6 +308,15 @@ internal fun ChatInputBar(
                     )
                     .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
             ) {
+                if (value.isEmpty() && inputFieldValue.text.isEmpty() && pendingAttachments.isEmpty()) {
+                    androidx.compose.runtime.key(sessionId) {
+                        ChatReviewActions { command ->
+                            if (inputFieldValue.text.isEmpty()) {
+                                updateDraft(TextFieldValue(command, TextRange(command.length)))
+                            }
+                        }
+                    }
+                }
                 PendingAttachmentPreviewList(
                     attachments = pendingAttachments,
                     onRemoveAttachment = onRemoveAttachment

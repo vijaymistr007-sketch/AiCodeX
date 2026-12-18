@@ -21,6 +21,29 @@ internal fun reviewTarget(argument: String) = buildJsonObject {
 
 private fun JsonObject.progressField(name: String) = (get(name) as? JsonPrimitive)?.contentOrNull.orEmpty()
 
+internal fun hookProgress(params: JsonObject): Pair<String, String>? {
+    val run = params["run"] as? JsonObject ?: return null
+    val id = run.progressField("id").takeIf { it.isNotBlank() } ?: return null
+    val status = when (val value = run.progressField("status")) {
+        "running" -> "运行中"
+        "completed" -> "已完成"
+        "blocked" -> "已阻止"
+        "stopped" -> "已停止"
+        "failed" -> "失败"
+        else -> value
+    }
+    return id to buildString {
+        append("Hook · ${run.progressField("eventName")} · $status")
+        run.progressField("durationMs").toLongOrNull()?.let { append(" · $it ms") }
+        run.progressField("statusMessage").takeIf { it.isNotBlank() }?.let { append("\n$it") }
+        for (value in (run["entries"] as? JsonArray).orEmpty()) {
+            val entry = value as? JsonObject ?: continue
+            val text = entry.progressField("text")
+            if (text.isNotBlank()) append("\n[${entry.progressField("kind")}] $text")
+        }
+    }
+}
+
 internal fun codexPlan(params: JsonObject): String? {
     val plan = params["plan"] as? JsonArray ?: return null
     var completed = 0
@@ -44,13 +67,25 @@ internal fun codexPlan(params: JsonObject): String? {
     }.toString()
 }
 
-internal fun agentProgress(item: JsonObject) = buildString {
-    append(item.progressField("tool")).append(" · ").append(item.progressField("status"))
+internal fun agentProgress(item: JsonObject): String {
     val states = item["agentsStates"] as? JsonObject
-    (item["receiverThreadIds"] as? JsonArray)?.forEach { receiver ->
-        val id = (receiver as? JsonPrimitive)?.content ?: return@forEach
-        val state = states?.get(id) as? JsonObject
-        append("\n").append(id).append("  ").append(state?.progressField("status").orEmpty())
-        state?.progressField("message")?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
+    val ids = linkedSetOf<String>()
+    (item["receiverThreadIds"] as? JsonArray)?.forEach {
+        (it as? JsonPrimitive)?.contentOrNull?.let(ids::add)
     }
+    if (item["receiverThreadIds"] == null) states?.keys?.let(ids::addAll)
+    return buildJsonObject {
+        put("tool", item.progressField("tool"))
+        put("status", item.progressField("status"))
+        putJsonObject("agents") {
+            for (id in ids) {
+                if (id.isBlank()) continue
+                val state = states?.get(id) as? JsonObject
+                putJsonObject(id) {
+                    put("status", state?.progressField("status").orEmpty())
+                    put("message", state?.progressField("message").orEmpty())
+                }
+            }
+        }
+    }.toString()
 }

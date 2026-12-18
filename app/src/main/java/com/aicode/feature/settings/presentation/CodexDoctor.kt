@@ -18,8 +18,18 @@ internal suspend fun diagnoseCodex(engine: LinuxContainerEngine): String = withC
         for tool in ${tools.joinToString(" ")}; do
             command -v "${'$'}tool" >/dev/null 2>&1 && echo "ok:${'$'}tool"
         done
-        '$program' doctor --json 2>/dev/null | awk -F '"' '
-            /"overallStatus"[[:space:]]*:/ && ${'$'}4 ~ /^(pass|warn|fail)$/ { print "doctor:" ${'$'}4 }'
+        '$program' doctor --json 2>/dev/null | {
+            if command -v jq >/dev/null 2>&1; then
+                jq -rs 'select(length == 1) | .[0].overallStatus |
+                    select(. == "pass" or . == "warn" or . == "fail") | "doctor:" + .' 2>/dev/null || true
+            else
+                awk -F '"' '/"overallStatus"[[:space:]]*:/ {
+                    for (i = 2; i <= NF - 2; i += 2)
+                        if (${'$'}i == "overallStatus" && ${'$'}(i+1) ~ /^[[:space:]]*:[[:space:]]*$/ && ${'$'}(i+2) ~ /^(pass|warn|fail)$/)
+                            print "doctor:" ${'$'}(i+2)
+                }'
+            fi
+        }
     """.trimIndent()
     val result = engine.runCommandSyncIfReady(command, null, 20000L)
         ?: return@withContext "容器未就绪"

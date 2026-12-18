@@ -180,6 +180,13 @@ internal fun ToolMessageBody(
     onExpandedChange: ((Boolean) -> Unit)? = null,
     onToggle: (() -> Unit)? = null
 ) {
+    if (message.toolName == "codex.agents") {
+        val snapshot = androidx.compose.runtime.remember(message.content) { parseAgentSnapshot(message.content) }
+        if (snapshot != null) {
+            key(message.id) { CodexAgentsCard(snapshot) }
+            return
+        }
+    }
     if (message.toolName == "codex.diff") {
         if (message.content.isNotBlank()) DiffView(message.content, 1)
         return

@@ -17,12 +17,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,13 +117,63 @@ internal fun parseTodoResult(content: String): ParsedTodoResult? {
 @Composable
 internal fun TodoCard(items: List<ParsedTodoItem>) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        items.forEach { item ->
+        items.forEachIndexed { index, item ->
             TodoItemRow(item = item)
-            if (item != items.last()) {
+            LocalPlanSender.current?.let { send ->
+                PlanStepActions(index + 1, item, send)
+            }
+            if (index != items.lastIndex) {
                 Spacer(modifier = Modifier.height(2.dp))
             }
         }
     }
+}
+
+internal val LocalPlanSender = compositionLocalOf<((String) -> Boolean)?> { null }
+
+private enum class StepAction(val label: String) {
+    EDIT("编辑"), CONFIRM("确认"), RETRY("重试")
+}
+
+@Composable
+private fun PlanStepActions(number: Int, item: ParsedTodoItem, send: (String) -> Boolean) {
+    var selected by remember(number, item) { mutableStateOf<StepAction?>(null) }
+    Row(Modifier.padding(start = 16.dp)) {
+        for (action in StepAction.values()) {
+            TextButton(onClick = { selected = action }) { Text(action.label) }
+        }
+    }
+    val action = selected ?: return
+    var draft by remember(action, item) { mutableStateOf(item.subject) }
+    val step = "计划第 ${number} 步「${item.subject}」"
+    val request = when (action) {
+        StepAction.EDIT -> "请将${step}修改为「${draft.trim()}」，并更新计划。"
+        StepAction.CONFIRM -> "确认${step}，请执行该步骤并更新计划进度。"
+        StepAction.RETRY -> "请检查${step}的已有结果，重试未成功的部分并更新计划进度。"
+    }
+    AlertDialog(
+        onDismissRequest = { selected = null },
+        title = { Text("${action.label}第 ${number} 步") },
+        text = {
+            if (action == StepAction.EDIT) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = { Text("步骤内容") },
+                    maxLines = 6
+                )
+            } else {
+                Text(request)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = draft.isNotBlank() && (action != StepAction.EDIT || draft.trim() != item.subject.trim()),
+                onClick = { if (selected == action && send(request)) selected = null }
+            ) { Text("确认发送") }
+        },
+        dismissButton = { TextButton(onClick = { selected = null }) { Text("取消") } }
+    )
 }
 
 /** 单条待办项行：状态图标 + 标题 + 状态标签 */

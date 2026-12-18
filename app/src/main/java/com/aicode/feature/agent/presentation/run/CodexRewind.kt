@@ -74,6 +74,33 @@ internal fun restoreOriginal(target: File, bytes: ByteArray, expected: String, v
     }
 }
 
+internal class FileRewinds(private val messageId: String, private val root: String) {
+    private val files = linkedMapOf<String, Pair<String, CodexRewind>>()
+    private val repeated = mutableSetOf<String>()
+
+    fun observe(item: JsonObject, completing: Boolean, access: FileAccessProvider) {
+        if ((item["type"] as? JsonPrimitive)?.content != "fileChange") return
+        val id = (item["id"] as? JsonPrimitive)?.content ?: return
+        for (change in item["changes"] as? JsonArray ?: return) {
+            val path = ((change as? JsonObject)?.get("path") as? JsonPrimitive)?.content ?: continue
+            val key = path.removePrefix("$CODEX_ROOT/").removePrefix("./")
+            if (key in repeated) continue
+            if (!completing) {
+                if (files.remove(key) != null) {
+                    repeated.add(key)
+                    continue
+                }
+                if (files.size >= 16) continue
+                files[key] = "tool_$id" to CodexRewind(messageId, root)
+            }
+            val snapshot = files[key]?.second ?: continue
+            snapshot.observe(JsonObject(item + ("changes" to JsonArray(listOf(change)))), completing, access)
+        }
+    }
+
+    fun available() = files.filterValues { it.second.ready() }
+}
+
 internal class CodexRewind(val messageId: String, private val root: String) {
     private var started: JsonObject? = null
     private var invalid = false
@@ -132,13 +159,16 @@ internal class CodexRewind(val messageId: String, private val root: String) {
     private var completed = false
     fun ready() = completed && !invalid && started == null && original != null && expected != null
 
+    @Synchronized
     fun restore(files: FileAccessProvider, workspace: String): Boolean {
         if (!ready() || workspace != root) return false
         val bytes = original ?: return false
         return try {
             local(files)
             val target = File(requireNotNull(resolved))
-            restoreOriginal(target, bytes, requireNotNull(expected)) { local(files) }
+            restoreOriginal(target, bytes, requireNotNull(expected)) { local(files) }.also { restored ->
+                if (restored) original = null
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

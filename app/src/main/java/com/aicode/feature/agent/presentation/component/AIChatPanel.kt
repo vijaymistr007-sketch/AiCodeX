@@ -856,10 +856,10 @@ fun AIChatPanel(
         }.collect { calibrateToAnchor() }
     }
 
-    val sendMessage: () -> Unit = {
-        val text = inputText.trim()
-        if (text.isNotEmpty() || pendingAttachments.isNotEmpty()) {
-            val attachments = pendingAttachments
+    fun sendMessage(planRequest: String? = null): Boolean {
+        val text = (planRequest ?: inputText).trim()
+        val attachments = if (planRequest == null) pendingAttachments else emptyList()
+        if (text.isNotEmpty() || attachments.isNotEmpty()) {
             val modelSupportsVision = false
             val usesPluginAttachmentWorkflow = false
             val promptAttachments = if (modelSupportsVision) attachments.filterNot { it.isImage } else attachments
@@ -883,7 +883,7 @@ fun AIChatPanel(
             )
             when (result) {
                 EnqueueAgentRequestResult.Accepted -> {
-                    viewModel.clearInputDraft()
+                    if (planRequest == null) viewModel.clearInputDraft()
                     followBottom = true
                     scope.launch {
                         kotlinx.coroutines.delay(0)
@@ -901,7 +901,9 @@ fun AIChatPanel(
                     Toast.LENGTH_LONG
                 ).show()
             }
+            return result == EnqueueAgentRequestResult.Accepted
         }
+        return false
     }
 
     // 切换会话 / 打开搜索命中：优先定位到目标消息，否则贴底并恢复跟随。
@@ -1114,6 +1116,12 @@ fun AIChatPanel(
     }
 
     CompositionLocalProvider(
+        LocalFileUndo provides if (messagesReady && !isBusy && !isCancelling && !isCompacting && queuedRequests.isEmpty()) {
+            currentSessionId?.let { fileUndoAction(messages, it, viewModel) }
+        } else null,
+        LocalPlanSender provides if (messagesReady && !isCancelling && currentSessionId != null) {
+            { request: String -> sendMessage(request) }
+        } else null,
         LocalMarkdownImageTransformer provides markdownImageTransformer,
         LocalImageViewer provides imageViewerState,
         LocalAttachmentOpener provides attachmentOpener,
@@ -1370,7 +1378,7 @@ fun AIChatPanel(
             ChatInputBar(
                 value = inputText,
                 onValueChange = viewModel::updateInputDraft,
-                onSend = sendMessage,
+                onSend = { sendMessage() },
                 enterToSend = settingsViewModel?.enterToSend?.collectAsStateWithLifecycle()?.value ?: false,
                 onStop = { viewModel.stopAgent() },
                 isBusy = isBusy,

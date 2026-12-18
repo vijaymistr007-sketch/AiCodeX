@@ -24,6 +24,19 @@ class CodexResponsesFilterTest {
         }
     }
 
+    @Test fun deepSeekToolsAndMaxEffort() {
+        fun body(model: String, tools: String) = Json.parseToJsonElement(
+            """{"model":"$model","tools":[$tools],"reasoning":{"effort":"max"}}"""
+        ) as kotlinx.serialization.json.JsonObject
+        val allowed = """{"type":"function","name":"exec_command"},{"type":"custom","name":"apply_patch"}"""
+        val all = """$allowed,{"type":"namespace","name":"message_user"},{"type":"tool_search"}"""
+        val model = "vendor/DeepSeekV4.1-flash"
+        assertEquals(body(model, allowed), providerRequest(body(model, all)))
+        assertEquals(body("other", all), providerRequest(body("other", all)))
+        assertEquals(listOf("", "none", "low", "high", "max"),
+            CodexModelProfile(canDisable = true, efforts = setOf("low", "high", "max")).cliEfforts())
+    }
+
     @Test fun responsesRoundTrip() {
         val upstream = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val expected = """{"model":"deepseek","input":[{"client_metadata":"keep"}],"stream":true,"tools":[],"metadata":{"a":"b"}}"""

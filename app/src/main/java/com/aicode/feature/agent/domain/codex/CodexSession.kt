@@ -62,7 +62,8 @@ class CodexSession(
     suspend fun start(): String {
         threadId?.let { return it }
         client.initialize()
-        val overrides = if (model?.contains("deepseek", ignoreCase = true) == true) {
+        val isDeepSeek = model?.contains("deepseek", ignoreCase = true) == true
+        val overrides = if (isDeepSeek) {
             val result = client.request("config/read", buildJsonObject { cwd?.let { put("cwd", it) } })
             val config = result["config"] as JsonObject
             deepSeekConfig((config["mcp_servers"] as? JsonObject)?.keys.orEmpty())
@@ -72,9 +73,10 @@ class CodexSession(
             baseInstructions?.let { put("baseInstructions", it) }
             cwd?.let { put("cwd", it) }
             model?.let { put("model", it) }
+            if (id == null && !isDeepSeek) put("dynamicTools", client.dynamicTools.specs)
             put("approvalPolicy", approvalPolicy)
             put("sandbox", sandboxMode)
-            if (id == null) put("dynamicTools", client.dynamicTools.specs) else {
+            if (id != null) {
                 put("threadId", id)
                 put("excludeTurns", true)
             }
@@ -279,7 +281,7 @@ class CodexSession(
             is CodexEvent.PluginCall -> event.threadId == threadId
             is CodexEvent.ApprovalRequested -> event.request.params["threadId"]?.let { it == JsonPrimitive(threadId) } ?: true
             is CodexEvent.LoginCompleted -> false
-            is CodexEvent.AccountUpdated -> false
+            is CodexEvent.AccountUpdated, is CodexEvent.RateLimitsUpdated -> false
         }
     }
 

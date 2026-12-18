@@ -202,4 +202,5 @@ sealed interface CodexEvent {
 
     /** 账号状态变化（登录 / 退出 / 切换）。 */
     data class AccountUpdated(val account: JsonObject?) : CodexEvent
+    data class RateLimitsUpdated(val params: JsonObject) : CodexEvent
 }

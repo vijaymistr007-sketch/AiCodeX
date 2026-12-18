@@ -157,6 +157,9 @@ class CodexAccountViewModel @Inject constructor(
                         )
                     }
                 }
+                is CodexEvent.RateLimitsUpdated -> {
+                    if (_account.value != null) parseRateLimits(event.params)?.let { _rateLimits.value = it }
+                }
                 is CodexEvent.AccountUpdated -> {
                     if (event.account == null) refreshAccount() else updateAccount(parseAccount(event.account))
                 }

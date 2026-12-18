@@ -39,10 +39,42 @@ class CodexApprovalProtocolTest {
             putJsonObject("permissions") { putJsonObject("network") { put("enabled", true) } }
         })
         val response = async(start = CoroutineStart.UNDISPATCHED) { manager.reply("s", request, false) }
-        manager.resolve(request.id, CodexApprovalDecision.ACCEPT_FOR_SESSION)
+        manager.resolve(manager.pendingRequest.value!!.id, CodexApprovalDecision.ACCEPT_FOR_SESSION)
         assertEquals(request.params["permissions"], response.await()["permissions"])
         assertEquals(JsonPrimitive("session"), response.await()["scope"])
         assertEquals("{}", request.declined()["permissions"].toString())
+    }
+
+    @Test fun sameRpcIdIsIndependentAcrossSessions() = runBlocking {
+        val manager = CodexApprovalManager(1_000)
+        val request = PendingCodexApproval(JsonPrimitive(1), "a", CodexMethods.COMMAND_EXEC_APPROVAL, "", "")
+        val first = async(start = CoroutineStart.UNDISPATCHED) { manager.awaitApproval(request) }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { manager.awaitApproval(request.copy(sessionId = "b")) }
+        val (a, b) = manager.pendingRequests.value
+        assertTrue(a.id != b.id)
+        assertEquals(CodexApprovalDecision.DECLINE, manager.awaitApproval(request))
+        manager.resolve(b.id, CodexApprovalDecision.ACCEPT)
+        assertEquals(listOf(a), manager.pendingRequests.value)
+        manager.resolve(a.id, CodexApprovalDecision.CANCEL)
+        assertEquals(CodexApprovalDecision.CANCEL, first.await())
+        assertEquals(CodexApprovalDecision.ACCEPT, second.await())
+        assertTrue(manager.pendingRequests.value.isEmpty())
+    }
+
+    @Test fun reusedRpcIdIgnoresPreviousDecisionAndCleanup() = runBlocking {
+        val manager = CodexApprovalManager(1_000)
+        val request = PendingCodexApproval(JsonPrimitive("x"), "a", CodexMethods.COMMAND_EXEC_APPROVAL, "", "")
+        val first = async(start = CoroutineStart.UNDISPATCHED) { manager.awaitApproval(request) }
+        val old = manager.pendingRequest.value!!.id
+        manager.resolve(old, CodexApprovalDecision.DECLINE)
+        val next = async(start = CoroutineStart.UNDISPATCHED) { manager.awaitApproval(request) }
+        val current = manager.pendingRequest.value!!.id
+        assertEquals(CodexApprovalDecision.DECLINE, first.await())
+        manager.resolve(old, CodexApprovalDecision.ACCEPT)
+        manager.resolve(request.id, CodexApprovalDecision.ACCEPT)
+        assertEquals(current, manager.pendingRequest.value?.id)
+        manager.resolve(current, CodexApprovalDecision.CANCEL)
+        assertEquals(CodexApprovalDecision.CANCEL, next.await())
     }
 
     @Test fun unansweredRequestTimesOutAndIsRemoved() = runBlocking {

@@ -9,6 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
@@ -16,6 +18,23 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.buffer
 import okio.source
+
+internal fun providerRequest(body: JsonObject): JsonObject {
+    val fields = body.toMutableMap()
+    fields.remove("client_metadata")
+    val model = (body["model"] as? JsonPrimitive)?.content.orEmpty()
+    val tools = body["tools"] as? JsonArray
+    // CLI 0.179.0 即使关闭动态工具仍会声明 message_user 等命名空间。
+    if (tools != null && model.contains("deepseek", ignoreCase = true)) {
+        fields["tools"] = JsonArray(tools.filter { tool ->
+            when (((tool as? JsonObject)?.get("type") as? JsonPrimitive)?.content) {
+                "custom", "function" -> true
+                else -> false
+            }
+        })
+    }
+    return JsonObject(fields)
+}
 
 internal class CodexResponsesFilter(private val base: String, private val key: String) : Closeable {
     private val token = UUID.randomUUID().toString()
@@ -77,7 +96,7 @@ internal class CodexResponsesFilter(private val base: String, private val key: S
         }
         require(authorized && length in 1L..64L * 1024 * 1024)
         val body = Json.parseToJsonElement(source.readUtf8(length)).jsonObject
-        val filtered = JsonObject(body - "client_metadata").toString()
+        val filtered = providerRequest(body).toString()
         val call = client.newCall(request.header("Authorization", "Bearer $key")
             .post(filtered.toRequestBody()).build())
         if (listener.isClosed) return

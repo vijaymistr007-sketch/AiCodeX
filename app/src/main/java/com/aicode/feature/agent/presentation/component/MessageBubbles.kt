@@ -357,13 +357,16 @@ internal fun AgentMessageItem(
                                         translationY = (1f - entryProgress) * MESSAGE_ENTRY_RISE.toPx()
                                     }
                             ) {
-                                ToolMessageBody(
-                                    message = message,
-                                    liveOutput = liveOutput,
-                                    expandedOverride = toolExpandedOverride,
-                                    onExpandedChange = onToolExpandedChange,
-                                    onToggle = onToolToggle
-                                )
+                                Column {
+                                    ToolMessageBody(
+                                        message = message,
+                                        liveOutput = liveOutput,
+                                        expandedOverride = toolExpandedOverride,
+                                        onExpandedChange = onToolExpandedChange,
+                                        onToggle = onToolToggle
+                                    )
+                                    if (message.toolName == "codex.fileChange") FileChangeUndo(message)
+                                }
                             }
                         } else if (isUser) {
                             // 用户消息：右对齐浅色药丸 + 深色文字（不再整块主题色反白）。

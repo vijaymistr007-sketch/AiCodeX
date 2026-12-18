@@ -97,6 +97,7 @@ private fun McpServers(model: CodexExtensionsViewModel) {
                 }
             }
         }
+        NativeExtensions(mcp = true)
     }
     if (adding) McpAddDialog(model, servers.orEmpty(), busy, error, ::dismiss) { name, spec -> update(name, spec) }
     removing?.let { item ->
@@ -205,6 +206,10 @@ private fun SkillFiles(section: SettingsSection, model: CodexExtensionsViewModel
     LaunchedEffect(section) { runAction { refresh() } }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(Spacing.lg),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        if (skill) {
+            CodexConfigActions()
+            NativeExtensions(mcp = false)
+        }
         SettingsGroupHeader(when {
             skill -> "~/.agents/skills/<name>/SKILL.md"
             else -> "~/.codex/agents/<name>.toml"

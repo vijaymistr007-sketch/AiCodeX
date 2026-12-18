@@ -2824,6 +2824,22 @@ class AIAgentViewModel @Inject constructor(
 
     }
 
+    internal fun undoTargets(sessionId: String, turnId: String): Map<String, String> =
+        if (_currentSessionId.value == sessionId && _activeExternalSession.value == null &&
+            agentRunManager.queuedRequests.value[sessionId].isNullOrEmpty()) agentRunManager.fileTargets(sessionId, turnId)
+        else emptyMap()
+
+    internal suspend fun undoFile(sessionId: String, turnId: String, path: String): Boolean {
+        if (agentRunManager.isSessionRunning(sessionId) || path !in undoTargets(sessionId, turnId)) return false
+        var restored = false
+        agentRunManager.withSessionRewind(sessionId, idleOnly = true) {
+            if (_currentSessionId.value == sessionId && _activeExternalSession.value == null) {
+                restored = agentRunManager.restoreFile(sessionId, turnId, path)
+            }
+        }
+        return restored
+    }
+
     private val _rewindMenu = MutableStateFlow<RewindMenu?>(null)
     internal val rewindMenu = _rewindMenu.asStateFlow()
 

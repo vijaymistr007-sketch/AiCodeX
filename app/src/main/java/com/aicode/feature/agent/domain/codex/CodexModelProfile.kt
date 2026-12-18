@@ -28,7 +28,7 @@ internal fun CodexModelProfile?.cliEfforts(): List<String> {
         if (configured.isEmpty()) {
             addAll(listOf("low", "medium", "high", "xhigh"))
         } else {
-            listOf("minimal", "low", "medium", "high", "xhigh").filterTo(this) { it in configured }
+            listOf("minimal", "low", "medium", "high", "xhigh", "max").filterTo(this) { it in configured }
         }
     }
 }

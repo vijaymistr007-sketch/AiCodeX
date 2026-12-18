@@ -166,7 +166,7 @@ class CodexAppServerClient(
     }
 
     /** 发送请求并等待响应；返回 result（无 result 时返回空对象）。 */
-    suspend fun request(method: String, params: JsonObject? = null): JsonObject {
+    suspend fun request(method: String, params: JsonObject? = null, closeOnFailure: Boolean = true): JsonObject {
         start()
         val id = idCounter.incrementAndGet()
         val payload = CodexRpcRequest(id = id, method = method, params = params)
@@ -181,16 +181,16 @@ class CodexAppServerClient(
                 deferred.await()
             } ?: run {
                 val reason = "请求 $method 超时（${REQUEST_TIMEOUT_MS}ms）"
-                terminate(reason)
+                if (closeOnFailure) terminate(reason)
                 throw CodexException(message = reason)
             }
             response.error?.let {
-                if (method == CodexMethods.TURN_INTERRUPT) close()
+                if (closeOnFailure && method == CodexMethods.TURN_INTERRUPT) close()
                 throw CodexException(rpcCode = it.code, message = "$method 返回错误 [${it.code}] ${it.message}")
             }
             return response.result ?: JsonObject(emptyMap())
         } catch (e: CancellationException) {
-            if (method == CodexMethods.TURN_START || method == CodexMethods.TURN_INTERRUPT) close()
+            if (closeOnFailure && (method == CodexMethods.TURN_START || method == CodexMethods.TURN_INTERRUPT)) close()
             throw e
         } finally {
             pending.remove(id, deferred)
@@ -409,12 +409,20 @@ class CodexAppServerClient(
         }
     }
 
+    @Volatile internal var processNotification: ((String, JsonObject) -> Unit)? = null
+    internal val disconnected: kotlinx.coroutines.Deferred<String> get() = shutdown
+
     private suspend fun handleNotification(method: String, params: JsonObject) {
+        if (method == "process/outputDelta" || method == "process/exited") {
+            processNotification?.invoke(method, params)
+            return
+        }
         val threadId = (params["threadId"] as? JsonPrimitive)?.content
             ?: (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
             ?: ""
         when (method) {
-            "turn/plan/updated", "turn/diff/updated", "item/plan/delta", "thread/goal/updated", "thread/goal/cleared" ->
+            "turn/plan/updated", "turn/diff/updated", "item/plan/delta", "thread/goal/updated", "thread/goal/cleared",
+            "hook/started", "hook/completed", "model/rerouted" ->
                 publish(CodexEvent.Progress(threadId, method, params))
             CodexMethods.THREAD_STARTED -> {
                 val id = (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content } ?: threadId
@@ -442,6 +450,10 @@ class CodexAppServerClient(
                 val itemId = (params["itemId"] as? JsonPrimitive)?.content ?: ""
                 val delta = (params["delta"] as? JsonPrimitive)?.content ?: ""
                 if (delta.isNotEmpty()) publish(CodexEvent.CommandOutputDelta(threadId, itemId, delta))
+            }
+            "item/fileChange/patchUpdated" -> {
+                val itemId = (params["itemId"] as? JsonPrimitive)?.content.orEmpty()
+                if (itemId.isNotBlank()) publish(CodexEvent.Progress(threadId, method, fileChangePatchItem(params, itemId)))
             }
             CodexMethods.ITEM_STARTED -> {
                 val item = params["item"] as? JsonObject ?: JsonObject(emptyMap())
@@ -485,6 +497,7 @@ class CodexAppServerClient(
                 val error = (params["error"] as? JsonPrimitive)?.content
                 publish(CodexEvent.LoginCompleted(loginId, success, error))
             }
+            "account/rateLimits/updated" -> publish(CodexEvent.RateLimitsUpdated(params))
             CodexMethods.ACCOUNT_UPDATED -> {
                 val account = params["account"] as? JsonObject
                 publish(CodexEvent.AccountUpdated(account))
@@ -527,4 +540,11 @@ class CodexAppServerClient(
             serverRequests.remove(id)?.cancel()
         }
     }
+}
+
+internal fun fileChangePatchItem(params: JsonObject, itemId: String): JsonObject = buildJsonObject {
+    put("type", "fileChange")
+    put("id", itemId)
+    params["turnId"]?.let { put("turnId", it) }
+    params["changes"]?.let { put("changes", it) }
 }

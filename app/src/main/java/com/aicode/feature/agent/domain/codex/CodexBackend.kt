@@ -324,6 +324,11 @@ class CodexBackend(
         }.getOrNull()
     }
 
+    internal suspend fun extensionRequest(method: String, params: JsonObject? = null): JsonObject {
+        if (client == null) check(ensureClient())
+        return checkNotNull(client).request(method, params, closeOnFailure = false)
+    }
+
     /** 一个可选的 Codex 模型。 */
     data class CodexModel(
         val id: String,
@@ -600,18 +605,34 @@ class CodexBackend(
     }
 
     /** 后台终端列表（thread/backgroundTerminals/list）。 */
-    suspend fun backgroundTerminals(): JsonObject? {
+    suspend fun backgroundTerminals(target: CompactTarget): JsonObject? {
         val c = client ?: return null
-        val tid = session?.threadId ?: return null
+        val tid = target.threadId
+        if (target != compactTarget.value || session?.threadId != tid) return null
         return runCatching {
-            c.request("thread/backgroundTerminals/list", buildJsonObject { put("threadId", tid) })
+            val rows = mutableListOf<kotlinx.serialization.json.JsonElement>()
+            val seen = mutableSetOf<String>()
+            var cursor: String? = null
+            do {
+                if (compactTarget.value != target || client !== c) return null
+                val page = c.request("thread/backgroundTerminals/list", buildJsonObject {
+                    put("threadId", tid)
+                    cursor?.let { put("cursor", it) }
+                })
+                rows.addAll(page["data"] as? JsonArray ?: return null)
+                val next = (page["nextCursor"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                cursor = next?.takeIf { it.isNotBlank() }
+                if (cursor != null && !seen.add(cursor)) return null
+            } while (cursor != null)
+            buildJsonObject { put("data", JsonArray(rows)); put("nextCursor", JsonNull) }
         }.getOrNull()
     }
 
     /** 终止后台终端（thread/backgroundTerminals/terminate）。 */
-    suspend fun terminateBackgroundTerminal(processId: String): Boolean {
+    suspend fun terminateBackgroundTerminal(target: CompactTarget, processId: String): Boolean {
         val c = client ?: return false
-        val tid = session?.threadId ?: return false
+        val tid = target.threadId
+        if (target != compactTarget.value || session?.threadId != tid || processId.isBlank()) return false
         return runCatching {
             c.request(
                 "thread/backgroundTerminals/terminate",
@@ -619,8 +640,7 @@ class CodexBackend(
                     put("threadId", tid)
                     put("processId", processId)
                 }
-            )
-            true
+            )["terminated"] == JsonPrimitive(true)
         }.getOrDefault(false)
     }
 
