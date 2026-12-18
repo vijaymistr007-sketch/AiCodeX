@@ -467,6 +467,16 @@ class AgentRunManager @Inject constructor(
 
         scope.launch {
             terminalSessionProvider.tabFinishedEvents.collect { event ->
+                val sessionId = event.sourceSessionId?.takeIf { it.isNotBlank() } ?: return@collect
+                val result = "后台终端 ${event.title.ifBlank { event.tabId }} 已结束，退出码 ${event.exitCode}" +
+                    event.tailOutput.orEmpty().takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+                enqueueAgentRequest(
+                    request = result,
+                    modelRequest = result,
+                    targetSessionId = sessionId,
+                    isAutoTrigger = true,
+                    persistUserMessage = false
+                )
             }
         }
 

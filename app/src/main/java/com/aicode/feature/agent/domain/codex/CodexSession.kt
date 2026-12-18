@@ -283,7 +283,7 @@ class CodexSession(
             is CodexEvent.Notice -> true
             is CodexEvent.BrowserCall -> event.threadId == threadId
             is CodexEvent.PluginCall -> event.threadId == threadId
-            is CodexEvent.ApprovalRequested -> event.request.params["threadId"]?.let { it == JsonPrimitive(threadId) } ?: true
+            is CodexEvent.ApprovalRequested -> event.request.params["threadId"]?.let { it == JsonPrimitive(threadId) } == true
             is CodexEvent.LoginCompleted -> false
             is CodexEvent.AccountUpdated, is CodexEvent.RateLimitsUpdated -> false
         }
