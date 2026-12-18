@@ -22,6 +22,12 @@ class BrowserWorkspaceState @Inject constructor() {
     internal val token = _token.asStateFlow()
     private val _backendChanges = MutableStateFlow(0L)
     internal val backendChanges = _backendChanges.asStateFlow()
+    private val _foregroundRequests = MutableStateFlow(0L)
+    internal val foregroundRequests = _foregroundRequests.asStateFlow()
+
+    internal fun requestForeground() {
+        _foregroundRequests.value++
+    }
     internal var backendGeneration = 0L
         private set
     private val operations = mutableSetOf<Job>()

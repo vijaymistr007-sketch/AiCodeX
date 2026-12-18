@@ -127,6 +127,7 @@ class CodexBrowserExecutor @Inject constructor(
                         }
                     }
                 }
+                browser.requestForeground()
                 workspace.requireCurrent(token)
                 val preview = context.getString(R.string.codex_web_preview, action, result.text)
                 record(preview, result.image)

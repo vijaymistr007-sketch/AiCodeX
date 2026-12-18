@@ -164,6 +164,10 @@ class BrowserManager @Inject constructor(
     private val workspace: BrowserWorkspaceState
 ) {
 
+    internal val foregroundRequests get() = workspace.foregroundRequests
+
+    internal fun requestForeground() = workspace.requestForeground()
+
     companion object {
         private const val TAG = "BrowserManager"
         private const val NAVIGATE_TIMEOUT_MS = 30_000L

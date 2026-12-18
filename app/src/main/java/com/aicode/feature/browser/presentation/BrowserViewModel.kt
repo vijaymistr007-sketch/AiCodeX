@@ -8,4 +8,6 @@ import javax.inject.Inject
 @HiltViewModel
 class BrowserViewModel @Inject constructor(
     val browserManager: BrowserManager
-) : ViewModel()
+) : ViewModel() {
+    val foregroundRequests = browserManager.foregroundRequests
+}

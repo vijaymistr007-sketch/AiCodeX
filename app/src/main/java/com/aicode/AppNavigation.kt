@@ -77,6 +77,7 @@ import com.aicode.feature.editor.presentation.CodeEditorViewModel
 import com.aicode.feature.editor.presentation.EditorDocumentDialogs
 import com.aicode.feature.editor.presentation.EditorEditSessionRegistry
 import com.aicode.feature.browser.presentation.BrowserScreen
+import com.aicode.feature.browser.presentation.BrowserViewModel
 import com.aicode.feature.git.presentation.GitViewModel
 import com.aicode.feature.credentials.presentation.component.CredentialScreen
 import com.aicode.feature.plugin.presentation.PluginsViewModel
@@ -184,6 +185,8 @@ fun AppNavigation(
 
     // Activity 级别的 ViewModel——Drawer 和 AIChatPanel 共享同一个实例。
     val agentViewModel: AIAgentViewModel = hiltViewModel()
+    val browserViewModel: BrowserViewModel = hiltViewModel()
+    val browserForegroundRequest by browserViewModel.foregroundRequests.collectAsStateWithLifecycle()
     // 编辑器标签/文档状态也挂在 Activity 层：手机聊天区与宽屏工作台共用，切视图/旋屏都不丢。
     val codeEditorViewModel: CodeEditorViewModel = hiltViewModel()
     val editorTabs by codeEditorViewModel.tabs.collectAsStateWithLifecycle()
@@ -560,6 +563,10 @@ fun AppNavigation(
             }
             navController.navigate(route)
         }
+    }
+
+    LaunchedEffect(browserForegroundRequest) {
+        if (browserForegroundRequest > 0L) openWorkbench(WorkbenchPaneKind.BROWSER)
     }
 
     // 插件槽位入口：页面进右栏或全屏；提示词填草稿；动作交给插件 runtime。
