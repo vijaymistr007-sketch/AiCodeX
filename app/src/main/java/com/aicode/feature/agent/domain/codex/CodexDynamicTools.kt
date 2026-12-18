@@ -14,6 +14,7 @@ internal class CodexDynamicTools(pluginTools: List<JsonObject>) {
             putIfAbsent(name, spec)
         }
     }
+    val browserSpecs = JsonArray(listOf(CodexBrowserTool.spec))
     val specs = JsonArray(listOf(CodexBrowserTool.spec) + plugins.values)
 
     fun parse(requestId: String, params: JsonObject): CodexEvent? {

@@ -18,6 +18,8 @@ class CodexDynamicToolsTest {
         assertEquals(listOf(CodexBrowserTool.spec, spec), tools.specs.toList())
         assertEquals(CodexEvent.PluginCall("t", "rpc", name, args), tools.parse("rpc", json(request)))
         assertNull(tools.parse("rpc", json(request.replace(name, "${name}_other"))))
+        assertEquals(1, CodexDynamicTools(emptyList()).browserSpecs.size)
+        assertEquals(CodexBrowserTool.spec, CodexDynamicTools(emptyList()).browserSpecs.single())
         assertNull(CodexDynamicTools(emptyList()).parse("rpc", json(request)))
     }
 

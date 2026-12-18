@@ -65,6 +65,8 @@ class CodexPluginBridge @Inject constructor(
     private val workspaces: WorkspaceRepository,
     private val messages: MessagePersistenceUseCase
 ) {
+    private val sessionApprovals = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     private fun active(): Map<String, Entry> {
         plugins.ensureLoaded()
         return plugins.plugins.value.filter { it.isActive }.flatMap { plugin ->
@@ -115,11 +117,12 @@ class CodexPluginBridge @Inject constructor(
                 workspaces.activeWorkspace() == workspace && active()[event.name]?.plugin === entry.plugin
         }
         if (!valid()) return stale
-        val decision = approvals.awaitApproval(PendingCodexApproval(
+        val decision = if (sessionApprovals.contains(sessionId)) CodexApprovalDecision.ACCEPT_FOR_SESSION else approvals.awaitApproval(PendingCodexApproval(
             id = kotlinx.serialization.json.JsonPrimitive(pluginApprovalIds.getAndDecrement()), sessionId = sessionId,
             method = "plugin/tool/requestApproval", title = "允许本次插件调用？",
             detail = "${entry.plugin.id} / ${tool.localId}\n${event.arguments}"
         ))
+        if (decision == CodexApprovalDecision.ACCEPT_FOR_SESSION) sessionApprovals.add(sessionId)
         if (decision != CodexApprovalDecision.ACCEPT && decision != CodexApprovalDecision.ACCEPT_FOR_SESSION) {
             return Reply("已拒绝插件调用")
         }

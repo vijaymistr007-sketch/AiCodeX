@@ -117,7 +117,15 @@ internal class CodexResponsesFilter(
             call.execute()
         } catch (e: java.io.IOException) {
             report("$path headers ${e.javaClass.simpleName} ${elapsed()}ms")
-            out.write("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n".toByteArray())
+            val detail = when (e) {
+                is java.net.UnknownHostException -> "上游接口域名解析失败，请检查网络或 DNS。"
+                is java.net.ConnectException -> "无法连接上游接口，请检查网络或代理。"
+                is java.net.SocketTimeoutException -> "上游接口连接超时，请检查网络或供应商状态。"
+                else -> "上游接口连接失败，请检查网络或供应商状态。"
+            }
+            val body = "{\"error\":{\"message\":\"$detail\"}}"
+            out.write(("HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\n" +
+                "Content-Length: ${body.toByteArray().size}\r\nConnection: close\r\n\r\n$body").toByteArray())
             return
         }
         response.use {

@@ -1151,6 +1151,13 @@ class AgentRunManager @Inject constructor(
                 fun strOf(item: JsonObject, key: String): String =
                     (item[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
+                fun itemFailed(item: JsonObject): Boolean {
+                    val status = strOf(item, "status").lowercase()
+                    return status in setOf("failed", "error", "cancelled", "canceled", "rejected", "declined", "interrupted") ||
+                        (item["isError"] as? JsonPrimitive)?.contentOrNull == "true" ||
+                        (item["success"] as? JsonPrimitive)?.contentOrNull == "false"
+                }
+
                 fun commandArgs(command: String): String =
                     buildJsonObject { put("command", command) }.toString()
 
@@ -1381,7 +1388,7 @@ class AgentRunManager @Inject constructor(
                                             toolCallId = itemId,
                                             toolName = "codex.exec",
                                             toolArgs = commandArgs(command),
-                                            isError = exitCode != null && exitCode != 0
+                                            isError = itemFailed(item) || (exitCode != null && exitCode != 0)
                                         )
                                         removeRunningTool(sessionId, msgId)
                                         persistedToolMessage = true
@@ -1390,17 +1397,19 @@ class AgentRunManager @Inject constructor(
                                         val state = activeTools.remove(itemId)
                                         val changes = item["changes"]
                                         val paths = changePaths(changes)
+                                        val failed = itemFailed(item)
                                         val summary = describeFileChanges(changes).ifBlank { changes?.toString().orEmpty() }
+                                        val content = if (failed && summary.isNotBlank()) "文件修改失败：$summary" else summary
                                         val msgId = state?.msgId ?: "tool_$itemId"
                                         messagePersistenceUseCase.persist(
                                             sessionId,
                                             MessageRole.TOOL,
-                                            summary,
+                                            content,
                                             id = msgId,
                                             toolCallId = itemId,
                                             toolName = "codex.fileChange",
                                             toolArgs = fileChangeArgs(paths),
-                                            isError = false
+                                            isError = failed
                                         )
                                         removeRunningTool(sessionId, msgId)
                                         persistedToolMessage = true

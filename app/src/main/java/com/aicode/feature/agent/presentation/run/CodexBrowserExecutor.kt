@@ -83,6 +83,8 @@ class CodexBrowserExecutor @Inject constructor(
     private val approvals: CodexApprovalManager,
     private val messages: MessagePersistenceUseCase
 ) {
+    private val sessionApprovals = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     suspend fun handle(sessionId: String, token: BrowserWorkspaceToken?, codex: CodexSession, event: CodexEvent.BrowserCall) {
         var action = "browser"
         var replied = false
@@ -154,9 +156,11 @@ class CodexBrowserExecutor @Inject constructor(
     }
 
     private suspend fun confirm(sessionId: String, title: Int, detail: String): Boolean {
+        if (sessionApprovals.contains(sessionId)) return true
         val decision = approvals.awaitApproval(
             PendingCodexApproval(kotlinx.serialization.json.JsonPrimitive(approvalIds.getAndIncrement()), sessionId, "browser", context.getString(title), detail)
         )
+        if (decision == CodexApprovalDecision.ACCEPT_FOR_SESSION) sessionApprovals.add(sessionId)
         return decision == CodexApprovalDecision.ACCEPT || decision == CodexApprovalDecision.ACCEPT_FOR_SESSION
     }
 
