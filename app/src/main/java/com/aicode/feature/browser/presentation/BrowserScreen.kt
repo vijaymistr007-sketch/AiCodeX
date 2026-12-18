@@ -142,6 +142,7 @@ fun BrowserScreen(
     embedded: Boolean = false
 ) {
     val state by browserManager.state.collectAsStateWithLifecycle()
+    val handoff by browserManager.handoff.collectAsStateWithLifecycle()
     val activeTab = state.activeTab
     val activeTabId = state.activeTabId
     val workspaceToken = state.workspaceToken
@@ -164,6 +165,11 @@ fun BrowserScreen(
     var isEditingAddress by rememberSaveable(workspaceToken, activeTabId) { mutableStateOf(false) }
 
     // 拦截物理/手势返回键：若处于地址栏编辑态，优先退出编辑态
+    fun leaveBrowser() {
+        handoff?.let { browserManager.completeHandoff(it.id, false) }
+        onNavigateBack()
+    }
+    BackHandler(enabled = handoff != null && !isEditingAddress) { leaveBrowser() }
     BackHandler(enabled = isEditingAddress) {
         isEditingAddress = false
     }
@@ -190,7 +196,7 @@ fun BrowserScreen(
                 isEditing = isEditingAddress,
                 onEditingChange = { isEditingAddress = it },
                 embedded = embedded,
-                onNavigateBack = onNavigateBack,
+                onNavigateBack = ::leaveBrowser,
                 onReload = { scope.launchBrowserOp(browserManager, workspaceToken) { browserManager.reload(activeTabId) } },
                 onNavigate = { url ->
                     isEditingAddress = false
@@ -225,6 +231,29 @@ fun BrowserScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            handoff?.takeIf { it.target.token === workspaceToken && it.target.tabId == activeTabId }?.let { request ->
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.md),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shadowElevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(stringResource(R.string.codex_web_handoff_waiting), modifier = Modifier.weight(1f))
+                        TextButton(onClick = ::leaveBrowser) { Text(stringResource(R.string.common_cancel)) }
+                        TextButton(onClick = {
+                            browserManager.completeHandoff(request.id, true)
+                            if (!embedded) onNavigateBack()
+                        }) {
+                            Text(stringResource(R.string.codex_web_handoff_done))
+                        }
+                    }
+                }
+            }
 
             // 当地址栏处于编辑态时覆盖遮罩，拦截手势并支持轻点任意空白区域退出编辑态
             if (isEditingAddress) {

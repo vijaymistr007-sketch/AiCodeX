@@ -32,6 +32,7 @@ object CodexMethods {
     const val TURN_INTERRUPT = "turn/interrupt"
     const val MODEL_LIST = "model/list"
     const val COMMAND_EXEC = "command/exec"
+    const val COMMAND_EXEC_WRITE = "command/exec/write"
     const val REVIEW_START = "review/start"
     const val ACCOUNT_READ = "account/read"
     const val ACCOUNT_LOGIN_START = "account/login/start"
@@ -61,6 +62,8 @@ object CodexMethods {
 
     // 服务端 → 客户端请求（需要客户端应答）
     const val TOOL_CALL = "item/tool/call"
+    const val MCP_STATUS_LIST = "mcpServerStatus/list"
+    const val MCP_TOOL_CALL = "mcpServer/tool/call"
     const val COMMAND_EXEC_APPROVAL = "item/commandExecution/requestApproval"
     const val FILE_CHANGE_APPROVAL = "item/fileChange/requestApproval"
     const val PERMISSIONS_APPROVAL = "item/permissions/requestApproval"
@@ -154,25 +157,25 @@ internal fun parseTokenUsage(params: JsonObject): CodexEvent.TokenUsageUpdated? 
 /** 解析后的 Codex 事件，供 UI / 会话层消费。 */
 sealed interface CodexEvent {
     /** 线程已启动。 */
-    data class ThreadStarted(val threadId: String) : CodexEvent
+    data class ThreadStarted(val threadId: String, val parentThreadId: String? = null) : CodexEvent
 
     /** 一轮开始。 */
     data class TurnStarted(val threadId: String, val turnId: String) : CodexEvent
 
     /** 助手文本增量。 */
-    data class AgentMessageDelta(val threadId: String, val itemId: String, val delta: String) : CodexEvent
+    data class AgentMessageDelta(val threadId: String, val itemId: String, val delta: String, val turnId: String? = null) : CodexEvent
 
     /** 公开摘要；空增量表示新段开始。 */
-    data class ReasoningDelta(val threadId: String, val itemId: String, val delta: String, val summaryIndex: Int?) : CodexEvent
+    data class ReasoningDelta(val threadId: String, val itemId: String, val delta: String, val summaryIndex: Int?, val turnId: String? = null) : CodexEvent
 
     /** 命令输出增量。 */
-    data class CommandOutputDelta(val threadId: String, val itemId: String, val delta: String) : CodexEvent
+    data class CommandOutputDelta(val threadId: String, val itemId: String, val delta: String, val turnId: String? = null) : CodexEvent
 
     /** 某个 item 开始（commandExecution / fileChange 等）。 */
-    data class ItemStarted(val threadId: String, val item: JsonObject) : CodexEvent
+    data class ItemStarted(val threadId: String, val item: JsonObject, val turnId: String? = null) : CodexEvent
 
     /** 某个 item 完成（agentMessage / commandExecution / fileChange / reasoning 等）。 */
-    data class ItemCompleted(val threadId: String, val item: JsonObject) : CodexEvent
+    data class ItemCompleted(val threadId: String, val item: JsonObject, val turnId: String? = null) : CodexEvent
 
     /** 一轮完成。 */
     data class TurnCompleted(val threadId: String, val turnId: String, val status: String) : CodexEvent
@@ -187,10 +190,20 @@ sealed interface CodexEvent {
     /** 非致命错误 / 警告。 */
     data class Notice(val message: String) : CodexEvent
 
-    data class BrowserCall(val threadId: String, val requestId: String, val arguments: JsonObject) : CodexEvent
+    data class BrowserCall(val threadId: String, val requestId: String, val arguments: JsonObject, val turnId: String? = null) : CodexEvent
 
     data class PluginCall(
-        val threadId: String, val requestId: String, val name: String, val arguments: JsonObject
+        val threadId: String, val requestId: String, val name: String, val arguments: JsonObject, val turnId: String? = null
+    ) : CodexEvent
+
+    data class McpCall(
+        val threadId: String,
+        val turnId: String?,
+        val requestId: String,
+        val server: String,
+        val environmentId: String?,
+        val tool: String,
+        val arguments: JsonObject
     ) : CodexEvent
 
     /** 服务端请求审批（命令执行 / 文件修改 / 权限）。 */

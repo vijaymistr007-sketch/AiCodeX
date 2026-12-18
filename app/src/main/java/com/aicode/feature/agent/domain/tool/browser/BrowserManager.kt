@@ -21,6 +21,9 @@ import android.webkit.JsResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import com.aicode.feature.workspace.domain.LocalFileAccess
+import java.net.URI
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -156,6 +159,30 @@ data class BrowserConsoleEntry(
     val source: String
 )
 
+internal fun workspaceHtml(input: String): String {
+    val path = if (input.startsWith("file:///")) {
+        val uri = URI(input)
+        require(uri.rawAuthority == null && uri.rawQuery == null && uri.rawFragment == null)
+        uri.path
+    } else input
+    val relative = when {
+        path.startsWith("~/workspace/") -> path.removePrefix("~/workspace/")
+        path.startsWith("/root/workspace/") -> path.removePrefix("/root/workspace/")
+        else -> error("workspace")
+    }
+    require(relative.length <= 2048 && relative.none { it.isISOControl() || it in "\\?#%" || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
+    require(relative.split('/').none { it.isBlank() || it == "." || it == ".." })
+    require(relative.substringAfterLast('.').lowercase() in setOf("html", "htm"))
+    return "~/workspace/$relative"
+}
+
+internal fun checkedWorkspaceFile(root: File, file: File): File {
+    val canonical = file.canonicalFile
+    require(canonical.toPath().startsWith(root.canonicalFile.toPath()) && canonical.isFile)
+    require(canonical.extension.lowercase() == file.extension.lowercase())
+    return canonical
+}
+
 @Singleton
 class BrowserManager @Inject constructor(
     @param:ApplicationContext private val appContext: Context,
@@ -164,9 +191,76 @@ class BrowserManager @Inject constructor(
     private val workspace: BrowserWorkspaceState
 ) {
 
-    internal val foregroundRequests get() = workspace.foregroundRequests
+    internal val handoff get() = workspace.handoff
 
-    internal fun requestForeground() = workspace.requestForeground()
+    internal fun completeHandoff(id: String, success: Boolean) = workspace.completeHandoff(id, success)
+    internal fun requestHandoffForeground(id: String) = workspace.requestHandoffForeground(id)
+
+    internal suspend fun validateHtml(input: String, token: BrowserWorkspaceToken): File = withContext(Dispatchers.IO) {
+        requireWorkspace(token)
+        require(token.workspaceRef != null)
+        val path = workspaceHtml(input)
+        val local = fileAccess.backendFor(path)
+        require(local is LocalFileAccess)
+        val root = local.copyToLocal("~/workspace")
+        val file = checkedWorkspaceFile(root, local.copyToLocal(path))
+        require(file.extension.lowercase() in setOf("html", "htm"))
+        requireWorkspace(token)
+        file
+    }
+
+    internal suspend fun openHtml(input: String, token: BrowserWorkspaceToken, tabId: String?): String {
+        val path = workspaceHtml(input)
+        val file = validateHtml(path, token)
+        return withContext(Dispatchers.Main.immediate) {
+            requireWorkspace(token)
+            val tab = resolveTab(tabId)
+            val origin = "https://${UUID.randomUUID()}.invalid"
+            check(tab.id == activeTabId)
+            tab.preview = Preview(origin, path, file, token, workspace)
+            tab.webView.settings.allowFileAccess = false
+            tab.webView.settings.allowContentAccess = false
+            loadInto(tab, "$origin/${Uri.encode(file.name)}")
+            tab.id
+        }
+    }
+
+    internal fun previewPath(tabId: String, url: String): String? = findTab(tabId)?.preview
+        ?.takeIf { url.startsWith(it.origin + "/") }?.path
+
+    internal fun checkDocument(tabId: String, url: String) {
+        val tab = resolveTab(tabId)
+        check(tab.id == activeTabId && !tab.loading && tab.error == null && tab.webView.url == url && tab.url == url)
+    }
+
+    private class Preview(val origin: String, val path: String, val file: File, val token: BrowserWorkspaceToken, val workspace: BrowserWorkspaceState) {
+        fun response(request: WebResourceRequest): WebResourceResponse {
+            val denied = WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), null)
+            return try {
+                workspace.requireCurrent(token)
+                val url = request.url
+                if (request.method != "GET" || !url.toString().startsWith("$origin/")) return denied
+                val relative = url.path?.removePrefix("/") ?: return denied
+                val root = requireNotNull(file.parentFile)
+                if (root.canonicalFile != root || relative.split('/').any { it == ".." }) return denied
+                val target = checkedWorkspaceFile(root, File(root, relative))
+                val mime = when (target.extension.lowercase()) {
+                    "html", "htm" -> if (target == file && request.isForMainFrame) "text/html" else return denied
+                    "css" -> "text/css"
+                    "js", "mjs" -> "text/javascript"
+                    "png", "jpeg", "jpg", "gif", "webp", "woff", "woff2", "svg" ->
+                        android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(target.extension.lowercase()) ?: return denied
+                    else -> return denied
+                }
+                if (request.isForMainFrame && target != file) return denied
+                val headers = mapOf("Cache-Control" to "no-store", "Content-Security-Policy" to
+                    "default-src 'self' 'unsafe-inline' data:; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'")
+                if (target != File(root, relative).absoluteFile) return denied
+                val stream = java.nio.file.Files.newInputStream(target.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                WebResourceResponse(mime, if (mime.startsWith("text/")) "UTF-8" else null, 200, "OK", headers, stream)
+            } catch (_: Exception) { denied }
+        }
+    }
 
     companion object {
         private const val TAG = "BrowserManager"
@@ -222,6 +316,7 @@ class BrowserManager @Inject constructor(
         var pendingDialogResult: JsResult? = null,
         var dialogTimeout: Runnable? = null,
         val pendingJsCalls: ConcurrentHashMap<String, CompletableDeferred<String>> = ConcurrentHashMap(),
+        @Volatile var preview: Preview? = null,
         var loadDeferred: CompletableDeferred<Result<String>>? = null
     ) {
         fun toState(): BrowserTabState = BrowserTabState(
@@ -481,9 +576,16 @@ class BrowserManager @Inject constructor(
         val tabHolderRef = { findTab(tabId)?.takeIf { it.webView === wv && workspace.isCurrent(it.workspaceToken) } }
 
         wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                tab.preview?.response(request)
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                tab.preview?.let { !request.url.toString().startsWith(it.origin + "/") } == true
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val tab = tabHolderRef() ?: return
                 tab.loading = true
+                tab.consoleLogs.clear()
                 tab.url = url.orEmpty()
                 tab.title = ""
                 tab.error = null
@@ -602,15 +704,13 @@ class BrowserManager @Inject constructor(
 
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
-        // 支持导航/渲染 file:// 本地页面；该默认值随 targetSdk 变化，显式开启避免被静默关闭
-        wv.settings.allowFileAccess = true
+        wv.settings.allowFileAccess = tab.preview == null && tab.url.startsWith("file://")
+        wv.settings.allowContentAccess = false
         wv.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
         wv.settings.builtInZoomControls = true
         wv.settings.displayZoomControls = false
         wv.settings.loadWithOverviewMode = true
         wv.settings.useWideViewPort = true
-        // 混合内容不放行 https 页面加载 http 子资源，避免被 MITM 篡改；allowFileAccess 因浏览器
-        // 工具需直接渲染 file:// 本地文件（本地 HTML/Markdown）而保留。
         wv.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         if (defaultSystemUserAgent.isBlank()) {
             defaultSystemUserAgent = wv.settings.userAgentString.orEmpty()
@@ -703,6 +803,7 @@ class BrowserManager @Inject constructor(
 
     private fun publishState() {
         val active = findTab(activeTabId)
+        workspace.handoff.value?.takeIf { it.target.tabId != activeTabId }?.let { completeHandoff(it.id, false) }
         // 只有面板可见且确实存在未处理的对话框时才交给界面展示；离屏时由 AI 的 dialog action 兜底
         val uiDialog = if (containerView != null && active?.pendingDialogResult != null) active.pendingDialog else null
         _state.update {
@@ -1152,6 +1253,10 @@ class BrowserManager @Inject constructor(
 
     suspend fun navigate(url: String, tabId: String? = null): String {
         val target = url.trim()
+        if (isLocalPathInput(target) && runCatching { workspaceHtml(target) }.isSuccess && fileAccess.backendFor(target) is LocalFileAccess) {
+            val id = openHtml(target, currentWorkspaceToken(), tabId)
+            return state.value.tabs.single { it.id == id }.url
+        }
         val resolved: String? = when {
             target.startsWith("http://") || target.startsWith("https://") -> target
             // 本地文件：file:// 或裸容器路径，映射为宿主真实文件后再交给 WebView
@@ -1166,6 +1271,9 @@ class BrowserManager @Inject constructor(
         }
         return withContext(Dispatchers.Main) {
             val tab = resolveTab(tabId)
+            val preview = tab.preview
+            if (preview != null && resolved?.startsWith(preview.origin + "/") != true) tab.preview = null
+            tab.webView.settings.allowFileAccess = resolved?.startsWith("file://") == true
             if (resolved != null) {
                 loadInto(tab, resolved)
             } else {
@@ -1941,6 +2049,15 @@ class BrowserManager @Inject constructor(
         val tab = resolveTab(tabId)
         val js = "(function(){return JSON.stringify({w:window.innerWidth,h:window.innerHeight,dpr:window.devicePixelRatio||1,scrollY:window.scrollY||0,scrollHeight:document.body?document.body.scrollHeight:0})})()"
         unescapeJsString(tab.webView.evaluateJavascriptSync(js))
+    }
+
+    internal fun canGoBackWithinOrigin(tabId: String): Boolean {
+        val history = resolveTab(tabId).webView.copyBackForwardList()
+        if (history.currentIndex <= 0) return false
+        val current = URI(requireNotNull(history.currentItem).url)
+        val previous = URI(requireNotNull(history.getItemAtIndex(history.currentIndex - 1)).url)
+        return current.scheme in setOf("https", "http") && current.scheme == previous.scheme &&
+            current.rawAuthority == previous.rawAuthority && previous.rawUserInfo == null
     }
 
     suspend fun goBack(tabId: String? = null): Boolean =

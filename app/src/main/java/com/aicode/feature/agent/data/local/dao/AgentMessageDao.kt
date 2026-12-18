@@ -156,17 +156,39 @@ interface AgentMessageDao {
     @Query("DELETE FROM agent_messages WHERE sessionId = :sessionId AND timestamp > :cutoffTimestamp")
     suspend fun deleteMessagesAfterTimestamp(sessionId: String, cutoffTimestamp: Long)
 
-    /**
-     * 把残留的「执行中」工具行（content 以占位标记开头）批量收尾为「已中断」。
-     * 用于冷启动：上次进程被杀时正在执行的工具不可能仍在跑，否则其占位行会永久显示转圈。
-     * 返回受影响的行数。
-     */
-    @Query("UPDATE agent_messages SET content = :interruptedContent, isError = 1 WHERE role = :toolRole AND content LIKE :pendingPrefix")
-    suspend fun markPendingToolsInterrupted(
-        toolRole: String,
-        pendingPrefix: String,
-        interruptedContent: String
-    ): Int
+    @Query("""
+        UPDATE agent_messages SET content = :interruptedContent, isError = 1, isContextExcluded = 1
+        WHERE role = 'TOOL' AND isError = 0 AND isCompacted = 0
+          AND toolName IS NOT NULL AND toolName != '' AND toolCallId IS NOT NULL
+          AND content IN (:marker || ' ' || toolName, :legacyMarker || ' ' || toolName)
+    """)
+    suspend fun markPendingToolsInterrupted(marker: String, legacyMarker: String, interruptedContent: String): Int
+
+    // 同毫秒写入和系统时钟回拨时，按实际插入顺序识别已落库的回复或后续回合。
+    @Query("""
+        UPDATE agent_messages SET content = :notice, isCompacted = 0, isError = 1,
+            timestamp = (SELECT MAX(m.timestamp) + 1 FROM agent_messages m WHERE m.sessionId = agent_messages.sessionId)
+        WHERE id GLOB :pattern AND role = 'ASSISTANT' AND content = '' AND isCompacted = 1 AND isContextExcluded = 1
+          AND EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = agent_messages.sessionId)
+          AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.sessionId = agent_messages.sessionId
+              AND m.rowid > agent_messages.rowid AND m.role = 'ASSISTANT'
+              AND m.id NOT LIKE 'local-run:%'
+              AND m.isContextSummary = 0 AND m.isCompactionMarker = 0)
+    """)
+    suspend fun revealInterruptedRuns(pattern: String, notice: String): Int
+
+    @Query("""
+        DELETE FROM agent_messages WHERE id GLOB :pattern AND role = 'ASSISTANT'
+          AND content = '' AND isCompacted = 1 AND isContextExcluded = 1
+    """)
+    suspend fun discardRunMarkers(pattern: String)
+
+    @Transaction
+    suspend fun recoverInterruptedRuns(pattern: String, notice: String, marker: String, legacyMarker: String, toolText: String) {
+        markPendingToolsInterrupted(marker, legacyMarker, toolText)
+        revealInterruptedRuns(pattern, notice)
+        discardRunMarkers(pattern)
+    }
 
     @Query("SELECT * FROM agent_messages WHERE content LIKE '%' || :query || '%' ORDER BY timestamp ASC")
     suspend fun searchMessages(query: String): List<AgentMessageEntity>

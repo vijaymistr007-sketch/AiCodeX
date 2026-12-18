@@ -1,5 +1,10 @@
 package com.aicode.feature.agent.presentation
 
+import com.aicode.feature.settings.presentation.CommandTerminal
+import com.aicode.feature.settings.presentation.SessionTerminal
+import com.aicode.feature.settings.presentation.TerminalPage
+import com.aicode.feature.settings.presentation.toTerminalPage
+import kotlinx.coroutines.ensureActive
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -2087,6 +2092,33 @@ class AIAgentViewModel @Inject constructor(
 
     /** Codex 上下文压缩（thread/compact/start）。 */
     val compactTarget = codexBackend.compactTarget
+
+    internal suspend fun commandTerminals(link: CommandTerminal, stop: SessionTerminal?): TerminalPage {
+        val target = link.target
+        fun active(): Boolean {
+            val state = messagesState.value
+            return target == compactTarget.value && target.matches(currentSessionId.value, target.threadId) &&
+                activeExternalSession.value == null && state.loaded && state.sessionId == target.sessionId
+        }
+        val unavailable = TerminalPage(target, notice = "会话已切换或连接已断开")
+        if (!active()) return unavailable
+        val page = codexBackend.backgroundTerminals(target)?.toTerminalPage(target)
+            ?: return TerminalPage(target, notice = "读取失败，请检查连接和 Codex 版本")
+        if (!active()) return unavailable
+        if (stop == null) return page
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (!link.matches(page, stop)) return page.copy(notice = "终端已变化，未发送终止请求")
+        val sent = codexBackend.terminateBackgroundTerminal(target, link.processId)
+        if (!active()) return unavailable
+        val updated = codexBackend.backgroundTerminals(target)?.toTerminalPage(target)
+            ?: return TerminalPage(target, notice = "无法确认终止结果，请刷新")
+        if (!active()) return unavailable
+        return updated.copy(notice = when {
+            !sent -> "终止请求失败，请检查列表"
+            updated.rows.any { it.processId == link.processId } -> "终端仍在列表中，请稍后刷新"
+            else -> "该终端已不在列表中"
+        })
+    }
 
     suspend fun codexCompact(target: CodexBackend.CompactTarget): Int {
         val result = codexBackend.compact(target) {

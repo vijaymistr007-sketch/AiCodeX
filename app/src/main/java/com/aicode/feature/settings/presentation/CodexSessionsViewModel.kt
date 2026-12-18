@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.aicode.R
 import com.aicode.feature.agent.domain.codex.CodexBackend
 import com.aicode.feature.agent.domain.codex.CodexCursors
+import com.aicode.feature.agent.domain.codex.codexTurnText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.aicode.feature.agent.presentation.run.AgentRunManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -15,6 +18,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import javax.inject.Inject
+
+internal fun codexHistoryPage(page: JsonObject): Pair<Map<String, String>, String?> {
+    val data = requireNotNull(page["data"] as? JsonArray)
+    val turns = linkedMapOf<String, String>()
+    for (value in data) {
+        val turn = value as? JsonObject ?: continue
+        val id = (turn["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: continue
+        turns.getOrPut(id) { codexTurnText(turn) }
+    }
+    val next = (page["nextCursor"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+    return turns to next?.takeIf { it.isNotBlank() }
+}
 
 @HiltViewModel
 class CodexSessionsViewModel @Inject constructor(
@@ -29,32 +44,7 @@ class CodexSessionsViewModel @Inject constructor(
             put("itemsView", "full")
             cursor?.let { put("cursor", it) }
         })
-        val turns = page.getValue("data").jsonArray.associate { value ->
-            val turn = value.jsonObject
-            val messages = turn.getValue("items").jsonArray.mapNotNull { item ->
-                val obj = item.jsonObject
-                when (obj["type"]?.jsonPrimitive?.content) {
-                    "userMessage" -> "你\n" + obj.getValue("content").jsonArray.joinToString("\n") {
-                        it.jsonObject["text"]?.jsonPrimitive?.contentOrNull ?: "[附件]"
-                    }
-                    "agentMessage" -> "Codex\n" + obj.getValue("text").jsonPrimitive.content
-                    "commandExecution" -> "终端\n" + listOfNotNull(
-                        obj["command"]?.jsonPrimitive?.contentOrNull,
-                        obj["aggregatedOutput"]?.jsonPrimitive?.contentOrNull
-                    ).joinToString("\n").ifBlank { obj.toString() }
-                    "fileChange" -> "文件修改\n" + obj["changes"]?.toString().orEmpty().ifBlank { obj.toString() }
-                    "reasoning", "reasoningSummary" -> "推理\n" + obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { obj.toString() }
-                    "collabAgentToolCall" -> "子代理\n" + obj.toString()
-                    else -> if (obj["type"]?.jsonPrimitive?.contentOrNull?.contains("mcp", ignoreCase = true) == true) {
-                        "MCP\n" + obj.toString()
-                    } else null
-                }
-            }
-            val error = (turn["error"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull
-            turn.getValue("id").jsonPrimitive.content to (messages + listOfNotNull(error))
-                .joinToString("\n\n").ifBlank { "本回合没有文本消息" }
-        }
-        return turns to page["nextCursor"]?.jsonPrimitive?.contentOrNull
+        return withContext(Dispatchers.Default) { codexHistoryPage(page) }
     }
 
     private val _threads = MutableStateFlow<List<CodexBackend.CodexThread>>(emptyList())

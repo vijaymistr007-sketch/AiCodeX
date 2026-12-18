@@ -4,8 +4,16 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 internal class CodexDynamicTools(pluginTools: List<JsonObject>) {
+    private val mcp = LinkedHashMap<String, McpDescriptor>()
+    @Volatile var mcpLoaded = false
+        private set
+
+    private data class McpDescriptor(val server: String, val environment: String?, val tool: String, val spec: JsonObject)
+
     private val plugins = buildMap<String, JsonObject> {
         for (spec in pluginTools) {
             val name = spec.string("name") ?: continue
@@ -14,19 +22,67 @@ internal class CodexDynamicTools(pluginTools: List<JsonObject>) {
             putIfAbsent(name, spec)
         }
     }
-    val browserSpecs = JsonArray(listOf(CodexBrowserTool.spec))
-    val specs = JsonArray(listOf(CodexBrowserTool.spec) + plugins.values)
+    val browserSpecs get() = JsonArray(listOf(CodexBrowserTool.spec))
+    val specs get() = JsonArray(listOf(CodexBrowserTool.spec) + plugins.values + mcp.values.map { it.spec })
+
+    fun clearMcp() {
+        mcp.clear()
+        mcpLoaded = false
+    }
+
+    fun mcpFingerprint() = mcp.values.map { it.spec.toString() }.sorted().joinToString("\u0000")
+
+    fun addMcpServers(value: JsonObject) {
+        for (entry in (value["data"] as? JsonArray).orEmpty()) {
+            val server = entry as? JsonObject ?: continue
+            val serverName = server.string("name") ?: continue
+            val environment = server.string("environmentId")
+            if (server.string("authStatus") == "notLoggedIn" ||
+                server.string("runtimeStatus") in setOf("disabled", "failed", "cancelled", "authenticationRequired") ||
+                !server.string("toolsError").isNullOrBlank()) continue
+            val tools = server["tools"] as? JsonObject ?: continue
+            for (toolEntry in tools) {
+                val tool = toolEntry.value as? JsonObject ?: continue
+                val toolName = toolEntry.key.takeIf { it.isNotBlank() } ?: continue
+                val name = mcpName(serverName, environment, toolName)
+                val inputSchema = tool["inputSchema"] as? JsonObject ?: continue
+                val description = tool.string("description") ?: "MCP tool $serverName/$toolName"
+                val spec = buildJsonObject {
+                    put("name", name)
+                    put("description", description.take(4000))
+                    put("inputSchema", inputSchema)
+                }
+                mcp.putIfAbsent(name, McpDescriptor(serverName, environment, toolName, spec))
+            }
+        }
+        mcpLoaded = true
+    }
 
     fun parse(requestId: String, params: JsonObject): CodexEvent? {
         val name = params.string("tool") ?: return null
         if (name == "browser") return CodexBrowserTool.parse(requestId, params)
-        if (name !in plugins || params.hasNamespace()) return null
         val threadId = params.string("threadId")?.takeIf { it.isNotBlank() } ?: return null
         val arguments = params["arguments"] as? JsonObject ?: return null
-        return CodexEvent.PluginCall(threadId, requestId, name, arguments)
+        val turnId = params.string("turnId")
+        if (!params.hasNamespace()) {
+            val descriptor = mcp[name]
+            if (descriptor != null) return CodexEvent.McpCall(threadId, turnId, requestId,
+                descriptor.server, descriptor.environment, descriptor.tool, arguments)
+            if (name in plugins) return CodexEvent.PluginCall(threadId, requestId, name, arguments, turnId)
+        }
+        return null
     }
 
     private fun JsonObject.string(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun mcpName(server: String, environment: String?, tool: String): String {
+        val stable = "mcp__$server${environment?.let { "__${it}" }.orEmpty()}__$tool"
+        if (stable.matches(Regex("[A-Za-z0-9_-]{1,64}"))) return stable
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(stable.toByteArray())
+            .take(6).joinToString("") { "%02x".format(it) }
+        val safe = stable.map { if (it.isLetterOrDigit() || it == '_' || it == '-') it else '_' }.joinToString("")
+        return safe.take(50).trimEnd('_', '-') + "__" + digest
+    }
 
     private fun JsonObject.hasNamespace() = this["namespace"]?.let { it != JsonNull } == true
 }

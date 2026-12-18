@@ -15,7 +15,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Dns
+import okhttp3.RequestBody
+import okio.BufferedSink
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicLong
 import okio.buffer
 import okio.source
 
@@ -43,11 +49,17 @@ internal fun providerIdleMillis(args: List<String>): Long = args.lastOrNull {
 internal class CodexResponsesFilter(
     private val base: String,
     private val key: String,
-    idleMillis: Long = 90_000L,
+    private val idleMillis: Long = 90_000L,
+    dns: Dns,
     private val report: (String) -> Unit = {}
 ) : Closeable {
+    constructor(base: String, key: String, idleMillis: Long = 90_000L, report: (String) -> Unit = {}) :
+        this(base, key, idleMillis, Dns.SYSTEM, report)
+
     private val token = UUID.randomUUID().toString()
-    private val client = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
+    private val sequence = AtomicLong()
+    @Volatile private var dnsFailureAt: Long? = null
+    private val client = OkHttpClient.Builder().dns(dns).followRedirects(false).retryOnConnectionFailure(false)
         .readTimeout(idleMillis, TimeUnit.MILLISECONDS).build()
     private val peers = ConcurrentHashMap.newKeySet<Socket>()
     private val listener = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -105,28 +117,49 @@ internal class CodexResponsesFilter(
         }
         require(authorized && length in 1L..64L * 1024 * 1024)
         val body = Json.parseToJsonElement(source.readUtf8(length)).jsonObject
-        val filtered = providerRequest(body).toString()
-        val call = client.newCall(request.header("Authorization", "Bearer $key")
-            .post(filtered.toRequestBody()).build())
+        val filtered = providerRequest(body).toString().toByteArray()
+        val post = object : RequestBody() {
+            override fun contentType() = null
+            override fun contentLength() = filtered.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(filtered) }
+        }
         if (listener.isClosed) return
         val out = socket.getOutputStream()
         val started = System.nanoTime()
         fun elapsed() = (System.nanoTime() - started) / 1_000_000L
-        report("$path start")
+        val id = sequence.incrementAndGet()
+        fun log(status: String) {
+            runCatching { report("#$id $path $status ${elapsed()}ms") }
+        }
+        fun fail(detail: String) {
+            val json = "{\"error\":{\"message\":\"$detail\"}}".toByteArray()
+            out.write(("HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json; charset=utf-8\r\n" +
+                "Content-Length: ${json.size}\r\nConnection: close\r\n\r\n").toByteArray())
+            out.write(json)
+        }
+        val dnsError = "上游接口域名解析失败，请检查网络或 DNS，稍后重试。"
+        if (dnsFailureAt?.let { started - it < TimeUnit.SECONDS.toNanos(5) } == true) {
+            log("headers dns_cooldown")
+            return fail(dnsError)
+        }
+        log("start readTimeoutMs=$idleMillis")
         val response = try {
-            call.execute()
-        } catch (e: java.io.IOException) {
-            report("$path headers ${e.javaClass.simpleName} ${elapsed()}ms")
-            val detail = when (e) {
-                is java.net.UnknownHostException -> "上游接口域名解析失败，请检查网络或 DNS。"
-                is java.net.ConnectException -> "无法连接上游接口，请检查网络或代理。"
-                is java.net.SocketTimeoutException -> "上游接口连接超时，请检查网络或供应商状态。"
-                else -> "上游接口连接失败，请检查网络或供应商状态。"
+            client.newCall(request.header("Authorization", "Bearer $key")
+                .header("Accept-Encoding", "identity").post(post).build()).execute()
+        } catch (e: IOException) {
+            val (reason, detail) = when (e) {
+                is UnknownHostException -> {
+                    dnsFailureAt = System.nanoTime()
+                    "dns" to dnsError
+                }
+                is java.net.ConnectException -> "connect" to "无法连接上游接口，请检查网络或代理。"
+                is SocketTimeoutException -> "timeout" to "等待上游接口响应头超时，请检查网络或供应商状态。"
+                is javax.net.ssl.SSLException -> "tls" to "上游接口安全连接失败，请检查证书或代理。"
+                else -> "io" to "上游接口连接失败，请检查网络或供应商状态。"
             }
-            val body = "{\"error\":{\"message\":\"$detail\"}}"
-            out.write(("HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.toByteArray().size}\r\nConnection: close\r\n\r\n$body").toByteArray())
-            return
+            log("headers $reason")
+            return fail(detail)
         }
         response.use {
             val headers = buildString {
@@ -138,14 +171,39 @@ internal class CodexResponsesFilter(
                 }
                 append("\r\n")
             }
-            out.write(headers.toByteArray())
-            report("$path HTTP ${it.code} ${elapsed()}ms")
+            log("headers HTTP ${it.code}")
+            val sse = if (it.header("Content-Type")?.substringBefore(';')?.trim().equals("text/event-stream", true)) {
+                CodexSseDiagnostics()
+            } else null
+            var bytes = 0L
+            var lastRead = elapsed()
+            var end = "downstream_error"
             try {
-                val bytes = it.body?.byteStream()?.copyTo(out) ?: 0L
-                report("$path EOF bytes=$bytes ${elapsed()}ms")
-            } catch (e: java.io.IOException) {
-                report("$path body ${e.javaClass.simpleName} ${elapsed()}ms")
-                throw e
+                out.write(headers.toByteArray())
+                val stream = it.body?.byteStream() ?: return@use
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = try {
+                        stream.read(buffer)
+                    } catch (e: IOException) {
+                        end = if (e is SocketTimeoutException) "read_timeout" else "read_error"
+                        throw e
+                    }
+                    if (n < 0) {
+                        end = "EOF"
+                        break
+                    }
+                    lastRead = elapsed()
+                    out.write(buffer, 0, n)
+                    bytes += n
+                    if (sse != null) {
+                        val previous = sse.terminal
+                        sse.accept(buffer, n)
+                        if (previous != sse.terminal) log("SSE terminal=${sse.terminal} bytes=$bytes")
+                    }
+                }
+            } finally {
+                log("body $end eof=${end == "EOF"} bytes=$bytes idleMs=${elapsed() - lastRead} ${sse?.summary().orEmpty()}")
             }
         }
     }

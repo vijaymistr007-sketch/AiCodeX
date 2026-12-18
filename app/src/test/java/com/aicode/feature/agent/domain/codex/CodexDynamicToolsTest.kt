@@ -1,9 +1,12 @@
 package com.aicode.feature.agent.domain.codex
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CodexDynamicToolsTest {
@@ -21,6 +24,60 @@ class CodexDynamicToolsTest {
         assertEquals(1, CodexDynamicTools(emptyList()).browserSpecs.size)
         assertEquals(CodexBrowserTool.spec, CodexDynamicTools(emptyList()).browserSpecs.single())
         assertNull(CodexDynamicTools(emptyList()).parse("rpc", json(request)))
+    }
+
+    @Test fun mcpToolsAreFlattenedAndResolvedBackToServerScope() {
+        val tools = CodexDynamicTools(emptyList())
+        val status = json("""{"data":[{"name":"demo-server","environmentId":"dev","runtimeStatus":"connected",
+            "authStatus":"authenticated","tools":{"read":{"description":"read a file","inputSchema":{"type":"object"}}}}]}""")
+        tools.addMcpServers(status)
+        val spec = tools.specs.map { it as JsonObject }.single { (it["name"] as? JsonPrimitive)?.content?.startsWith("mcp__") == true }
+        val name = (spec["name"] as JsonPrimitive).content
+        val args = json("""{"path":"README.md"}""")
+        val event = tools.parse("42", json("""{"threadId":"parent","turnId":"turn-1","tool":"$name","namespace":null,"arguments":$args}"""))
+            as CodexEvent.McpCall
+        assertEquals("demo-server", event.server)
+        assertEquals("dev", event.environmentId)
+        assertEquals("read", event.tool)
+        assertEquals(args, event.arguments)
+        assertEquals("turn-1", event.turnId)
+    }
+
+    @Test fun disabledAndUnauthenticatedServersCannotRegisterTools() {
+        val tools = CodexDynamicTools(emptyList())
+        val definitions = """{"read":{"inputSchema":{"type":"object"}}}"""
+        tools.addMcpServers(json("""{"data":[
+            {"name":"off","runtimeStatus":"disabled","tools":$definitions},
+            {"name":"locked","runtimeStatus":"authenticationRequired","tools":$definitions},
+            {"name":"guest","runtimeStatus":"connected","authStatus":"notLoggedIn","tools":$definitions}
+        ]}"""))
+        assertEquals(tools.browserSpecs, tools.specs)
+    }
+
+    @Test fun encodedMcpNamesResolveDistinctScopesAndRejectUnknownOrNamespacedCalls() {
+        val tools = CodexDynamicTools(emptyList())
+        val scopes = mapOf("one" to ("demo" to "dev/a"), "two" to ("demo" to "dev.a"),
+            "three" to ("other" to "dev/a"))
+        val entries = scopes.entries.joinToString(",") { (label, scope) ->
+            """{"name":"${scope.first}","environmentId":"${scope.second}","runtimeStatus":"connected",
+                "authStatus":"authenticated","tools":{"read.file":{"description":"$label","inputSchema":{"type":"object"}}}}"""
+        }
+        tools.addMcpServers(json("""{"data":[$entries]}"""))
+        val specs = tools.specs.filterNot { it == CodexBrowserTool.spec }.map { it.jsonObject }
+        assertEquals(scopes.size, specs.size)
+        val names = mutableSetOf<String>()
+        for ((label, scope) in scopes) {
+            val spec = specs.single { it["description"] == JsonPrimitive(label) }
+            val encoded = (spec["name"] as JsonPrimitive).content
+            assertTrue(encoded.matches(Regex("[A-Za-z0-9_-]{1,64}")))
+            assertTrue(names.add(encoded))
+            assertNull(spec["namespace"])
+            val params = json("""{"threadId":"t","turnId":"turn-$label","tool":"$encoded","arguments":$args}""")
+            assertEquals(CodexEvent.McpCall("t", "turn-$label", "rpc", scope.first, scope.second, "read.file", args),
+                tools.parse("rpc", params))
+            assertNull(tools.parse("rpc", JsonObject(params + ("namespace" to JsonPrimitive("other")))))
+            assertNull(tools.parse("rpc", JsonObject(params + ("tool" to JsonPrimitive("mcp__unknown")))))
+        }
     }
 
     @Test fun rejectsInvalidEnvelopeAndUnregisteredSpecs() {

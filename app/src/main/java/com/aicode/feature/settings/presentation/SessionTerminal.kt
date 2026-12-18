@@ -25,6 +25,7 @@ internal fun JsonObject.toTerminalPage(target: CompactTarget): TerminalPage? {
     val rows = data.map { element ->
         val row = element as? JsonObject ?: return null
         fun field(key: String) = row[key] as? JsonPrimitive
+        if ("threadId" in row && field("threadId")?.takeIf { it.isString }?.content != target.threadId) return null
         SessionTerminal(
             field("processId")?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: return null,
             field("command")?.contentOrNull ?: return null,
@@ -34,5 +35,21 @@ internal fun JsonObject.toTerminalPage(target: CompactTarget): TerminalPage? {
             field("rssKb")?.longOrNull
         )
     }
-    return TerminalPage(target, rows = rows, more = this["nextCursor"] != JsonNull)
+    if (rows.distinctBy { it.processId }.size != rows.size) return null
+    return TerminalPage(target, rows = rows, more = (this["nextCursor"] as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true)
+}
+
+internal data class CommandTerminal(val target: CompactTarget, val processId: String, val command: String) {
+    fun matches(page: TerminalPage, selected: SessionTerminal): Boolean {
+        if (page.target != target || selected.processId != processId || page.loading) return false
+        val current = page.rows.singleOrNull { it.processId == processId } ?: return false
+        return current.command == selected.command && current.cwd == selected.cwd && current.pid == selected.pid
+    }
+}
+
+internal fun commandTerminal(owner: String?, target: CompactTarget, args: String?): CommandTerminal? {
+    val obj = args?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return null
+    fun field(name: String) = (obj[name] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+    if (field("sessionId")?.let { it != target.sessionId } == true || !target.matches(owner, field("threadId"))) return null
+    return CommandTerminal(target, field("processId") ?: return null, field("command") ?: return null)
 }

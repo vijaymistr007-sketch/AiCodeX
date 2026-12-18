@@ -14,6 +14,47 @@ import org.junit.rules.TemporaryFolder
 class CodexPluginBridgeTest {
     @get:Rule val temp = TemporaryFolder()
 
+    private val token = listOf("workspace")
+    private val scope = PluginApprovalScope(PluginWorkspaceIdentity(token), "session", "thread", "plugin", "1", "tool",
+        pluginArgumentFingerprint(Json.parseToJsonElement("""{"nested":["private-value",1]}""")))
+
+    @Test fun approvalRequiresExactScopeAndInstanceEvenForEqualPlugins() {
+        val cache = PluginApprovalCache()
+        val plugin = listOf("plugin")
+        cache.grant(scope, plugin)
+        assertTrue(cache.allows(scope.copy(workspaceToken = PluginWorkspaceIdentity(token)), plugin))
+        assertFalse(cache.allows(scope, listOf("plugin")))
+        for (other in listOf(
+            scope.copy(workspaceToken = PluginWorkspaceIdentity(listOf("workspace"))), scope.copy(sessionId = "another"),
+            scope.copy(threadId = "child"), scope.copy(pluginId = "other"),
+            scope.copy(version = "2"), scope.copy(toolId = "other"),
+            scope.copy(fingerprint = pluginArgumentFingerprint(Json.parseToJsonElement("""{"nested":["private-value","1"]}""")))
+        )) assertFalse(cache.allows(other, plugin))
+        assertFalse(scope.toString().contains("private-value"))
+    }
+
+    @Test fun approvalNamesChildAndScopeWithoutArgumentsOrDigest() {
+        val detail = scope.approvalDetail("子线程")
+        for (label in listOf("子线程", "thread", "plugin", "tool", "工作区", "版本", "相同的参数")) {
+            assertTrue(detail.contains(label))
+        }
+        assertFalse(detail.contains("private-value"))
+        assertFalse(detail.contains(scope.fingerprint))
+    }
+
+    @Test fun pruningAndEvictionRequireNewApproval() {
+        val cache = PluginApprovalCache()
+        val plugin = Any()
+        cache.grant(scope, plugin)
+        cache.prune { _, instance -> instance !== plugin }
+        assertFalse(cache.allows(scope, plugin))
+        repeat(129) { cache.grant(scope.copy(sessionId = it.toString()), plugin) }
+        assertFalse(cache.allows(scope.copy(sessionId = "0"), plugin))
+        assertTrue(cache.allows(scope.copy(sessionId = "128"), plugin))
+        cache.prune { key, _ -> key.workspaceToken == PluginWorkspaceIdentity(Any()) }
+        assertFalse(cache.allows(scope.copy(sessionId = "128"), plugin))
+    }
+
     @Test fun specPreservesSchemaAndUsesLocalizedTitleFallback() {
         val dir = temp.newFolder()
         val schema = Json.parseToJsonElement("""{"type":"object","required":["prompt"]}""").jsonObject

@@ -19,12 +19,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.BufferedWriter
@@ -58,6 +60,7 @@ class CodexAppServerClient(
 
         /** 单次请求等待响应的上限：首次启动可能要初始化运行时。 */
         const val REQUEST_TIMEOUT_MS = 120_000L
+        const val TOOL_REQUEST_TIMEOUT_MS = 600_000L
 
         /** stdout 关闭后等进程退出的上限。 */
         const val EXIT_WAIT_MS = 2_000L
@@ -74,8 +77,10 @@ class CodexAppServerClient(
     private val lifecycle = Any()
     private var responsesFilter: CodexResponsesFilter? = null
     private val shutdown = CompletableDeferred<String>()
+    @Volatile private var initialized = false
     @Volatile private var stderrHint: String? = null
     private val startMutex = Mutex()
+    private val initializeMutex = Mutex()
     private val writeMutex = Mutex()
     private val idCounter = AtomicLong(0)
 
@@ -85,6 +90,32 @@ class CodexAppServerClient(
     /** 服务端请求（审批）的应答：id → 待完成的响应体。 */
     private val serverRequests = ConcurrentHashMap<JsonPrimitive, CompletableDeferred<JsonObject>>()
     internal val dynamicTools = CodexDynamicTools(pluginTools)
+    suspend fun loadMcpDynamicTools() {
+        val seen = mutableSetOf<String>()
+        var cursor: String? = null
+        var pages = 0
+        try {
+            do {
+                if (++pages > 32) error("MCP 工具分页超过上限")
+                val page = withTimeoutOrNull(15_000L) {
+                    request(CodexMethods.MCP_STATUS_LIST, buildJsonObject {
+                        put("detail", "full")
+                        put("limit", 100)
+                        cursor?.let { put("cursor", it) }
+                    }, closeOnFailure = false)
+                } ?: error("MCP tool discovery timed out")
+                if ("data" !in page || page["data"] !is JsonArray) error("MCP 工具清单格式错误")
+                dynamicTools.addMcpServers(page)
+                cursor = (page["nextCursor"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+                if (cursor != null && !seen.add(cursor!!)) error("MCP 工具分页游标重复")
+            } while (cursor != null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FileLogger.w(TAG, "MCP 工具清单读取失败: ${e.javaClass.simpleName}")
+            dynamicTools.clearMcp()
+        }
+    }
     private val toolRequests = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
 
     internal val usageLedger = CodexUsageLedger()
@@ -150,7 +181,8 @@ class CodexAppServerClient(
         Unit
     }
 
-    internal suspend fun initialize() {
+    internal suspend fun initialize() = initializeMutex.withLock {
+        if (initialized) return@withLock
         start()
         // initialize：客户端信息 + 能力
         request(
@@ -167,6 +199,7 @@ class CodexAppServerClient(
             }
         )
         notify(CodexMethods.INITIALIZED, buildJsonObject {})
+        initialized = true
     }
 
     /** 发送请求并等待响应；返回 result（无 result 时返回空对象）。 */
@@ -298,6 +331,12 @@ class CodexAppServerClient(
         toolRequests[requestId]?.complete(result)
     }
 
+    internal fun bindToolRequest(requestId: String, job: kotlinx.coroutines.Job): Boolean {
+        val deferred = toolRequests[requestId] ?: return false
+        deferred.invokeOnCompletion { if (deferred.isCancelled) job.cancel(CancellationException("Codex tool request expired")) }
+        return deferred.isActive
+    }
+
     private suspend fun handleToolCall(id: JsonPrimitive, params: JsonObject?) {
         val call = params?.let { dynamicTools.parse(id.content, it) }
         val deferred = CompletableDeferred<JsonObject>()
@@ -305,10 +344,13 @@ class CodexAppServerClient(
             call == null -> CodexBrowserTool.result(false, "Unsupported tool or invalid tool arguments")
             toolRequests.putIfAbsent(id.content, deferred) != null -> CodexBrowserTool.result(false, "Duplicate request id")
             else -> try {
-                withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+                withTimeoutOrNull(TOOL_REQUEST_TIMEOUT_MS) {
                     _events.emit(call)
                     deferred.await()
-                } ?: CodexBrowserTool.result(false, "Tool request timed out")
+                } ?: run {
+                    deferred.cancel(CancellationException("Codex tool request timed out"))
+                    CodexBrowserTool.result(false, "Tool request timed out")
+                }
             } finally {
                 toolRequests.remove(id.content, deferred)
             }
@@ -426,11 +468,13 @@ class CodexAppServerClient(
             ?: ""
         when (method) {
             "turn/plan/updated", "turn/diff/updated", "item/plan/delta", "item/fileChange/outputDelta",
-            "thread/goal/updated", "thread/goal/cleared", "hook/started", "hook/completed", "model/rerouted" ->
+            "item/commandExecution/terminalInteraction", "thread/goal/updated", "thread/goal/cleared", "hook/started", "hook/completed", "model/rerouted" ->
                 publish(CodexEvent.Progress(threadId, method, params))
             CodexMethods.THREAD_STARTED -> {
-                val id = (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content } ?: threadId
-                publish(CodexEvent.ThreadStarted(id))
+                val thread = params["thread"] as? JsonObject
+                val id = (thread?.get("id") as? JsonPrimitive)?.content ?: threadId
+                val parent = (thread?.get("parentThreadId") as? JsonPrimitive)?.contentOrNull
+                publish(CodexEvent.ThreadStarted(id, parent))
             }
             CodexMethods.TURN_STARTED -> {
                 val turnId = (params["turn"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content } ?: ""
@@ -445,7 +489,7 @@ class CodexAppServerClient(
             CodexMethods.ITEM_AGENT_MESSAGE_DELTA -> {
                 val itemId = (params["itemId"] as? JsonPrimitive)?.content ?: ""
                 val delta = (params["delta"] as? JsonPrimitive)?.content ?: ""
-                if (delta.isNotEmpty()) publish(CodexEvent.AgentMessageDelta(threadId, itemId, delta))
+                if (delta.isNotEmpty()) publish(CodexEvent.AgentMessageDelta(threadId, itemId, delta, (params["turnId"] as? JsonPrimitive)?.content))
             }
             "item/reasoning/textDelta" -> {
                 // 原始推理只用于刷新回合活动时间，不进入聊天或日志。
@@ -456,12 +500,14 @@ class CodexAppServerClient(
                 }
             }
             CodexMethods.SUMMARY_DELTA, CodexMethods.SUMMARY_PART -> {
-                parseSummaryEvent(method, threadId, params)?.let { publish(it) }
+                parseSummaryEvent(method, threadId, params)?.let { event ->
+                    publish(event.copy(turnId = (params["turnId"] as? JsonPrimitive)?.content))
+                }
             }
             CodexMethods.ITEM_COMMAND_OUTPUT_DELTA -> {
                 val itemId = (params["itemId"] as? JsonPrimitive)?.content ?: ""
                 val delta = (params["delta"] as? JsonPrimitive)?.content ?: ""
-                if (delta.isNotEmpty()) publish(CodexEvent.CommandOutputDelta(threadId, itemId, delta))
+                if (delta.isNotEmpty()) publish(CodexEvent.CommandOutputDelta(threadId, itemId, delta, (params["turnId"] as? JsonPrimitive)?.content))
             }
             "item/fileChange/patchUpdated" -> {
                 val itemId = (params["itemId"] as? JsonPrimitive)?.content.orEmpty()
@@ -469,11 +515,11 @@ class CodexAppServerClient(
             }
             CodexMethods.ITEM_STARTED -> {
                 val item = params["item"] as? JsonObject ?: JsonObject(emptyMap())
-                publish(CodexEvent.ItemStarted(threadId, item))
+                publish(CodexEvent.ItemStarted(threadId, item, (params["turnId"] as? JsonPrimitive)?.content))
             }
             CodexMethods.ITEM_COMPLETED -> {
                 val item = params["item"] as? JsonObject ?: JsonObject(emptyMap())
-                publish(CodexEvent.ItemCompleted(threadId, item))
+                publish(CodexEvent.ItemCompleted(threadId, item, (params["turnId"] as? JsonPrimitive)?.content))
             }
             CodexMethods.TURN_COMPLETED -> {
                 val turn = params["turn"] as? JsonObject

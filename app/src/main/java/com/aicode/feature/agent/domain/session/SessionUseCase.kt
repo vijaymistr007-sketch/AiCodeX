@@ -3,6 +3,7 @@ package com.aicode.feature.agent.domain.session
 import com.aicode.core.util.FileLogger
 import com.aicode.feature.agent.data.local.dao.AgentMessageDao
 import com.aicode.feature.agent.data.local.dao.ChatSessionDao
+import com.aicode.feature.agent.data.local.entity.AgentMessageEntity
 import com.aicode.feature.agent.data.local.entity.ChatSessionEntity
 import com.aicode.feature.agent.domain.model.AgentMode
 import com.aicode.feature.agent.domain.model.GoalStatus
@@ -11,6 +12,8 @@ import com.aicode.feature.agent.presentation.MessageRole
 import com.aicode.feature.workspace.domain.model.WorkspaceRef
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,21 +34,50 @@ class SessionUseCase @Inject constructor(
         const val LEGACY_PENDING_TOOL_MARKER = "\u23F3"
         /** 历史版本停止 emoji 前缀；UI 剥离结果文本时兼容。 */
         const val LEGACY_STOPPED_TOOL_MARKER = "\u23F9"
-        const val INTERRUPTED_TOOL_TEXT = "执行被中断（应用已关闭）"
+        private const val RUN_PREFIX = "local-run:"
+        const val INTERRUPTED_TOOL_TEXT = "应用关闭，未收到工具结果。请先核对执行状态，再决定是否继续。"
+        const val INTERRUPTED_RUN_TEXT = "应用关闭时上一轮对话中断。操作可能已生效，请先检查执行结果和文件改动，再在本会话发送消息说明要继续的步骤。"
     }
 
-    /** 冷启动收尾：上次进程被杀时若有工具正在执行，其占位行会永久显示「执行中」。 */
+    private val recoveryLock = Mutex()
+    private var recovered = false
+
+    suspend fun recoverPreviousProcess() = recoveryLock.withLock {
+        recoverInterruptedProcessLocked()
+    }
+
+    suspend fun recoverOnStartup() = recoveryLock.withLock {
+        recoverInterruptedProcessLocked()
+    }
+
+    private suspend fun recoverInterruptedProcessLocked() {
+        if (!recovered) {
+            agentMessageDao.recoverInterruptedRuns(
+                "$RUN_PREFIX*", INTERRUPTED_RUN_TEXT, PENDING_TOOL_MARKER, LEGACY_PENDING_TOOL_MARKER, INTERRUPTED_TOOL_TEXT
+            )
+            recovered = true
+        }
+    }
+
+    suspend fun beginRunRecovery(sessionId: String, runId: String) {
+        recoverPreviousProcess()
+        // 空助手行由聊天列表隐藏，排除上下文可防止压缩回退重新启用标记。
+        agentMessageDao.insert(
+            AgentMessageEntity(
+                id = "$RUN_PREFIX$sessionId:$runId", sessionId = sessionId,
+                role = MessageRole.ASSISTANT.name, content = "", timestamp = System.currentTimeMillis(),
+                isCompacted = true, isContextExcluded = true
+            )
+        )
+    }
+
+    suspend fun finishRunRecovery(sessionId: String, runId: String) {
+        agentMessageDao.deleteMessageById("$RUN_PREFIX$sessionId:$runId")
+    }
+
     suspend fun initColdStartCleanup() {
-        runCatching {
-            val n = listOf(PENDING_TOOL_MARKER, LEGACY_PENDING_TOOL_MARKER).sumOf { marker ->
-                agentMessageDao.markPendingToolsInterrupted(
-                    toolRole = MessageRole.TOOL.name,
-                    pendingPrefix = "$marker%",
-                    interruptedContent = INTERRUPTED_TOOL_TEXT
-                )
-            }
-            if (n > 0) FileLogger.i(TAG, "冷启动收尾 $n 条残留「执行中」工具行为已中断")
-        }.onFailure { FileLogger.e(TAG, "回收残留执行中工具行失败", it) }
+        runCatching { recoverOnStartup() }
+            .onFailure { FileLogger.e(TAG, "恢复中断会话失败", it) }
         chatSessionDao.defaultTitleSessionIds(DEFAULT_TITLES).forEach { fillSessionTitle(it) }
     }
 

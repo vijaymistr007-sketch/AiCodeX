@@ -1,13 +1,82 @@
 package com.aicode.feature.agent.domain.codex
 
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CodexSessionProviderTest {
+    private fun client(source: MutableSharedFlow<CodexEvent>) = mockk<CodexAppServerClient> {
+        every { events } returns source
+        coEvery { initialize() } returns Unit
+        coEvery { request(CodexMethods.THREAD_RESUME, any()) } returns
+            Json.parseToJsonElement("""{"thread":{"id":"main"}}""").jsonObject
+        coEvery { request(CodexMethods.TURN_START, any()) } returns
+            Json.parseToJsonElement("""{"turn":{"id":"first"}}""").jsonObject
+    }
+
+    @Test fun mainTurnIsInvalidUntilStartResponseEvenAfterNotification() = runBlocking {
+        val events = MutableSharedFlow<CodexEvent>()
+        val client = client(events)
+        val session = CodexSession(client, null, resumeId = "main")
+        session.startTurn("one")
+        assertTrue(session.ownsTurn("main", "first"))
+        assertFalse(session.ownsTurn("other", "first"))
+        assertFalse(session.ownsTurn("main", "other"))
+        assertFalse(session.ownsTurn("main", null))
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) { session.events().collect() }
+        coEvery { client.request(CodexMethods.TURN_START, any()) } coAnswers {
+            events.emit(CodexEvent.TurnStarted("main", "second"))
+            assertEquals("second", session.activeTurnId)
+            assertFalse(session.ownsTurn("main", "first"))
+            assertFalse(session.ownsTurn("main", "second"))
+            Json.parseToJsonElement("""{"turn":{"id":"second"}}""").jsonObject
+        }
+        session.startTurn("two")
+        assertTrue(session.ownsTurn("main", "second"))
+        assertFalse(session.ownsTurn("main", "first"))
+        collector.cancelAndJoin()
+    }
+
+    @Test fun parentAndReceiverThreadsOwnOnlyTheirCurrentTurn() = runBlocking {
+        val events = MutableSharedFlow<CodexEvent>()
+        val session = CodexSession(client(events), null, resumeId = "main")
+        session.startTurn("one")
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) { session.events().collect() }
+        events.emit(CodexEvent.ThreadStarted("foreign", "other"))
+        events.emit(CodexEvent.TurnStarted("foreign", "first"))
+        assertFalse(session.ownsTurn("foreign", "first"))
+        events.emit(CodexEvent.ThreadStarted("child", "main"))
+        events.emit(CodexEvent.TurnStarted("child", "old"))
+        assertTrue(session.ownsTurn("child", "old"))
+        events.emit(CodexEvent.TurnStarted("child", "new"))
+        assertFalse(session.ownsTurn("child", "old"))
+        events.emit(CodexEvent.TurnCompleted("child", "old", "completed"))
+        assertTrue(session.ownsTurn("child", "new"))
+        val item = Json.parseToJsonElement("""{"receiverThreadIds":["receiver"]}""").jsonObject
+        events.emit(CodexEvent.ItemStarted("main", item, "first"))
+        assertTrue(session.isRelatedThread("receiver"))
+        assertFalse(session.ownsTurn("receiver", "new"))
+        events.emit(CodexEvent.TurnStarted("receiver", "received"))
+        assertTrue(session.ownsTurn("receiver", "received"))
+        events.emit(CodexEvent.TurnCompleted("child", "new", "completed"))
+        assertFalse(session.ownsTurn("child", "new"))
+        assertTrue(session.ownsTurn("main", "first"))
+        collector.cancelAndJoin()
+    }
+
     @Test fun selectionIsLocalAndDeletedProviderNeverFallsBack() = runBlocking {
         var bytes: ByteArray? = null
         val store = CodexProviderStore({ bytes }, { bytes = it })
@@ -34,8 +103,7 @@ class CodexSessionProviderTest {
     @Test fun deepSeekDisablesEachNamespaceInThreadConfig() {
         assertEquals(Json.parseToJsonElement("""{
             "web_search":"disabled",
-            "features":{"apps":false,"plugins":false,"tool_search":false},
-            "mcp_servers":{"demo":{"enabled":false},"other.server":{"enabled":false}}
-        }"""), deepSeekConfig(setOf("demo", "other.server")))
+            "features":{"apps":false,"plugins":false,"tool_search":false}
+        }"""), deepSeekConfig())
     }
 }

@@ -1116,6 +1116,9 @@ fun AIChatPanel(
     }
 
     CompositionLocalProvider(
+        LocalCommandTerminal provides compactTarget?.takeIf {
+            messagesReady && activeExternalSession == null && it.sessionId == currentSessionId
+        }?.let { CommandTerminalHost(messagesState.sessionId, it, viewModel) },
         LocalFileUndo provides if (messagesReady && !isBusy && !isCancelling && !isCompacting && queuedRequests.isEmpty()) {
             currentSessionId?.let { fileUndoAction(messages, it, viewModel) }
         } else null,

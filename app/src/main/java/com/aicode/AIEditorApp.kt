@@ -341,6 +341,7 @@ class AIEditorApp : Application(), Configuration.Provider {
         }
         super.onCreate()
         agentRunManager.start()
+        appScope.launch { sessionUseCase.recoverOnStartup() }
         logDeviceInfo()
         // 补记 Java 未捕获异常处理器覆盖不到的异常退出（native 崩溃 / ANR / 低内存被杀 / 被信号杀死）。
         appScope.launch { reportAbnormalExits() }

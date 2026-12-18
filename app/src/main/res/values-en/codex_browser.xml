@@ -1,6 +1,10 @@
 <resources>
-    <string name="codex_web_run">Allow this browser action once? Reject requests involving credentials.</string>
-    <string name="codex_web_manual">Open the built-in browser and complete the action manually, then tap Allow. Never enter credentials in chat.</string>
+    <string name="codex_web_open_html">Run this HTML and its local scripts in the browser?</string>
+    <string name="codex_web_open">Open preview</string>
+    <string name="codex_web_run">Allow this browser action? Session approval covers only this thread, workspace, origin and read action. Reject requests involving credentials.</string>
+    <string name="codex_web_manual">Complete the action that needs a human in the built-in browser, then tap “Done” at the bottom. Never enter credentials in chat.</string>
+    <string name="codex_web_handoff_waiting">AI is waiting for you to finish the browser action</string>
+    <string name="codex_web_handoff_done">Done</string>
     <string name="codex_web_send">Send this result to Codex? Check the chat preview first. Decline if sensitive.</string>
     <string name="codex_web_preview">%1$s · Local preview, not yet sent\n%2$s</string>
     <string name="codex_web_done">Action completed</string>

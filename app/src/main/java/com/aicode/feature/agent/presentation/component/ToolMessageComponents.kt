@@ -360,6 +360,9 @@ internal fun ToolMessageBody(
                 )
             }
         }
+        if (message.toolName == "codex.exec") {
+            CommandTerminalButton(message.id, message.toolArgs, liveOutput)
+        }
         if (streaming) {
             // 展开态与落库卡片同构：先「指令」（工具参数），再「结果」（实时输出尾部）；
             // 折叠态只保留标题行。「还在跑」由标题行行尾的涟漪场景文案表达，不在这里重复一遍。

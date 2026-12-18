@@ -49,6 +49,53 @@ internal fun PluginTool.codexSpec(): JsonObject = buildJsonObject {
     put("inputSchema", inputSchema)
 }
 
+internal fun pluginArgumentFingerprint(arguments: JsonElement): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    // Preserve even unpaired UTF-16 surrogates instead of replacing them during UTF-8 encoding.
+    for (unit in arguments.toString()) {
+        digest.update((unit.code ushr 8).toByte())
+        digest.update(unit.code.toByte())
+    }
+    return Base64.getEncoder().encodeToString(digest.digest())
+}
+
+internal class PluginWorkspaceIdentity(private val token: Any) {
+    override fun equals(other: Any?) = other is PluginWorkspaceIdentity && token === other.token
+    override fun hashCode() = System.identityHashCode(token)
+}
+
+internal data class PluginApprovalScope(
+    val workspaceToken: PluginWorkspaceIdentity,
+    val sessionId: String,
+    val threadId: String,
+    val pluginId: String,
+    val version: String,
+    val toolId: String,
+    val fingerprint: String
+)
+
+internal class PluginApprovalCache {
+    private val grants = LinkedHashMap<PluginApprovalScope, Any>()
+
+    @Synchronized fun allows(scope: PluginApprovalScope, plugin: Any): Boolean = grants[scope] === plugin
+
+    @Synchronized fun grant(scope: PluginApprovalScope, plugin: Any) {
+        grants[scope] = plugin
+        if (grants.size > 128) grants.remove(grants.keys.first())
+    }
+
+    @Synchronized fun prune(valid: (PluginApprovalScope, Any) -> Boolean) {
+        grants.entries.removeAll { !valid(it.key, it.value) }
+    }
+}
+
+internal fun PluginApprovalScope.approvalDetail(source: String): String = buildString {
+    appendLine("插件 $pluginId（版本 $version） / 工具 $toolId")
+    appendLine("来源 $source · 线程 ${invalidName.replace(threadId, "_")}")
+    appendLine("参数已隐藏。单次允许仅对本次调用有效。")
+    append("会话允许仅限当前工作区、本会话的该线程、同一插件实例和版本、同一工具及完全相同的参数。切换工作区或停用插件后需重新授权。")
+}
+
 private data class Entry(val plugin: InstalledPlugin, val tool: PluginTool)
 private data class Reply(
     val text: String,
@@ -65,14 +112,21 @@ class CodexPluginBridge @Inject constructor(
     private val workspaces: WorkspaceRepository,
     private val messages: MessagePersistenceUseCase
 ) {
-    private val sessionApprovals = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val sessionApprovals = PluginApprovalCache()
 
-    private fun active(): Map<String, Entry> {
+    private fun active(identity: PluginWorkspaceIdentity? = null): Map<String, Entry> {
         plugins.ensureLoaded()
-        return plugins.plugins.value.filter { it.isActive }.flatMap { plugin ->
+        val entries = plugins.plugins.value.filter { it.isActive }.flatMap { plugin ->
             plugin.content.tools.filter { it.pluginId == plugin.id }.map { Entry(plugin, it) }
         }.groupBy { codexPluginName(it.plugin.id, it.tool.localId) }
             .filterValues { it.size == 1 }.mapValues { it.value.single() }
+        sessionApprovals.prune { key, instance ->
+            val current = entries[codexPluginName(key.pluginId, key.toolId)]
+            (identity == null || key.workspaceToken == identity) && current != null &&
+                current.plugin === instance && current.plugin.id == key.pluginId &&
+                current.tool.localId == key.toolId && current.plugin.record.version.toString() == key.version
+        }
+        return entries
     }
 
     suspend fun tools(): List<JsonObject> = withContext(Dispatchers.IO) {
@@ -105,29 +159,50 @@ class CodexPluginBridge @Inject constructor(
 
     private suspend fun execute(sessionId: String, event: CodexEvent.PluginCall, codex: CodexSession): Reply {
         val stale = Reply("插件工具或工作区已失效")
-        val workspace = workspaces.activeWorkspace() ?: return stale
-        if (!workspace.available || workspace.backendId != ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID) return stale
-        val entry = active()[event.name] ?: return stale
+        val workspace = workspaces.activeWorkspace()
+        val token = workspace?.let { workspaces.bindBrowserWorkspace(it.ref) }
+        if (workspace == null || token == null || !workspace.available ||
+            workspace.backendId != ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID) {
+            sessionApprovals.prune { _, _ -> false }
+            return stale
+        }
+        val identity = PluginWorkspaceIdentity(token)
+        val entry = active(identity)[event.name] ?: return stale
         val tool = entry.tool
+        val arguments = Json.parseToJsonElement(event.arguments.toString()).jsonObject
+        val version = entry.plugin.record.version
+        val scope = PluginApprovalScope(identity, sessionId, event.threadId, entry.plugin.id,
+            version.toString(), tool.localId, pluginArgumentFingerprint(arguments))
         suspend fun valid(): Boolean {
-            val session = sessions.getSessionById(sessionId) ?: return false
-            return session.workspacePath == workspace.path &&
+            val session = sessions.getSessionById(sessionId)
+            val current = active(identity)[event.name]
+            val valid = session != null && session.workspacePath == workspace.path &&
                 (session.workspaceRef == workspace.ref || (session.backendInstanceId == null && session.workspaceId == null)) &&
-                event.threadId.isNotBlank() && codex.isRelatedThread(event.threadId) &&
-                workspaces.activeWorkspace() == workspace && active()[event.name]?.plugin === entry.plugin
+                current != null && current.plugin === entry.plugin && current.tool === tool &&
+                current.plugin.record.version == version && workspaces.activeWorkspace() == workspace &&
+                workspaces.bindBrowserWorkspace(workspace.ref) === token &&
+                event.threadId.isNotBlank() && codex.ownsTurn(event.threadId, event.turnId)
+            if (!valid) sessionApprovals.prune { key, _ -> key.sessionId != sessionId }
+            return valid
         }
         if (!valid()) return stale
-        val decision = if (sessionApprovals.contains(sessionId)) CodexApprovalDecision.ACCEPT_FOR_SESSION else approvals.awaitApproval(PendingCodexApproval(
-            id = kotlinx.serialization.json.JsonPrimitive(pluginApprovalIds.getAndDecrement()), sessionId = sessionId,
-            method = "plugin/tool/requestApproval", title = "允许本次插件调用？",
-            detail = "${entry.plugin.id} / ${tool.localId}\n${event.arguments}"
-        ))
-        if (decision == CodexApprovalDecision.ACCEPT_FOR_SESSION) sessionApprovals.add(sessionId)
-        if (decision != CodexApprovalDecision.ACCEPT && decision != CodexApprovalDecision.ACCEPT_FOR_SESSION) {
-            return Reply("已拒绝插件调用")
+        val cached = sessionApprovals.allows(scope, entry.plugin)
+        if (!cached) {
+            val source = if (event.threadId == codex.threadId) "主线程" else "子线程"
+            val decision = approvals.awaitApproval(PendingCodexApproval(
+                id = JsonPrimitive(pluginApprovalIds.getAndDecrement()), sessionId = sessionId,
+                method = "plugin/tool/requestApproval", title = "允许插件调用？",
+                detail = scope.approvalDetail(source)
+            ))
+            if (decision != CodexApprovalDecision.ACCEPT && decision != CodexApprovalDecision.ACCEPT_FOR_SESSION) {
+                return Reply("已拒绝插件调用")
+            }
+            if (!valid()) return stale
+            if (decision == CodexApprovalDecision.ACCEPT_FOR_SESSION) sessionApprovals.grant(scope, entry.plugin)
         }
-        if (!valid()) return stale
-        val result = runtime.invoke(tool.pluginId, entry.plugin.record.version, tool.runtime, tool.handler, event.arguments)
+        currentCoroutineContext().ensureActive()
+        if (!valid() || (cached && !sessionApprovals.allows(scope, entry.plugin))) return stale
+        val result = runtime.invoke(tool.pluginId, version, tool.runtime, tool.handler, arguments)
         if (!valid()) return stale
         check(!codexPluginError(result))
         val files = codexPluginMedia(result, File(workspace.path))

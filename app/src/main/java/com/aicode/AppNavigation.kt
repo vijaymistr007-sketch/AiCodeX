@@ -565,8 +565,67 @@ fun AppNavigation(
         }
     }
 
-    LaunchedEffect(browserForegroundRequest) {
-        if (browserForegroundRequest > 0L) openWorkbench(WorkbenchPaneKind.BROWSER)
+    val browserApproval by agentViewModel.pendingCodexApproval.collectAsStateWithLifecycle()
+    val browserHandoff by browserViewModel.handoff.collectAsStateWithLifecycle()
+    val htmlPreview by browserViewModel.preview.collectAsStateWithLifecycle()
+    val manager = browserViewModel.browserManager
+    val browserWorkspace = browserViewModel.workspace
+    LaunchedEffect(browserApproval, currentSessionId, currentRoute, browserHandoff) {
+        val approval = browserApproval ?: return@LaunchedEffect
+        if (approval.sessionId == currentSessionId && currentRoute == "browser" && browserHandoff == null &&
+            navController.previousBackStackEntry?.destination?.route == "chat") {
+            navController.popBackStack()
+        }
+    }
+    LaunchedEffect(browserHandoff, currentSessionId, currentWorkspace?.ref) {
+        val handoff = browserHandoff ?: return@LaunchedEffect
+        if (handoff.target.sessionId != currentSessionId || handoff.target.token.workspaceRef != currentWorkspace?.ref) {
+            manager.completeHandoff(handoff.id, false)
+        }
+    }
+    LaunchedEffect(browserForegroundRequest, currentRoute, browserApproval, browserHandoff, currentSessionId) {
+        val request = browserForegroundRequest ?: return@LaunchedEffect
+        val eligible = currentRoute in setOf("chat", "browser") && !isInitializingWorkspace && browserApproval == null &&
+            (browserHandoff == null || browserHandoff.target === request)
+        if (browserWorkspace.consumeForeground(request, agentViewModel.currentSessionId.value.takeIf { eligible },
+                currentWorkspace?.ref, manager.state.value.activeTabId) && currentRoute == "chat") {
+            if (expanded) paneKind = WorkbenchPaneKind.BROWSER
+            else navController.navigate("browser") { launchSingleTop = true }
+        }
+    }
+    htmlPreview?.takeIf {
+        it.sessionId == currentSessionId && it.token.workspaceRef == currentWorkspace?.ref &&
+            currentRoute == "chat" && browserApproval == null && browserHandoff == null && !isInitializingWorkspace
+    }?.let { request ->
+        AlertDialog(
+            onDismissRequest = { browserWorkspace.consumePreview(request, currentSessionId) },
+            title = { Text(stringResource(R.string.codex_web_open_html)) },
+            text = { Text(request.path) },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (browserWorkspace.consumePreview(request, currentSessionId)) scope.launch {
+                        try {
+                            browserWorkspace.withOperation(request.token) {
+                                manager.validateHtml(request.path, request.token)
+                                if (agentViewModel.currentSessionId.value != request.sessionId ||
+                                    agentViewModel.pendingCodexApproval.value != null || browserWorkspace.handoff.value != null) return@withOperation
+                                val id = manager.newTab()
+                                manager.openHtml(request.path, request.token, id)
+                                browserWorkspace.requestForeground(com.aicode.feature.agent.domain.tool.browser.BrowserForeground(
+                                    request.sessionId, request.token, id))
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            Toast.makeText(context, R.string.codex_web_failed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }) { Text(stringResource(R.string.codex_web_open)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { browserWorkspace.consumePreview(request, currentSessionId) }) { Text(stringResource(R.string.common_cancel)) }
+            }
+        )
     }
 
     // 插件槽位入口：页面进右栏或全屏；提示词填草稿；动作交给插件 runtime。
@@ -838,10 +897,20 @@ fun AppNavigation(
                             Toast.LENGTH_SHORT
                         ).show()
                         ChatFileRoute.HTML -> scope.launch {
-                            val local = if (path.startsWith('/') || path.startsWith("~/")) path else "./$path"
+                            val local = when {
+                                path.startsWith('/') || path.startsWith("~/") || path.startsWith("file:") -> path
+                                else -> "~/workspace/${path.removePrefix("./")}"
+                            }
+                            val session = agentViewModel.currentSessionId.value ?: return@launch
+                            val token = browserWorkspace.token.value ?: return@launch
                             try {
-                                browser.browserManager.newTab(local)
-                                openWorkbench(WorkbenchPaneKind.BROWSER)
+                                browserWorkspace.withOperation(token) {
+                                    browser.browserManager.validateHtml(local, token)
+                                    if (session != agentViewModel.currentSessionId.value || browserWorkspace.handoff.value != null) return@withOperation
+                                    val id = browser.browserManager.newTab()
+                                    browser.browserManager.openHtml(local, token, id)
+                                    browserWorkspace.requestForeground(com.aicode.feature.agent.domain.tool.browser.BrowserForeground(session, token, id))
+                                }
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (_: Exception) {
