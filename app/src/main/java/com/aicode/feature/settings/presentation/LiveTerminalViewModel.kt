@@ -73,7 +73,7 @@ class LiveTerminalViewModel @Inject constructor(private val engine: LinuxContain
                         client.initialize()
                         spawning = true
                         client.request("process/spawn", buildJsonObject {
-                            putAll(id)
+                            put("processHandle", handle)
                             put("command", buildJsonArray { add("/bin/sh"); add("-i") })
                             put("cwd", cwd)
                             put("tty", true)
