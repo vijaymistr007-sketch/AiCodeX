@@ -19,6 +19,7 @@ import com.aicode.feature.agent.data.local.dao.LlmCallRecordDao
 import com.aicode.feature.agent.data.local.entity.ChatSessionEntity
 import com.aicode.feature.agent.data.local.entity.LlmCallRecordEntity
 import com.aicode.feature.agent.domain.codex.CodexApprovalManager
+import com.aicode.feature.agent.domain.codex.PendingCodexApproval
 import com.aicode.feature.agent.domain.codex.CodexBackend
 import com.aicode.feature.agent.domain.codex.CodexEvent
 import com.aicode.feature.agent.domain.codex.CodexSummary
@@ -125,6 +126,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonObject
 import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -1180,7 +1182,10 @@ class AgentRunManager @Inject constructor(
                             })
                         })
                     }.toString()
-                    progress("codex.agents", snapshot, "child_${threadId}_$itemId")
+                    val id = "${assistantId}_child_${threadId}_$itemId"
+                    messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL, snapshot,
+                        id = id, toolCallId = id, toolName = "codex.agents", isContextExcluded = true)
+                    persistedToolMessage = true
                 }
 
                 suspend fun publishChildTurn(threadId: String, status: String) {
@@ -1196,7 +1201,10 @@ class AgentRunManager @Inject constructor(
                             })
                         })
                     }.toString()
-                    progress("codex.agents", snapshot, "child_${threadId}_turn")
+                    val id = "${assistantId}_child_${threadId}_turn"
+                    messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL, snapshot,
+                        id = id, toolCallId = id, toolName = "codex.agents", isContextExcluded = true)
+                    persistedToolMessage = true
                 }
 
                 fun itemTypeOf(item: JsonObject): String =
@@ -1396,7 +1404,7 @@ class AgentRunManager @Inject constructor(
                                         }
                                         val update = mcpProgressText(p)
                                         if (state != null && update.isNotBlank()) {
-                                            state.output.append(update).append('\\n')
+                                            state.output.append(update).append('\n')
                                             setRunningTool(sessionId, state.msgId,
                                                 RunningToolOutput(state.msgId, state.output.toString(), state.toolName, state.toolArgs))
                                         }
@@ -1478,7 +1486,7 @@ class AgentRunManager @Inject constructor(
                                         }
                                         val update = mcpProgressText(p)
                                         if (state != null && update.isNotBlank()) {
-                                            state.output.append(update).append('\\n')
+                                            state.output.append(update).append('\n')
                                             setRunningTool(sessionId, state.msgId,
                                                 RunningToolOutput(state.msgId, state.output.toString(), state.toolName, state.toolArgs))
                                         }

@@ -585,8 +585,9 @@ fun AppNavigation(
     }
     LaunchedEffect(browserForegroundRequest, currentRoute, browserApproval, browserHandoff, currentSessionId) {
         val request = browserForegroundRequest ?: return@LaunchedEffect
+        val handoff = browserHandoff
         val eligible = currentRoute in setOf("chat", "browser") && !isInitializingWorkspace && browserApproval == null &&
-            (browserHandoff == null || browserHandoff.target === request)
+            (handoff == null || handoff.target === request)
         if (browserWorkspace.consumeForeground(request, agentViewModel.currentSessionId.value.takeIf { eligible },
                 currentWorkspace?.ref, manager.state.value.activeTabId) && currentRoute == "chat") {
             if (expanded) paneKind = WorkbenchPaneKind.BROWSER

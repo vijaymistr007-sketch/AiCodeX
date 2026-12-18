@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -114,6 +115,7 @@ class CodexAppServerClient(
         } catch (e: Exception) {
             FileLogger.w(TAG, "MCP 工具清单读取失败: ${e.javaClass.simpleName}")
             dynamicTools.clearMcp()
+            dynamicTools.addMcpServers(buildJsonObject { put("data", JsonArray(emptyList())) })
         }
     }
     private val toolRequests = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
