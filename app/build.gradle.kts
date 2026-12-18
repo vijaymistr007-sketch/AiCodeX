@@ -118,6 +118,12 @@ fun baseImage(arch: String, platform: String): Provider<Directory> {
         outputs.dir(assets)
         commandLine("bash", script, platform, source, assets.get().file("container/$arch/alpine-rootfs.bin").asFile)
     }
+    val solo = if (arch == "arm") "Armsolo" else "X86solo"
+    tasks.configureEach {
+        if (name.endsWith("Assets") && (name.startsWith("mergeUniversal") || name.startsWith("merge$solo"))) {
+            dependsOn(prepare)
+        }
+    }
     return prepare.flatMap { assets }
 }
 
