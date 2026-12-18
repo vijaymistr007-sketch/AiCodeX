@@ -91,6 +91,8 @@ class CodexAppServerClient(
     private val _events = MutableSharedFlow<CodexEvent>(extraBufferCapacity = 256)
     val events: SharedFlow<CodexEvent> = _events.asSharedFlow()
 
+    private val providerIdleMs = providerIdleMillis(programArgs)
+    internal val turnIdleMs = maxOf(180_000L, providerIdleMs * 2 + 30_000L)
     @Volatile private var process: Process? = null
     @Volatile private var writer: BufferedWriter? = null
     @Volatile private var closed = false
@@ -110,7 +112,9 @@ class CodexAppServerClient(
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
                     synchronized(lifecycle) {
                         check(!closed)
-                        val filter = CodexResponsesFilter(base, extraEnv.getValue(ENV_KEY))
+                        val filter = CodexResponsesFilter(base, extraEnv.getValue(ENV_KEY), providerIdleMs) {
+                            FileLogger.i(TAG, it)
+                        }
                         responsesFilter = filter
                         filter.start(programArgs, extraEnv)
                     }
@@ -442,6 +446,14 @@ class CodexAppServerClient(
                 val itemId = (params["itemId"] as? JsonPrimitive)?.content ?: ""
                 val delta = (params["delta"] as? JsonPrimitive)?.content ?: ""
                 if (delta.isNotEmpty()) publish(CodexEvent.AgentMessageDelta(threadId, itemId, delta))
+            }
+            "item/reasoning/textDelta" -> {
+                // 原始推理只用于刷新回合活动时间，不进入聊天或日志。
+                if (threadId.isNotBlank() && !(params["delta"] as? JsonPrimitive)?.content.isNullOrEmpty()) {
+                    publish(CodexEvent.Progress(threadId, method, buildJsonObject {
+                        params["turnId"]?.let { put("turnId", it) }
+                    }))
+                }
             }
             CodexMethods.SUMMARY_DELTA, CodexMethods.SUMMARY_PART -> {
                 parseSummaryEvent(method, threadId, params)?.let { publish(it) }

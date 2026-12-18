@@ -1258,6 +1258,7 @@ class AgentRunManager @Inject constructor(
 
                 val lastProgress = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
                 val waitingForTool = java.util.concurrent.atomic.AtomicBoolean(false)
+                val pendingApprovals = java.util.concurrent.atomic.AtomicInteger(0)
                 val collector = launch(start = CoroutineStart.UNDISPATCHED) {
                     collectCodexEvents(codex.events(), done) { ev ->
                         lastProgress.set(System.nanoTime())
@@ -1437,8 +1438,14 @@ class AgentRunManager @Inject constructor(
                             }
                             is CodexEvent.ApprovalRequested -> {
                                 val req = ev.request
+                                pendingApprovals.incrementAndGet()
                                 launch {
-                                    codex.respond(req, codexApprovalManager.reply(sessionId, req, agentEngineSettings.autoApprove()))
+                                    try {
+                                        codex.respond(req, codexApprovalManager.reply(sessionId, req, agentEngineSettings.autoApprove()))
+                                    } finally {
+                                        lastProgress.set(System.nanoTime())
+                                        pendingApprovals.decrementAndGet()
+                                    }
                                 }
                             }
                             else -> Unit
@@ -1456,12 +1463,16 @@ class AgentRunManager @Inject constructor(
                         text.append(codex.goalResult)
                         done.complete(CodexEvent.TurnCompleted(codex.threadId.orEmpty(), turnId, "completed"))
                     } else activeTurns[sessionId] = codex
+                    var expiredIdle = false
                     val end = withTimeoutOrNull(30 * 60 * 1000L) {
                         while (!done.isCompleted) {
                             withTimeoutOrNull(15_000L) { done.join() }
-                            if (!done.isCompleted && !waitingForTool.get() &&
-                                System.nanoTime() - lastProgress.get() >= 180_000_000_000L
-                            ) break
+                            if (!done.isCompleted && !waitingForTool.get() && pendingApprovals.get() == 0 &&
+                                System.nanoTime() - lastProgress.get() >= codex.turnIdleMs * 1_000_000L
+                            ) {
+                                expiredIdle = true
+                                break
+                            }
                         }
                         if (done.isCompleted) done.await() else null
                     }
@@ -1471,7 +1482,10 @@ class AgentRunManager @Inject constructor(
                             setAgentState(sessionId, AgentUIState.Error(end.message))
                         }
                         end == null -> {
-                            setAgentState(sessionId, AgentUIState.Error("Codex 长时间无响应或已达到任务时限，已停止等待。请检查网络及供应商状态后继续。"))
+                            val reason = if (expiredIdle) "Codex 连续 ${codex.turnIdleMs / 1000} 秒没有返回新进展，已停止等待。"
+                                else "本轮任务已达到 30 分钟时限，已停止等待。"
+                            FileLogger.w(TAG, reason)
+                            setAgentState(sessionId, AgentUIState.Error(reason))
                         }
                         else -> {
                             if (end is CodexEvent.TurnCompleted && end.status == "completed") {

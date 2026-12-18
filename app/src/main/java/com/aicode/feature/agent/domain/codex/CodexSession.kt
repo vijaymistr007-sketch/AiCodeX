@@ -50,6 +50,8 @@ class CodexSession(
     internal var resolvedModel = model
         private set
 
+    internal val turnIdleMs get() = client.turnIdleMs
+
     internal fun takeUsage(turnId: String) = threadId?.let { client.usageLedger.take(it, turnId) }
 
     @Volatile var threadId: String? = null

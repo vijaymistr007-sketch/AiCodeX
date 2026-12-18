@@ -36,10 +36,19 @@ internal fun providerRequest(body: JsonObject): JsonObject {
     return JsonObject(fields)
 }
 
-internal class CodexResponsesFilter(private val base: String, private val key: String) : Closeable {
+internal fun providerIdleMillis(args: List<String>): Long = args.lastOrNull {
+    it.startsWith("model_providers.") && it.substringBefore('=').endsWith(".stream_idle_timeout_ms")
+}?.substringAfter('=')?.toLongOrNull()?.coerceIn(1L, Int.MAX_VALUE.toLong()) ?: 90_000L
+
+internal class CodexResponsesFilter(
+    private val base: String,
+    private val key: String,
+    idleMillis: Long = 90_000L,
+    private val report: (String) -> Unit = {}
+) : Closeable {
     private val token = UUID.randomUUID().toString()
     private val client = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
-        .readTimeout(0, TimeUnit.SECONDS).build()
+        .readTimeout(idleMillis, TimeUnit.MILLISECONDS).build()
     private val peers = ConcurrentHashMap.newKeySet<Socket>()
     private val listener = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
 
@@ -101,9 +110,13 @@ internal class CodexResponsesFilter(private val base: String, private val key: S
             .post(filtered.toRequestBody()).build())
         if (listener.isClosed) return
         val out = socket.getOutputStream()
+        val started = System.nanoTime()
+        fun elapsed() = (System.nanoTime() - started) / 1_000_000L
+        report("$path start")
         val response = try {
             call.execute()
-        } catch (_: java.io.IOException) {
+        } catch (e: java.io.IOException) {
+            report("$path headers ${e.javaClass.simpleName} ${elapsed()}ms")
             out.write("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n".toByteArray())
             return
         }
@@ -118,7 +131,14 @@ internal class CodexResponsesFilter(private val base: String, private val key: S
                 append("\r\n")
             }
             out.write(headers.toByteArray())
-            it.body?.byteStream()?.copyTo(out)
+            report("$path HTTP ${it.code} ${elapsed()}ms")
+            try {
+                val bytes = it.body?.byteStream()?.copyTo(out) ?: 0L
+                report("$path EOF bytes=$bytes ${elapsed()}ms")
+            } catch (e: java.io.IOException) {
+                report("$path body ${e.javaClass.simpleName} ${elapsed()}ms")
+                throw e
+            }
         }
     }
 

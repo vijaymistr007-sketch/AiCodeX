@@ -37,6 +37,44 @@ class CodexResponsesFilterTest {
             CodexModelProfile(canDisable = true, efforts = setOf("low", "high", "max")).cliEfforts())
     }
 
+    @Test fun idleTimeoutFollowsProvider() {
+        assertEquals(90_000L, providerIdleMillis(emptyList()))
+        assertEquals(600_000L, providerIdleMillis(listOf("-c", "model_providers.test.stream_idle_timeout_ms=600000")))
+    }
+
+    @Test fun stalledStreamReleasesCli() {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { upstream ->
+            val release = java.util.concurrent.CountDownLatch(1)
+            val event = "data: partial\n\n"
+            thread(isDaemon = true) {
+                upstream.accept().use { socket ->
+                    socket.soTimeout = 5000
+                    val input = socket.source().buffer()
+                    while (input.readUtf8LineStrict().isNotEmpty()) Unit
+                    input.skip(2L)
+                    socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" +
+                        "Connection: close\r\n\r\n$event").toByteArray())
+                    release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
+            try {
+                val base = "http://127.0.0.1:${upstream.localPort}"
+                CodexResponsesFilter(base, "test", 500L).use { filter ->
+                    val (args, env) = filter.start(listOf("model_providers.test.base_url=\"$base\""), emptyMap())
+                    val local = args.last().substringAfter('=').trim('"')
+                    val request = URL("$local/responses").openConnection() as HttpURLConnection
+                    request.readTimeout = 5000
+                    request.doOutput = true
+                    request.setRequestProperty("Authorization", "Bearer ${env.getValue(ENV_KEY)}")
+                    request.outputStream.use { it.write("{}".toByteArray()) }
+                    assertEquals(event, request.inputStream.bufferedReader().use { it.readText() })
+                }
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
     @Test fun responsesRoundTrip() {
         val upstream = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val expected = """{"model":"deepseek","input":[{"client_metadata":"keep"}],"stream":true,"tools":[],"metadata":{"a":"b"}}"""
