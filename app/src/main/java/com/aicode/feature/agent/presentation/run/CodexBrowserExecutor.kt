@@ -118,7 +118,7 @@ class CodexBrowserExecutor @Inject constructor(
                     status = denied
                     return@withOperation
                 }
-                val result = if (manual) BrowserOutput(context.getString(R.string.codex_web_done)) else {
+                val result = if (manual) BrowserOutput(context.getString(R.string.codex_web_manual)) else {
                     withTimeout(30_000) {
                         browser.withAutomation(token) {
                             val current = browser.state.value

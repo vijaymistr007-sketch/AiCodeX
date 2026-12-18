@@ -1312,6 +1312,9 @@ class AgentRunManager @Inject constructor(
                                     "thread/goal/updated" -> (p["goal"] as? JsonObject)?.let {
                                         progress("codex.goal", strOf(it, "objective") + " · " + strOf(it, "status"))
                                     }
+                                    else -> if (ev.method.contains("mcp", ignoreCase = true)) {
+                                        progress("mcp", p.toString(), "mcp_${ev.method}")
+                                    }
                                 }
                             }
                             is CodexEvent.AgentMessageDelta -> {

@@ -514,7 +514,11 @@ class CodexAppServerClient(
                 val account = params["account"] as? JsonObject
                 publish(CodexEvent.AccountUpdated(account))
             }
-            else -> FileLogger.d(TAG, "← 通知 $method")
+            else -> if (method.contains("mcp", ignoreCase = true)) {
+                publish(CodexEvent.Progress(threadId, method, params))
+            } else {
+                FileLogger.d(TAG, "← 通知 $method")
+            }
         }
     }
 
