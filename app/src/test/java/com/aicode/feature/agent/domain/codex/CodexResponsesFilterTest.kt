@@ -1,7 +1,10 @@
 package com.aicode.feature.agent.domain.codex
 
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.InetAddress
+import okio.buffer
+import okio.source
+import kotlin.concurrent.thread
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.serialization.json.Json
@@ -22,20 +25,27 @@ class CodexResponsesFilterTest {
     }
 
     @Test fun responsesRoundTrip() {
-        val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val upstream = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val expected = """{"model":"deepseek","input":[{"client_metadata":"keep"}],"stream":true,"tools":[],"metadata":{"a":"b"}}"""
         val event = "data: [DONE]\n\n"
-        upstream.createContext("/v1/responses") { exchange ->
-            val body = exchange.requestBody.bufferedReader().readText()
-            val ok = Json.parseToJsonElement(expected) == Json.parseToJsonElement(body) &&
-                exchange.requestHeaders.getFirst("Authorization") == "Bearer upstream-test"
-            exchange.responseHeaders.add("Content-Type", "text/event-stream")
-            exchange.sendResponseHeaders(if (ok) 200 else 400, 0)
-            exchange.responseBody.use { it.write(event.toByteArray()) }
+        thread(isDaemon = true) {
+            upstream.accept().use { socket ->
+                socket.soTimeout = 5000
+                val input = socket.source().buffer()
+                val line = input.readUtf8LineStrict()
+                val headers = generateSequence { input.readUtf8LineStrict().takeIf { it.isNotEmpty() } }
+                    .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
+                val body = input.readUtf8(headers.getValue("content-length").toLong())
+                val ok = line.startsWith("POST /v1/responses ") &&
+                    Json.parseToJsonElement(expected) == Json.parseToJsonElement(body) &&
+                    headers["authorization"] == "Bearer upstream-test"
+                val status = if (ok) "200 OK" else "400 Bad Request"
+                socket.getOutputStream().write(("HTTP/1.1 $status\r\nContent-Type: text/event-stream\r\n" +
+                    "Connection: close\r\n\r\n$event").toByteArray())
+            }
         }
-        upstream.start()
         try {
-            val base = "http://127.0.0.1:${upstream.address.port}/v1"
+            val base = "http://127.0.0.1:${upstream.localPort}/v1"
             CodexResponsesFilter(base, "upstream-test").use { filter ->
                 val (args, env) = filter.start(listOf("-c", "model_providers.test.base_url=\"$base\""), emptyMap())
                 val local = args.last().substringAfter('=').trim('"')
@@ -49,7 +59,7 @@ class CodexResponsesFilterTest {
                 assertEquals(event, request.inputStream.bufferedReader().readText())
             }
         } finally {
-            upstream.stop(0)
+            upstream.close()
         }
     }
 }
