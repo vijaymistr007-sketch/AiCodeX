@@ -2942,7 +2942,7 @@
     <string name="root_access_denied">Root access was denied or the check failed</string>
     <string name="root_access_unavailable">No available su binary or Root manager was detected</string>
     <string name="root_command_approval_title">Allow this Android Root command?</string>
-    <string name="root_command_approval_detail">Run as Android Root:\n%1$s</string>
+    <string name="root_command_approval_detail">Run as Android Root: %1$s</string>
     <string name="root_command_unexecuted">Root command was not executed</string>
     <string name="root_command_exit_code">Exit code: %1$d</string>
     <string name="root_command_timed_out">Command timed out</string>
