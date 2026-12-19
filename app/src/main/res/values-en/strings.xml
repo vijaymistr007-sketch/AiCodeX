@@ -2952,7 +2952,7 @@
     <string name="root_command_wrong_turn">Root tool call is no longer active</string>
     <string name="root_command_plan_denied">Android Root commands are unavailable in PLAN mode</string>
     <string name="chat_status_running_root_command">Running an Android Root command</string>
-    <string name="root_session_instruction_enabled">The user has authorized Android Root. Use android_root only when access to the phone's original paths (such as /storage/emulated/0) or Android host resources is required. Wait for separate user approval on every call. Android Root is different from root inside the Linux container.</string>
+    <string name="root_session_instruction_enabled">The user has authorized Android Root. Use android_root only when access to the device\'s paths such as /storage/emulated/0 or Android host resources is required. Wait for separate user approval on every call. Android Root is different from root inside the Linux container.</string>
     <string name="root_session_instruction_disabled">Android Root is currently disabled. Do not assume root inside the Linux container can access Android host paths.</string>
     <string name="log_ai_sensitive_content_hint">AI request logs may contain prompts, code, tool results, and model replies; they are recorded only at DEBUG/VERBOSE. Media Base64 is redacted, but secrets and personal information in ordinary text may not be detected. Review logs before sharing.</string>
     <string name="document_load_failed">Unable to load the built-in document: %1$s</string>
