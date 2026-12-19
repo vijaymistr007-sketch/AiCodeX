@@ -31,14 +31,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import com.aicode.core.ui.AdaptiveModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -70,7 +67,6 @@ import com.aicode.core.ui.decodeSampledBitmap
 import com.aicode.feature.agent.presentation.QueuedRequest
 import com.aicode.core.ui.ExpandableChevronIcon
 import compose.icons.FeatherIcons
-import compose.icons.feathericons.Camera
 import compose.icons.feathericons.ChevronDown
 import compose.icons.feathericons.ChevronUp
 import compose.icons.feathericons.Edit2
@@ -451,92 +447,5 @@ internal fun UploadingBanner(count: Int) {
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
-    }
-}
-
-/**
- * 加号底部弹层：文件 / 图片 / 拍照上传入口。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun AttachmentSheet(
-    canUploadFiles: Boolean,
-    canUploadImages: Boolean,
-    onUploadFile: () -> Unit,
-    onUploadImage: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState()
-    AdaptiveModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.lg)
-                .padding(bottom = Spacing.xl)
-        ) {
-            Text(
-                text = stringResource(com.aicode.R.string.chat_add_attachment),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(bottom = Spacing.sm)
-            )
-            AttachmentSheetItem(
-                icon = FeatherIcons.FileText,
-                title = stringResource(com.aicode.R.string.chat_upload_file),
-                enabled = canUploadFiles,
-                onClick = onUploadFile
-            )
-            AttachmentSheetItem(
-                icon = FeatherIcons.Image,
-                title = stringResource(com.aicode.R.string.chat_upload_image),
-                enabled = canUploadImages,
-                onClick = onUploadImage
-            )
-            AttachmentSheetItem(
-                icon = FeatherIcons.Camera,
-                title = stringResource(com.aicode.R.string.chat_take_photo),
-                enabled = canUploadImages,
-                onClick = onTakePhoto
-            )
-        }
-    }
-}
-
-@Composable
-private fun AttachmentSheetItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.sm))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = Spacing.md, vertical = Spacing.md),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(Modifier.width(Spacing.md))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }

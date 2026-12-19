@@ -42,6 +42,7 @@ internal fun ChatModelSwitch(
     sessionId: String,
     enabled: Boolean,
     onOpenSettings: () -> Unit = {},
+    showModelName: Boolean = false,
     engine: AgentEngineViewModel = hiltViewModel(),
 ) {
     val providers by engine.providerList.collectAsStateWithLifecycle()
@@ -91,11 +92,34 @@ internal fun ChatModelSwitch(
             enabled = enabled,
             modifier = Modifier
                 .size(36.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f))
                 .semantics { contentDescription = modelAccessibility }
         ) {
-            Icon(FeatherIcons.Cpu, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    FeatherIcons.Cpu,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        if (showModelName) {
+            Text(
+                display,
+                Modifier.weight(1f).padding(start = Spacing.sm)
+                    .clickable(enabled = enabled) { open = true }
+                    .semantics { contentDescription = modelAccessibility },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (strength.isNotBlank()) Text(

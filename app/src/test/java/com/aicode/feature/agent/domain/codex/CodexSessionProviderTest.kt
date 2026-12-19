@@ -188,7 +188,24 @@ class CodexSessionProviderTest {
     @Test fun deepSeekDisablesEachNamespaceInThreadConfig() {
         assertEquals(Json.parseToJsonElement("""{
             "web_search":"disabled",
-            "features":{"apps":false,"plugins":false,"tool_search":false}
+            "agents":{"enabled":false},
+            "features":{"apps":false,"plugins":false,"tool_search":false,"multi_agent_v2":false}
         }"""), deepSeekConfig())
+    }
+
+    @Test fun nativeSubagentConfigMapsChildLimitToV2SessionSlots() {
+        assertEquals(
+            listOf(
+                "-c", "agents.enabled=true",
+                "-c", "features.multi_agent_v2.enabled=true",
+                "-c", "features.multi_agent_v2.disable_native_tools=false",
+                "-c", "features.multi_agent_v2.max_concurrent_threads_per_session=21"
+            ),
+            nativeSubagentConfigArgs(20)
+        )
+        assertEquals(
+            "features.multi_agent_v2.max_concurrent_threads_per_session=2",
+            nativeSubagentConfigArgs(1).last()
+        )
     }
 }

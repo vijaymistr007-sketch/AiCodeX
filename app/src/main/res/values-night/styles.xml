@@ -8,5 +8,6 @@
         <item name="android:windowBackground">@drawable/splash_background</item>
     </style>
 
-    <color name="splash_background_color">#0A1228</color>
+    <color name="ic_launcher_background">#171A18</color>
+    <color name="splash_background_color">#171A18</color>
 </resources>

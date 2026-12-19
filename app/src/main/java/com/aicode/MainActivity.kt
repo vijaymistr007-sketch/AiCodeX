@@ -56,6 +56,7 @@ import com.aicode.core.theme.ThemePackSlot
 import com.aicode.core.ui.TouchLockOverlay
 import com.aicode.core.ui.resolveTouchLockTargetBrightness
 import com.aicode.feature.agreement.presentation.AgreementGate
+import com.aicode.feature.onboarding.presentation.StartupBrandSplash
 import com.aicode.feature.editor.presentation.EditorEditSessionRegistry
 import com.aicode.feature.plugin.presentation.PluginWebViewCache
 import com.aicode.feature.plugin.presentation.PluginOverlayController
@@ -290,14 +291,16 @@ class MainActivity : ComponentActivity() {
             }
             val appearance = prepared ?: return@setContent
             val darkTheme = appearance.dark
+            var showBrandSplash by remember { mutableStateOf(savedInstanceState == null) }
             val touchLockActive by touchLockActiveFlow.collectAsStateWithLifecycle()
             val view = LocalView.current
             SideEffect {
                 appearanceReady = true
                 currentDarkTheme = darkTheme
                 val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = if (touchLockActive) false else !darkTheme
-                controller.isAppearanceLightNavigationBars = if (touchLockActive) false else !darkTheme
+                val lightSystemBars = !touchLockActive && if (showBrandSplash) false else !darkTheme
+                controller.isAppearanceLightStatusBars = lightSystemBars
+                controller.isAppearanceLightNavigationBars = lightSystemBars
             }
 
             var appliedTouchLock by remember { mutableStateOf(false) }
@@ -364,6 +367,9 @@ class MainActivity : ComponentActivity() {
                             width = screenWidth,
                             height = screenHeight
                         )
+                        if (showBrandSplash) {
+                            StartupBrandSplash(onFinished = { showBrandSplash = false })
+                        }
                         if (touchLockActive) {
                             TouchLockOverlay(
                                 onUnlock = { touchLockActiveFlow.value = false }

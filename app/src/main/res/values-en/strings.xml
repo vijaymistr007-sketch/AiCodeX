@@ -13,6 +13,7 @@
     <string name="codex_cli_no_notes">No release notes available</string>
     <string name="chat_perm_plugin_source">Plugin request: %1$s (%2$s)</string>
     <string name="app_name">AiCodex</string>
+    <string name="splash_tagline">Your mobile coding workbench</string>
     <string name="common_tool_missing_argument">Missing parameter: %1$s.</string>
     <string name="plan_mode_invalid_action">Invalid action: %1$s. Supported values: enter or exit.</string>
     <string name="plan_mode_already_active">Already in PLAN mode.</string>
@@ -136,9 +137,9 @@
     <string name="settings_mb_value">%1$d MB</string>
     <string name="settings_sendfile_max_size_input_hint">MB, an integer greater than 0</string>
     <string name="settings_subagent_max_running">Subagent concurrency</string>
-    <string name="settings_subagent_max_running_desc">Max subagents running at once per session; wait for some to finish beyond that</string>
+    <string name="settings_subagent_max_running_desc">Codex native subagents running at once per session; wait for some to finish beyond that</string>
     <string name="settings_subagent_max_running_value">%1$d</string>
-    <string name="settings_subagent_max_running_input_hint">Range 1-100, default 20</string>
+    <string name="settings_subagent_max_running_input_hint">Range 1-100, default 20; enforced by the native Codex runtime</string>
     <string name="settings_general_goal">Goal</string>
     <string name="settings_goal_max_turns">Max continuation turns</string>
     <string name="settings_goal_max_turns_desc">Stop the autonomous loop after this many turns</string>
@@ -615,6 +616,10 @@
     <string name="chat_new_session_btn">New Chat</string>
     <string name="chat_open_sidebar">Open sidebar</string>
     <string name="chat_add_attachment">Add attachment</string>
+    <string name="chat_composer_open_tools">Expand composer tools</string>
+    <string name="chat_composer_auto_approve_hint">Auto-approve routine actions: %1$s</string>
+    <string name="chat_composer_tool_permissions_desc">Manage command, file, and tool rules</string>
+    <string name="chat_composer_model_title">Model and reasoning</string>
     <string name="chat_take_photo">Take photo</string>
     <string name="chat_reasoning_effort">Reasoning effort</string>
     <string name="chat_fast_mode_title">Fast mode</string>

@@ -1013,6 +1013,12 @@ fun AppNavigation(
                                     "initialSection", SettingsSection.CodexProvider
                                 )
                             },
+                            onOpenToolPermissions = {
+                                navController.navigate("settings")
+                                navController.currentBackStackEntry?.savedStateHandle?.set(
+                                    "initialSection", SettingsSection.Permissions
+                                )
+                            },
                             // 窄窗拉开 modal 抽屉；大屏则始终是常驻侧栏的开关：展开时收起，收起时展开。
                             // 大屏收起侧栏时侧栏完全离开组合（见下方 sidebarWidth），不会与抽屉层抢同一个位置。
                             onOpenDrawer = {

@@ -13,6 +13,7 @@
     <string name="codex_cli_no_notes">暂无更新说明</string>
     <string name="chat_perm_plugin_source">插件请求：%1$s（%2$s）</string>
     <string name="app_name">AiCodex</string>
+    <string name="splash_tagline">你的移动编程工作台</string>
     <string name="common_tool_missing_argument">缺少参数：%1$s。</string>
     <string name="plan_mode_invalid_action">无效的 action：%1$s。支持 enter 或 exit。</string>
     <string name="plan_mode_already_active">当前已处于 PLAN（计划）模式。</string>
@@ -136,9 +137,9 @@
     <string name="settings_mb_value">%1$d MB</string>
     <string name="settings_sendfile_max_size_input_hint">单位 MB，填大于 0 的整数</string>
     <string name="settings_subagent_max_running">子代理并发上限</string>
-    <string name="settings_subagent_max_running_desc">每个会话可同时运行的子代理数量，超出时需等待部分完成</string>
+    <string name="settings_subagent_max_running_desc">Codex 原生子代理每个会话同时运行的数量，超出时需等待部分完成</string>
     <string name="settings_subagent_max_running_value">%1$d 个</string>
-    <string name="settings_subagent_max_running_input_hint">范围 1-100，默认 20</string>
+    <string name="settings_subagent_max_running_input_hint">范围 1-100，默认 20；由 Codex 原生运行时执行</string>
     <string name="settings_general_goal">目标（goal）</string>
     <string name="settings_goal_max_turns">最大续跑轮数</string>
     <string name="settings_goal_max_turns_desc">自主循环最多续跑多少轮，达到即停止</string>
@@ -614,6 +615,10 @@
     <string name="chat_new_session_btn">新会话</string>
     <string name="chat_open_sidebar">打开侧边栏</string>
     <string name="chat_add_attachment">添加附件</string>
+    <string name="chat_composer_open_tools">展开输入工具</string>
+    <string name="chat_composer_auto_approve_hint">常规操作自动审批：%1$s</string>
+    <string name="chat_composer_tool_permissions_desc">管理命令、文件与工具调用规则</string>
+    <string name="chat_composer_model_title">切换模型和思考强度</string>
     <string name="chat_take_photo">拍照</string>
     <string name="chat_reasoning_effort">思考强度</string>
     <string name="chat_fast_mode_title">快速模式</string>

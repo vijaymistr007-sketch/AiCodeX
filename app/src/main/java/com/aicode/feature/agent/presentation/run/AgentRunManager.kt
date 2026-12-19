@@ -1175,7 +1175,8 @@ class AgentRunManager @Inject constructor(
                     model = (selection?.model ?: agentEngineSettings.model()).ifBlank { null },
                     effort = (selection?.effort ?: agentEngineSettings.effort()).ifBlank { null },
                     providerOverride = selection.providerOverride,
-                    rootEnabled = rootEnabled
+                    rootEnabled = rootEnabled,
+                    subagentMaxRunning = generalSettingsRepository.subagentMaxRunning()
                 )
                 val reply = CodexTurnReply()
                 val refresh = CodexStreamRefresh()

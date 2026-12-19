@@ -34,10 +34,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,6 +71,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -94,6 +96,7 @@ import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.ThemeIcon
 import com.aicode.core.theme.ThemeIconRole
 import com.aicode.core.theme.semanticColors
+import com.aicode.core.ui.AppSwitch
 import com.aicode.core.ui.rememberImeBottomInset
 import com.aicode.feature.onboarding.domain.OnboardingStep
 import com.aicode.feature.onboarding.presentation.onboardingTarget
@@ -108,10 +111,14 @@ import compose.icons.FeatherIcons
 import compose.icons.feathericons.AlertCircle
 import compose.icons.feathericons.ArrowUp
 import compose.icons.feathericons.BarChart2
+import compose.icons.feathericons.Camera
 import compose.icons.feathericons.Check
 import compose.icons.feathericons.ChevronDown
+import compose.icons.feathericons.ChevronRight
 import compose.icons.feathericons.ChevronUp
 import compose.icons.feathericons.Copy
+import compose.icons.feathericons.FileText
+import compose.icons.feathericons.Image
 import compose.icons.feathericons.Pause
 import compose.icons.feathericons.Play
 import compose.icons.feathericons.Target
@@ -187,11 +194,13 @@ internal fun ChatInputBar(
     autoApprove: Boolean,
     onAutoApproveChange: (Boolean) -> Unit,
     onOpenModelSettings: () -> Unit = {},
+    onOpenToolPermissions: () -> Unit = {},
     todoItems: List<TodoItem> = emptyList(),
     sessionId: String,
     modelSwitchEnabled: Boolean,
     onTodoExpandedChange: (Boolean) -> Unit = {},
     forceCollapseDashboard: Boolean = false,
+    blockToolsPanel: Boolean = false,
     /** 消息列表正在滚动时内容区淡出到 40%，停止滚动恢复；用于长列表阅读时降低底部干扰（同 git 页 tab 栏）。 */
     isScrolling: Boolean = false,
     /** 主页模型弹层的连通性测试：null（无设置页 ViewModel 的宿主）时弹层不显示测试按钮。 */
@@ -202,7 +211,9 @@ internal fun ChatInputBar(
     val autoApproveDescription = stringResource(
         if (autoApprove) R.string.chat_auto_approve_enabled else R.string.chat_auto_approve_disabled
     )
-    var showAttachmentSheet by remember { mutableStateOf(false) }
+    var showToolsPanel by remember(sessionId) { mutableStateOf(false) }
+    val softwareKeyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var showFullScreenInput by remember(sessionId) { mutableStateOf(false) }
     var showTokenUsage by remember(sessionId) { mutableStateOf(false) }
     // TextField 的 String 重载在整串替换时会保留旧 selection 下标（点快捷命令补全时光标会停在中间），
@@ -219,7 +230,9 @@ internal fun ChatInputBar(
         inputFieldValue = new
         if (changed) onValueChange(new.text)
     }
-
+    LaunchedEffect(forceCollapseDashboard, blockToolsPanel) {
+        if (forceCollapseDashboard || blockToolsPanel) showToolsPanel = false
+    }
     Surface(
         color = Color.Transparent,
         modifier = modifier.fillMaxWidth()
@@ -304,71 +317,51 @@ internal fun ChatInputBar(
             }
 
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(Spacing.sm, RoundedCornerShape(Radius.xl))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant,
-                        RoundedCornerShape(Radius.xl)
-                    )
-                    .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs)
             ) {
+                AnimatedVisibility(
+                    visible = showToolsPanel,
+                    enter = fadeIn(tween(160)) + expandVertically(tween(180)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(140))
+                ) {
+                    ComposerToolsPanel(
+                        canUploadFiles = canUploadFiles,
+                        canUploadImages = canUploadImages,
+                        onUploadFile = { showToolsPanel = false; onUploadFile() },
+                        onUploadImage = { showToolsPanel = false; onUploadImage() },
+                        onTakePhoto = { showToolsPanel = false; onTakePhoto() },
+                        autoApprove = autoApprove,
+                        autoApproveDescription = autoApproveDescription,
+                        onAutoApproveChange = onAutoApproveChange,
+                        onOpenToolPermissions = { showToolsPanel = false; onOpenToolPermissions() },
+                        sessionId = sessionId,
+                        modelSwitchEnabled = modelSwitchEnabled,
+                        onOpenModelSettings = onOpenModelSettings,
+                        tokenUsage = tokenUsage,
+                        tokenEstimatePending = tokenEstimatePending,
+                        tokenProgress = tokenProgress,
+                        tokenEstimated = tokenEstimated,
+                        onShowTokenUsage = { showToolsPanel = false; showTokenUsage = true },
+                        onOpenFullScreenInput = { showToolsPanel = false; showFullScreenInput = true }
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(Spacing.sm, RoundedCornerShape(Radius.xl))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant,
+                            RoundedCornerShape(Radius.xl)
+                        )
+                        .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
+                ) {
                 PendingAttachmentPreviewList(
                     attachments = pendingAttachments,
                     onRemoveAttachment = onRemoveAttachment
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    TextField(
-                        value = inputFieldValue,
-                        onValueChange = updateDraft,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = INPUT_FIELD_MIN_HEIGHT, max = INPUT_FIELD_MAX_HEIGHT)
-                            .focusRequester(inputFocus)
-                            .focusShortcut(inputFieldValue.selection, sessionId) { showFullScreenInput = true },
-                        placeholder = {
-                            Text(
-                                stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_edit_dialog_hint),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        enabled = true,
-                        keyboardOptions = if (enterToSend) {
-                            KeyboardOptions(imeAction = ImeAction.Send)
-                        } else {
-                            KeyboardOptions(imeAction = ImeAction.Default)
-                        },
-                        keyboardActions = if (enterToSend) {
-                            KeyboardActions(onSend = { onSend() })
-                        } else {
-                            KeyboardActions.Default
-                        },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            disabledIndicatorColor = Color.Transparent
-                        )
-                    )
-
-                    IconButton(onClick = { showFullScreenInput = true }) {
-                        ThemeIcon(
-                            key = "chat.expandInput",
-                            imageVector = FeatherIcons.Maximize,
-                            contentDescription = stringResource(R.string.chat_input_expand),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
 
                 Row(
                     modifier = Modifier
@@ -378,83 +371,72 @@ internal fun ChatInputBar(
                 ) {
                     UploadIconButton(
                         enabled = true,
-                        icon = FeatherIcons.Plus,
-                        iconKey = "chat.add",
-                        contentDescription = stringResource(R.string.chat_add_attachment),
-                        onClick = { showAttachmentSheet = true }
-                    )
-                    IconToggleButton(
-                        checked = autoApprove,
-                        onCheckedChange = onAutoApproveChange,
-                        modifier = Modifier
-                            .padding(start = Spacing.xs)
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (autoApprove) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-                            )
-                            .semantics { contentDescription = autoApproveDescription }
-                    ) {
-                        Icon(
-                            imageVector = FeatherIcons.Shield,
-                            contentDescription = null,
-                            tint = if (autoApprove) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Box(Modifier.weight(1f).padding(horizontal = Spacing.xs)) {
-                        if (sessionId.isNotBlank()) key(sessionId) {
-                            ChatModelSwitch(
-                                sessionId,
-                                enabled = modelSwitchEnabled,
-                                onOpenSettings = onOpenModelSettings
-                            )
-                        }
-                    }
-                    if (tokenUsage != null) {
-                        Row(
-                            Modifier.clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-                                .clickable { showTokenUsage = true }
-                                .padding(Spacing.sm),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ThemeIcon(key = "chat.tokenUsage", imageVector = FeatherIcons.BarChart2,
-                                contentDescription = stringResource(R.string.token_panel_open),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                            if (!tokenEstimatePending && tokenProgress > 0f) {
-                                val prefix = if (tokenEstimated) "≈" else ""
-                                Text("$prefix${(tokenProgress.coerceIn(0f, 1f) * 100).toInt()}%",
-                                    Modifier.padding(start = Spacing.xs), style = MaterialTheme.typography.labelMedium)
+                        icon = if (showToolsPanel) FeatherIcons.X else FeatherIcons.Plus,
+                        iconKey = if (showToolsPanel) null else "chat.add",
+                        contentDescription = stringResource(
+                            if (showToolsPanel) R.string.common_close else R.string.chat_composer_open_tools
+                        ),
+                        onClick = {
+                            showToolsPanel = !showToolsPanel && !blockToolsPanel
+                            if (showToolsPanel) {
+                                softwareKeyboard?.hide()
+                                focusManager.clearFocus(force = true)
                             }
                         }
+                    )
+                    TextField(
+                        value = inputFieldValue,
+                        onValueChange = updateDraft,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = INPUT_FIELD_MIN_HEIGHT, max = INPUT_FIELD_MAX_HEIGHT)
+                            .focusRequester(inputFocus)
+                            .focusShortcut(inputFieldValue.selection, sessionId) { showFullScreenInput = true }
+                            .onFocusChanged { if (it.isFocused) showToolsPanel = false },
+                        placeholder = {
+                            Text(
+                                stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_edit_dialog_hint),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        },
+                        enabled = true,
+                        keyboardOptions = if (enterToSend) KeyboardOptions(imeAction = ImeAction.Send)
+                            else KeyboardOptions(imeAction = ImeAction.Default),
+                        keyboardActions = if (enterToSend) KeyboardActions(onSend = { showToolsPanel = false; onSend() })
+                            else KeyboardActions.Default,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent
+                        )
+                    )
+                    IconButton(onClick = { showFullScreenInput = true }, modifier = Modifier.size(36.dp)) {
+                        ThemeIcon(
+                            key = "chat.expandInput",
+                            imageVector = FeatherIcons.Maximize,
+                            contentDescription = stringResource(R.string.chat_input_expand),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
-                    SendButton(canSend = canSend, hasContent = hasContent, isBusy = isBusy, tokenProgress = tokenProgress, tokenEstimated = tokenEstimated, tokenEstimatePending = tokenEstimatePending, onSend = onSend, onStop = onStop)
+                    SendButton(
+                        canSend = canSend,
+                        hasContent = hasContent,
+                        isBusy = isBusy,
+                        tokenProgress = tokenProgress,
+                        tokenEstimated = tokenEstimated,
+                        tokenEstimatePending = tokenEstimatePending,
+                        onSend = { showToolsPanel = false; onSend() },
+                        onStop = { showToolsPanel = false; onStop() }
+                    )
                 }
             }
+            }
         }
-    }
-
-    if (showAttachmentSheet) {
-        AttachmentSheet(
-            canUploadFiles = canUploadFiles,
-            canUploadImages = canUploadImages,
-            onUploadFile = {
-                showAttachmentSheet = false
-                onUploadFile()
-            },
-            onUploadImage = {
-                showAttachmentSheet = false
-                onUploadImage()
-            },
-            onTakePhoto = {
-                showAttachmentSheet = false
-                onTakePhoto()
-            },
-            onDismiss = { showAttachmentSheet = false }
-        )
     }
 
     if (showFullScreenInput) {
@@ -479,6 +461,197 @@ internal fun ChatInputBar(
         )
     }
 }
+}
+
+@Composable
+private fun ComposerToolsPanel(
+    canUploadFiles: Boolean,
+    canUploadImages: Boolean,
+    onUploadFile: () -> Unit,
+    onUploadImage: () -> Unit,
+    onTakePhoto: () -> Unit,
+    autoApprove: Boolean,
+    autoApproveDescription: String,
+    onAutoApproveChange: (Boolean) -> Unit,
+    onOpenToolPermissions: () -> Unit,
+    sessionId: String,
+    modelSwitchEnabled: Boolean,
+    onOpenModelSettings: () -> Unit,
+    tokenUsage: TokenUsageSummary?,
+    tokenEstimatePending: Boolean,
+    tokenProgress: Float,
+    tokenEstimated: Boolean,
+    onShowTokenUsage: () -> Unit,
+    onOpenFullScreenInput: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(Radius.xl),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            Modifier.padding(Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+            ) {
+                ComposerToolTile(
+                    modifier = Modifier.weight(1f),
+                    icon = FeatherIcons.Image,
+                    title = stringResource(R.string.chat_upload_image),
+                    enabled = canUploadImages,
+                    iconColor = MaterialTheme.colorScheme.primary,
+                    iconBackground = MaterialTheme.colorScheme.primaryContainer,
+                    onClick = onUploadImage
+                )
+                ComposerToolTile(
+                    modifier = Modifier.weight(1f),
+                    icon = FeatherIcons.Camera,
+                    title = stringResource(R.string.chat_take_photo),
+                    enabled = canUploadImages,
+                    iconColor = MaterialTheme.colorScheme.tertiary,
+                    iconBackground = MaterialTheme.colorScheme.tertiaryContainer,
+                    onClick = onTakePhoto
+                )
+                ComposerToolTile(
+                    modifier = Modifier.weight(1f),
+                    icon = FeatherIcons.FileText,
+                    title = stringResource(R.string.chat_upload_file),
+                    enabled = canUploadFiles,
+                    iconColor = MaterialTheme.colorScheme.secondary,
+                    iconBackground = MaterialTheme.colorScheme.secondaryContainer,
+                    onClick = onUploadFile
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    FeatherIcons.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(Modifier.weight(1f).padding(horizontal = Spacing.sm)) {
+                    Text(stringResource(R.string.settings_agent_engine_auto_approve),
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        stringResource(R.string.chat_composer_auto_approve_hint,
+                            if (autoApprove) stringResource(R.string.common_enabled) else stringResource(R.string.common_disabled)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                AppSwitch(
+                    checked = autoApprove,
+                    onCheckedChange = onAutoApproveChange,
+                    modifier = Modifier.semantics { contentDescription = autoApproveDescription }
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(Radius.md))
+                    .clickable(onClick = onOpenToolPermissions)
+                    .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(FeatherIcons.Shield, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Column(Modifier.weight(1f).padding(horizontal = Spacing.sm)) {
+                    Text(stringResource(R.string.settings_permissions), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.chat_composer_tool_permissions_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(FeatherIcons.ChevronRight, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            }
+            Text(stringResource(R.string.chat_composer_model_title),
+                Modifier.padding(start = Spacing.xs), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (sessionId.isNotBlank()) key(sessionId) {
+                ChatModelSwitch(
+                    sessionId,
+                    enabled = modelSwitchEnabled,
+                    onOpenSettings = onOpenModelSettings,
+                    showModelName = true
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(Radius.md))
+                    .clickable(onClick = onOpenFullScreenInput)
+                    .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(FeatherIcons.Maximize, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Text(stringResource(R.string.chat_input_expand),
+                    Modifier.weight(1f).padding(start = Spacing.sm), style = MaterialTheme.typography.bodySmall)
+                Icon(FeatherIcons.ChevronRight, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            }
+            if (tokenUsage != null) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(Radius.md))
+                        .clickable(onClick = onShowTokenUsage)
+                        .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(FeatherIcons.BarChart2, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.token_panel_open), Modifier.weight(1f).padding(start = Spacing.sm),
+                        style = MaterialTheme.typography.bodySmall)
+                    if (!tokenEstimatePending && tokenProgress > 0f) {
+                        val prefix = if (tokenEstimated) "≈" else ""
+                        Text("$prefix${(tokenProgress.coerceIn(0f, 1f) * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerToolTile(
+    modifier: Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    enabled: Boolean,
+    iconColor: Color,
+    iconBackground: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .height(78.dp)
+            .clip(RoundedCornerShape(Radius.md))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = title },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(RoundedCornerShape(Radius.sm)).background(iconBackground.copy(alpha = 0.7f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null,
+                tint = if (enabled) iconColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                modifier = Modifier.size(18.dp))
+        }
+        Text(title, Modifier.padding(top = Spacing.xs), style = MaterialTheme.typography.labelMedium,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

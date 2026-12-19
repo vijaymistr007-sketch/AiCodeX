@@ -68,6 +68,16 @@ internal object CodexMcpBridge {
     }
 }
 
+internal fun nativeSubagentConfigArgs(maxSubagents: Int): List<String> {
+    val totalThreads = maxSubagents.coerceAtLeast(1) + 1
+    return listOf(
+        "-c", "agents.enabled=true",
+        "-c", "features.multi_agent_v2.enabled=true",
+        "-c", "features.multi_agent_v2.disable_native_tools=false",
+        "-c", "features.multi_agent_v2.max_concurrent_threads_per_session=$totalThreads"
+    )
+}
+
 internal class CodexCursors {
     private val seen = mutableSetOf<String>()
     var next: String? = null
@@ -118,7 +128,7 @@ class CodexBackend(
         val project: String?, val cwd: String?, val model: String?, val effort: String?,
         val approval: String, val sandbox: String, val revision: String?, val sessionId: String?,
         val pluginTools: List<JsonObject>, val providerOverride: Pair<Boolean, String?>,
-        val instructions: String?, val rootEnabled: Boolean
+        val instructions: String?, val rootEnabled: Boolean, val subagentMaxRunning: Int?
     )
 
     data class CompactTarget(val sessionId: String, val threadId: String) {
@@ -178,7 +188,8 @@ class CodexBackend(
         providerOverride: Pair<Boolean, String?> = false to null,
         baseInstructions: String? = null,
         historyFallback: String? = null,
-        rootEnabled: Boolean = false
+        rootEnabled: Boolean = false,
+        subagentMaxRunning: Int? = null
     ): CodexSession {
         return clientMutex.withLock {
             val profile = runtimeProfile ?: engine.selectedProfile()
@@ -191,14 +202,19 @@ class CodexBackend(
             val modelId = model?.takeIf { it.isNotBlank() } ?: launch?.model
             val options = launch?.profiles?.get(modelId.orEmpty()).cliEfforts()
             val cliEffort = effort?.takeIf { it.isNotEmpty() && it in options }
+            val deepSeek = modelId?.contains("deepseek", ignoreCase = true) == true
+            val nativeSubagentArgs = if (subagentMaxRunning != null && !deepSeek) {
+                nativeSubagentConfigArgs(subagentMaxRunning)
+            } else emptyList()
             val config = SessionConfig(projectPath, cwd, modelId, cliEffort,
-                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection, baseInstructions, rootEnabled)
+                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection,
+                baseInstructions, rootEnabled, subagentMaxRunning)
+            val configuredArgs = args + nativeSubagentArgs
             val owner = sessionId?.takeIf { it.isNotBlank() }
             val provider = launch?.args?.single { it.startsWith("model_provider=") }
                 ?.substringAfter('=')?.removeSurrounding("\"") ?: "openai"
             val toolScope = config.pluginTools.map { it.toString() }.sorted().joinToString("\u0000")
             val environment = arrayOf(owner, profile.id, projectPath, cwd, provider, launch?.revision)
-            val deepSeek = modelId?.contains("deepseek", ignoreCase = true) == true
             val saved = owner?.let { readThread(it) }
             fun binding(connection: CodexAppServerClient) = threadBinding(environment, saved, modelId, toolScope,
                 if (!deepSeek) "" else if (connection.dynamicTools.mcpLoaded) connection.dynamicTools.mcpFingerprint() else null,
@@ -214,7 +230,7 @@ class CodexBackend(
             val created = CodexAppServerClient(
                 engine = engine,
                 projectPath = projectPath,
-                programArgs = args + listOf("app-server", "--listen", "stdio://"),
+                programArgs = configuredArgs + listOf("app-server", "--listen", "stdio://"),
                 extraEnv = launch?.env.orEmpty(),
                 runtimeProfile = profile,
                 pluginTools = config.pluginTools,
