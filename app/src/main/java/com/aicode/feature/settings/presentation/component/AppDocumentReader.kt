@@ -38,6 +38,8 @@ import com.aicode.R
 import com.aicode.core.theme.Spacing
 import com.aicode.feature.agent.presentation.component.MarkdownContent
 import com.aicode.feature.agent.presentation.component.MarkdownRenderCache
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.X
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -214,4 +216,4 @@ private fun stripSiteMarkup(markdown: String): String {
         .joinToString("\n")
 }
 
-private val FeatherIconsClose = compose.icons.FeatherIcons.X
+private val FeatherIconsClose = FeatherIcons.X
