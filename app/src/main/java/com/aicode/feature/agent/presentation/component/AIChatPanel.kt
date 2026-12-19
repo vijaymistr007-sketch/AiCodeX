@@ -655,9 +655,14 @@ fun AIChatPanel(
     val displayStreamingText = lastStreamingAssistant?.content
     val displayStreamingReasoning = lastStreamingAssistant?.reasoning?.takeIf { summariesEnabled }
     val showStreaming = lastStreamingAssistant?.let { !it.settled && it.content.hasVisibleContent() } == true
-    val showReasoning = summariesEnabled && lastStreamingAssistant?.let {
-        !it.settled && it.reasoningEndMs == null && it.reasoning.hasVisibleContent() &&
-            !it.content.hasVisibleContent() && preparingTool == null && activeTool == null
+    // 思考是否仍在流式：只看思考自身的结束信号（ItemCompleted / 本轮结束），
+    // 正文或工具开始输出不代表思考已经结束。
+    val reasoningLive = summariesEnabled && lastStreamingAssistant?.let {
+        !it.settled && it.reasoningEndMs == null && it.reasoning.hasVisibleContent()
+    } == true
+    // 思考打字机是否继续逐字：正文或工具抢占时立即收尾，避免与正文叠着慢慢打。
+    val showReasoning = reasoningLive && lastStreamingAssistant?.let {
+        !it.content.hasVisibleContent() && preparingTool == null && activeTool == null
     } == true
     val renderedItemCount = chatItems.size + 1 + streamingAssistants.sumOf {
         (if (it.content.hasVisibleContent()) 1 else 0) +
@@ -936,17 +941,14 @@ fun AIChatPanel(
         }
     }
 
-    // 展开/收起一条 item（工具卡片、工具分组头）之后**不做任何主动滚动**：就地展开、就地收起，
-    // 视口一动不动；只暂停贴底跟随（用户滚回底部时由 isAtBottom 监测自动恢复）。
+    // 展开/收起一条 item（工具卡片、工具分组头）之后**不做任何主动滚动**：就地展开、就地收起。
+    // 跟随状态也不变：只有用户手动滚动才停止跟随，流式输出继续跟随底部。
     //
     // 从前这里会按「让 item 底部露出安全区」重定位视口，还带一条「item 完全不可见就 scrollToItem」
     // 的兜底；卡片比一屏高时前者算出的目标被夹到 0，后者干脆把 item 顶到视口顶——两条路径都会让
     // 被点的那一行整条跳到顶部（概率性出现，取决于点的那一刻布局稳定到哪一帧）。这个跳动比
     // 「展开后底部被输入框挡一点」难接受得多，整段重定位逻辑去掉。
-    val onToolItemToggled: () -> Unit = {
-        followBottom = false
-        userScrollGesture = true
-    }
+    val onToolItemToggled: () -> Unit = {}
 
     // 顶部快到头时加载更多历史。绝不能把 firstVisibleItemIndex 作为组合期读取的 effect key：
     // fling 中 index 每跨一个 item 就变一次，会让整个 AIChatPanel 大函数随之重组、连带全部可见
@@ -1262,11 +1264,11 @@ fun AIChatPanel(
                         for (assistant in streamingAssistants) {
                             if (summariesEnabled && assistant.reasoning.hasVisibleContent()) {
                                 item(key = "${assistant.messageId}#reasoning", contentType = REASONING_CONTENT_TYPE) {
-                                    val reasoningLive = assistant == lastStreamingAssistant && showReasoning
+                                    val reasoningActive = assistant == lastStreamingAssistant && reasoningLive
                                     ReasoningBubble(
                                         text = if (assistant == lastStreamingAssistant) reasoningTypewriter.value else assistant.reasoning,
                                         cache = markdownCache,
-                                        showTimer = reasoningLive,
+                                        showTimer = reasoningActive,
                                         durationMs = assistant.reasoningEndMs?.let { end ->
                                             assistant.reasoningStartMs?.let { end - it }
                                         },
@@ -1274,7 +1276,7 @@ fun AIChatPanel(
                                         preRendered = true,
                                         streamingCacheKey = "${assistant.messageId}:reasoning",
                                         sessionKey = assistant.messageId,
-                                        live = reasoningLive,
+                                        live = reasoningActive,
                                         expandedOverride = reasoningOverrideSnapshot[assistant.messageId],
                                         defaultExpanded = false,
                                         onExpandedChange = { expanded ->

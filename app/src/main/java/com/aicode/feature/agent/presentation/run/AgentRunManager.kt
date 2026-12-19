@@ -1556,7 +1556,15 @@ class AgentRunManager @Inject constructor(
                             is CodexEvent.ReasoningDelta -> {
                                 if (ev.threadId == codex.threadId) {
                                     reasoning.append(ev)
-                                    if (ev.delta.isNotEmpty()) refreshAssistant()
+                                    if (ev.delta.isNotEmpty()) {
+                                        val now = System.currentTimeMillis()
+                                        updateStreamingAssistant(sessionId, assistantId) {
+                                            if (it.reasoningStartMs == null || it.reasoningEndMs != null) {
+                                                it.copy(reasoningStartMs = it.reasoningStartMs ?: now, reasoningEndMs = null)
+                                            } else it
+                                        }
+                                        refreshAssistant()
+                                    }
                                 }
                             }
                             is CodexEvent.ItemStarted -> {
@@ -1681,6 +1689,12 @@ class AgentRunManager @Inject constructor(
                                     }
                                     "reasoning" -> {
                                         reasoning.complete(itemId, item)
+                                        val now = System.currentTimeMillis()
+                                        updateStreamingAssistant(sessionId, assistantId) {
+                                            if (it.reasoningStartMs != null && it.reasoningEndMs == null) {
+                                                it.copy(reasoningEndMs = now)
+                                            } else it
+                                        }
                                         refreshAssistant(force = true)
                                     }
                                     "agentMessage" -> {
@@ -2025,8 +2039,12 @@ class AgentRunManager @Inject constructor(
                         isError = failure != null, isContextExcluded = failure != null
                     )
                     messagePersistenceUseCase.invalidateHistory(sessionId)
+                    val settledAt = System.currentTimeMillis()
                     updateStreamingAssistant(sessionId, assistantId) {
-                        it.copy(content = content, reasoning = reasoningText, settled = true, persisted = true)
+                        it.copy(
+                            content = content, reasoning = reasoningText, settled = true, persisted = true,
+                            reasoningEndMs = if (it.reasoningStartMs != null && it.reasoningEndMs == null) settledAt else it.reasoningEndMs
+                        )
                     }
                     if (failure != null) {
                         if (end is CodexEvent.TurnFailed && end.interrupted) usageStatus = "cancelled"
