@@ -1,14 +1,14 @@
 # 容器与镜像
 
-AiCode 的 AI 默认在手机上的 Linux 容器里执行命令、读写工作区、打开终端。入口是「设置 → 运行环境 → 容器与镜像」。列表为单选，选中的容器就是 AI 命令执行、文件读写与终端所在的环境；当前容器的名称会显示为主题色。
+AiCodeX 的 AI 默认在手机上的 Linux 容器里执行命令、读写工作区、打开终端。入口是「设置 → 运行环境 → 容器与镜像」。列表为单选，选中的容器就是 AI 命令执行、文件读写与终端所在的环境；当前容器的名称会显示为主题色。
 
 本页讲本地容器，远端执行环境见[远程 SSH 模式](/guide/remote-ssh)。后端分本地容器与远程 SSH 两类，二选一。
 
 ## 第一次使用：内置 Alpine
 
-大多数用户不需要安装镜像。App 自带 Alpine，首次启动时自动加入并选中，shell 路径已自动配置。
+大多数用户不需要安装镜像。App 自带一个精简的 Alpine 空壳，首次启动时自动加入并选中，shell 路径已自动配置。Codex CLI 仍随 APK 内置，不需要通过容器包管理器安装。
 
-本地容器的环境准备在首次进入**终端页面**时触发。首次使用请先进入终端完成初始化，之后 AI 命令执行、Git 管理与本地 MCP 才能正常使用。
+本地容器的环境准备在首次进入**终端页面**时触发。首次使用请先进入终端完成初始化，之后 AI 命令执行、Git 管理与本地 MCP 才能正常使用。空壳只包含 Alpine 基础系统和 apk；基础工具由初始化菜单安装。
 
 1. 进入「设置 → 运行环境 → 容器与镜像」，确认选中的是「内置 Alpine」。
 2. 回到主页进入终端。首次进入会先解压 rootfs，再弹出初始化菜单。
@@ -17,7 +17,7 @@ AiCode 的 AI 默认在手机上的 Linux 容器里执行命令、读写工作�
 
 初始化菜单的四个选项：
 
-- **1. 自动安装依赖（推荐）**：安装 bash、curl、ripgrep、git 等基础工具，以及 Node.js 和 Python 3。
+- **1. 自动安装依赖（推荐）**：从软件源安装 bash、curl、ripgrep、git 等基础工具，以及 Node.js 和 Python 3。
 - **2. 环境安装**：按场景安装 Python、Node.js、Go 等，见下文「安装开发环境」。
 - **3. 手动安装（不再提示）**：跳过安装，以后进终端不再弹菜单；想恢复菜单就重置容器。
 - **4. 退出**：本次不安装，下次进入终端仍会提示。
@@ -53,7 +53,7 @@ aicode
 场景默认安装软件仓库的最新主版本；需要指定版本时选「自定义安装」逐项勾选。
 :::
 
-基础工具（bash、curl、ripgrep、git）在任何场景下都会安装。Kotlin / Android 与 Flutter 属重场景：会从国内镜像下载 JDK、Android SDK（含 build-tools、platform-tools）及 Flutter SDK，耗时长、占空间多，建议在 Debian / Ubuntu 容器里装（内置 Alpine 使用 musl libc，需要额外处理）。ARM64 设备会自动替换为可执行的 aapt2 等原生二进制；ARM64 容器可以直接构建 Flutter debug APK，release 包需要额外补装转译工具，见[在容器中构建 Flutter release APK](/advanced/build-flutter-release)。
+基础工具（bash、curl、ripgrep、git）在选择安装场景后都会从软件源安装；如果选择手动安装或退出，容器仍可进入 `/bin/sh`，但 Git、rg 等开发工具尚未就绪。Kotlin / Android 与 Flutter 属重场景：会从国内镜像下载 JDK、Android SDK（含 build-tools、platform-tools）及 Flutter SDK，耗时长、占空间多，建议在 Debian / Ubuntu 容器里装（内置 Alpine 使用 musl libc，需要额外处理）。ARM64 设备会自动替换为可执行的 aapt2 等原生二进制；ARM64 容器可以直接构建 Flutter debug APK，release 包需要额外补装转译工具，见[在容器中构建 Flutter release APK](/advanced/build-flutter-release)。
 
 装完后新开终端会自动带上 `JAVA_HOME`、`ANDROID_HOME`，具体编译步骤见[在容器中编译 Android 应用](/advanced/build-android-app)与[在容器中编译 Flutter 应用](/advanced/build-flutter-app)。
 
@@ -81,7 +81,7 @@ aicode
 容器运行后，App 会自动识别系统类型，在列表左侧显示对应图标（支持 Alpine、Ubuntu、Debian、CentOS，识别不了则显示默认图标）。
 
 ::: tip App 升级不会替换你正在用的容器
-新版本可能内置了更新的 Alpine，但升级不会动已有 rootfs，你装过的工具与软件源配置都会保留。想换到新版基线，用「重置」。
+新版本可能内置了更新的 Alpine 空壳，但升级不会动已有 rootfs，你装过的工具与软件源配置都会保留。想重新使用空壳基线，用「重置」容器；重置会删除该容器内已安装的工具和环境。
 
 重置只清容器环境；**工作区文件、技能、MCP 等 AI 配置在容器之外，不受影响**。新装的 App 首次初始化时会直接使用内置的最新镜像。
 :::
