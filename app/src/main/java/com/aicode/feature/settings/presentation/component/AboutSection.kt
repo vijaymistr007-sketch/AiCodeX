@@ -69,13 +69,12 @@ internal fun AboutSection(
     onToggleUpdateCheck: (Boolean) -> Unit,
     onSelectChannel: (UpdateChannel) -> Unit,
     onCheckUpdate: () -> Unit,
+    languageTag: String,
+    onOpenDocument: (AppDocument) -> Unit,
     onShowStarPrompt: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showChannelSheet by remember { mutableStateOf(false) }
-    val termsUrl = stringResource(R.string.agreement_terms_url)
-    val privacyUrl = stringResource(R.string.agreement_privacy_url)
-
     // 通过 PackageManager 读取 versionName/versionCode（项目未开启 BuildConfig）
     val appInfo = remember {
         runCatching {
@@ -187,19 +186,19 @@ internal fun AboutSection(
             SettingsRow(
                 icon = FeatherIcons.Book,
                 title = stringResource(R.string.about_license),
-                onClick = { openUrl(context, LICENSE_URL) }
+                onClick = { onOpenDocument(licenseDocument()) }
             )
             SettingsDivider()
             SettingsRow(
                 icon = FeatherIcons.Book,
                 title = stringResource(R.string.agreement_terms),
-                onClick = { openUrl(context, termsUrl) }
+                onClick = { onOpenDocument(termsDocument(languageTag)) }
             )
             SettingsDivider()
             SettingsRow(
                 icon = FeatherIcons.AlertCircle,
                 title = stringResource(R.string.agreement_privacy),
-                onClick = { openUrl(context, privacyUrl) }
+                onClick = { onOpenDocument(privacyDocument(languageTag)) }
             )
         }
     }
@@ -366,6 +365,5 @@ private fun loadAppIconBitmap(context: Context): ImageBitmap? {
     }.getOrNull()
 }
 
-private const val GITHUB_REPO_URL = "https://github.com/jieapi/aicode"
-private const val LICENSE_URL = "https://github.com/jieapi/aicode/blob/main/LICENSE"
+private const val GITHUB_REPO_URL = "https://github.com/vijaymistr007-sketch/AiCodeX"
 private const val ICON_PX_DP = 48

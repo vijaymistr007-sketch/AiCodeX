@@ -5,7 +5,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -14,13 +18,15 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import com.aicode.R
+import com.aicode.feature.settings.presentation.component.AppDocumentDialog
+import com.aicode.feature.settings.presentation.component.privacyDocument
+import com.aicode.feature.settings.presentation.component.termsDocument
 import com.aicode.core.theme.semanticColors
 
 @Composable
 fun AgreementDialog(onAccept: () -> Unit, onDecline: () -> Unit) {
-    val uriHandler = LocalUriHandler.current
-    val termsUrl = stringResource(R.string.agreement_terms_url)
-    val privacyUrl = stringResource(R.string.agreement_privacy_url)
+    var openDocument by remember { mutableStateOf<com.aicode.feature.settings.presentation.component.AppDocument?>(null) }
+    val languageTag = LocalConfiguration.current.locales[0].toLanguageTag()
     val linkStyles = TextLinkStyles(
         style = SpanStyle(
             color = MaterialTheme.semanticColors.info,
@@ -31,7 +37,7 @@ fun AgreementDialog(onAccept: () -> Unit, onDecline: () -> Unit) {
         append(stringResource(R.string.agreement_notice_prefix))
         withLink(
             LinkAnnotation.Clickable("terms", linkStyles) {
-                runCatching { uriHandler.openUri(termsUrl) }
+                openDocument = termsDocument(languageTag)
             }
         ) {
             append(stringResource(R.string.agreement_terms_link))
@@ -39,7 +45,7 @@ fun AgreementDialog(onAccept: () -> Unit, onDecline: () -> Unit) {
         append(stringResource(R.string.agreement_notice_conjunction))
         withLink(
             LinkAnnotation.Clickable("privacy", linkStyles) {
-                runCatching { uriHandler.openUri(privacyUrl) }
+                openDocument = privacyDocument(languageTag)
             }
         ) {
             append(stringResource(R.string.agreement_privacy_link))
@@ -67,4 +73,12 @@ fun AgreementDialog(onAccept: () -> Unit, onDecline: () -> Unit) {
             }
         }
     )
+    openDocument?.let { document ->
+        AppDocumentDialog(
+            document = document,
+            languageTag = languageTag,
+            onNavigate = { openDocument = it },
+            onDismiss = { openDocument = null }
+        )
+    }
 }

@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-internal class CodexDynamicTools(pluginTools: List<JsonObject>) {
+internal class CodexDynamicTools(pluginTools: List<JsonObject>, private val rootEnabled: Boolean = false) {
     private val mcp = LinkedHashMap<String, McpDescriptor>()
     @Volatile var mcpLoaded = false
         private set
@@ -23,7 +23,11 @@ internal class CodexDynamicTools(pluginTools: List<JsonObject>) {
         }
     }
     val browserSpecs get() = JsonArray(listOf(CodexBrowserTool.spec))
-    val specs get() = JsonArray(listOf(CodexBrowserTool.spec) + plugins.values + mcp.values.map { it.spec })
+    val specs get() = JsonArray(
+        listOf(CodexBrowserTool.spec) +
+            (if (rootEnabled) listOf(CodexRootTool.spec) else emptyList()) +
+            plugins.values + mcp.values.map { it.spec }
+    )
 
     fun clearMcp() {
         mcp.clear()
@@ -62,6 +66,7 @@ internal class CodexDynamicTools(pluginTools: List<JsonObject>) {
     fun parse(requestId: String, params: JsonObject): CodexEvent? {
         val name = params.string("tool") ?: return null
         if (name == "browser") return CodexBrowserTool.parse(requestId, params)
+        if (name == CodexRootTool.NAME) return if (rootEnabled) CodexRootTool.parse(requestId, params) else null
         val threadId = params.string("threadId")?.takeIf { it.isNotBlank() } ?: return null
         val arguments = params["arguments"] as? JsonObject ?: return null
         val turnId = params.string("turnId")

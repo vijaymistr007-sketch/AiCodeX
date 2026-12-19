@@ -1,22 +1,22 @@
 ---
 title: Privacy Policy
-description: Privacy Policy for AiCode, an Android AI coding tool. Learn how local data, third-party services, network requests, logs, and backups are handled.
+description: Privacy Policy for AiCodeX, an Android AI coding tool. Learn how local data, third-party services, network requests, logs, and backups are handled.
 ---
 
-# AiCode Privacy Policy
+# AiCodeX Privacy Policy
 
-**Last updated: October 23, 2026**
+**Last updated: December 19, 2026**
 
-AiCode ("the App") is an open-source AI coding tool for Android, licensed under GPL-3.0. This policy explains how the App handles your information.
+AiCodeX ("the App") is an Android AI coding tool modified and distributed from the GPL-3.0-licensed open-source AiCode project. This policy explains how the App handles your information.
 
-**The developer does not use a developer-operated application backend to collect or centrally store your chats, workspace files, or credentials, and does not sell this data.** The App primarily stores settings and sessions on your device, but this does not mean all data is processed only locally: AI, web search, remote server, and remote backup features send relevant content to the respective services. The App also makes network requests for updates and public configuration data.
+**AiCodeX does not use a dedicated application backend to collect or centrally store your chats, workspace files, or credentials, and does not sell this data.** The App primarily stores settings and sessions on your device, but this does not mean all data is processed only locally: AI, web search, remote server, and remote backup features send relevant content to the respective services. The App also makes network requests for updates and public configuration data.
 
 ## 1. Accounts and Information Collection
 
-- The App **has no AiCode account system** and does not require an AiCode account. Third-party integrations such as GitHub may require sign-in or authorization with those services and store authorization credentials on your device.
+- The App **has no AiCodeX account system** and does not require an App account. Codex CLI and third-party integrations such as GitHub may require sign-in or authorization with those services and store authorization credentials on your device.
 - The App ships with **no analytics, tracking, advertising, or crash-reporting SDKs**. It does not automatically upload your activity records, chat content, or logs for usage analytics or advertising.
 - The App records runtime and crash diagnostics locally, as described in Section 2. Local recording does not mean automatic uploading.
-- The developer does not remotely read your device data through the App. If you submit an issue, copy crash information, or share logs, that content is provided to your chosen recipient. Review it and remove sensitive information first.
+- The App has no feature for remotely reading data from your device. If you submit an issue, copy crash information, or share logs, that content is provided to your chosen recipient. Review it and remove sensitive information first.
 
 ## 2. Storage Locations and Logs
 
@@ -29,7 +29,7 @@ The App handles the following types of data:
 
 Settings and sessions are primarily kept in the App's private storage; logs may be stored in its app-specific external storage directory. Default local workspaces reside in private storage, but **external workspaces** remain in the device directories you select, and **remote workspaces** reside on the target server. Exports and backups are saved to your chosen locations, which are not necessarily private to the App.
 
-**Logs may contain sensitive content.** AI request and response logs record request URLs, conversation context, code, tool results, model replies, and errors. The App redacts some media content, but **does not guarantee detection or removal of passwords, tokens, or personal information in text, URLs, or tool output**. Crash diagnostics may also include device model, operating system version, memory information, and stack traces; these are not automatically reported.
+**Logs may contain sensitive content.** App runtime logs record application events and errors. AI request logs record the turn input sent to Codex CLI, the reply/reasoning retained by the App, and errors only when the log level is DEBUG or VERBOSE; they do not record the provider's raw HTTP authorization header. Media Base64 and long Base64 strings are redacted, but **passwords, tokens, or personal information in ordinary text, URLs, or tool output may not be detected**. If you include a secret in a prompt or tool result, it may still appear. Crash diagnostics may also include device model, operating system version, memory information, stack traces, and raw native tombstone content; these are stored locally and are not automatically reported. Review and redact content before sharing.
 
 Runtime and AI logs have size limits and old-file cleanup mechanisms. When logging is initialized, relevant log files not updated for more than seven days are cleaned up. This is not a promise that all data is deleted after seven days: active logs, sessions, exported copies, and backups have separate lifecycles. Deleting a chat does not also delete previously generated logs or backups.
 
@@ -56,7 +56,7 @@ Third parties' retention, use, deletion, and possible cross-border processing of
 
 ## 4. Permissions
 
-The App uses network, storage, notification, foreground service, wake lock, and other permissions as needed for its features. It may request special access to install unknown apps or ignore battery optimizations. Shizuku requires additional authorization from you and can then be used to execute system commands.
+The App uses network, storage, notification, foreground service, wake lock, and other permissions as needed for its features. It may request special access to install unknown apps or ignore battery optimizations. Shizuku requires additional authorization. If your device is rooted, you can explicitly enable Android Root in Settings → Tool Permissions; the App asks the system `su` manager for authorization. Each Android Root command still requires a separate in-app confirmation and may directly access host paths permitted by the system. Root inside the Linux container is not Android Root.
 
 Some permissions, such as network access, are granted by the system at installation and do not prompt for each use. Features requiring runtime permissions or special access request them through the system's authorization mechanisms. You may deny or revoke those authorizations, but dependent features will be affected.
 
@@ -73,7 +73,7 @@ Some permissions, such as network access, are granted by the system at installat
 - **Uninstalling the App or clearing its data removes private app data, but does not delete every related copy.** External workspace files, exports, downloads, and backups saved elsewhere may remain and require separate removal.
 - Removing an external workspace generally removes its association with the App without deleting its files. Remote workspaces and remote backups are not automatically deleted when you uninstall the App. Remove them using the relevant features before uninstalling, or directly through the target service.
 - Data already sent to AI, search, MCP, or other third-party services is not automatically erased there when you delete local data. Follow those services' procedures. Logs and files you have published or shared may also have other copies.
-- The developer does not centrally retain copies of these sessions and workspaces and cannot delete data on your device or third-party services for you. If you have voluntarily submitted material to the developer, you may use the contact methods below to ask about handling it.
+- AiCodeX does not centrally retain copies of these sessions and workspaces and cannot delete data on your device or third-party services for you. If you have voluntarily submitted material to the project, use the public contact channel below to ask about handling it.
 
 ## 7. Children's Privacy
 
@@ -81,17 +81,15 @@ The App is intended for users capable of software development and is not directe
 
 ## 8. Open Source and Auditable
 
-The App's source code is publicly available on [GitHub](https://github.com/jieapi/aicode) under GPL-3.0, so you can review the code to verify its data handling.
+AiCodeX source code is published in the [project repository](https://github.com/vijaymistr007-sketch/AiCodeX), and the upstream AiCode project is in the [upstream repository](https://github.com/jieapi/aicode). The App is licensed under GPL-3.0, so you can review the code to verify its data handling.
 
 ## 9. Changes to This Policy
 
-We may update this policy from time to time. Material changes will be described on this page and in the project repository, and take effect from the "Last updated" date shown above.
+This policy may be updated to reflect feature changes or legal requirements. Material changes will be described on this page and in the project repository, and take effect from the "Last updated" date shown above.
 
 ## 10. Contact Us
 
 If you have questions about this Privacy Policy, contact us through the following channels. GitHub Issues is public: do not submit API keys, passwords, or logs containing sensitive information.
 
-- Developer: jieapi (individual developer)
-- Contact email: xiaojieapi@qq.com
-- GitHub Issues: <https://github.com/jieapi/aicode/issues>
-- Project home: <https://github.com/jieapi/aicode>
+- Project repository and public contact channel: <https://github.com/vijaymistr007-sketch/AiCodeX/issues>
+- Upstream AiCode project: <https://github.com/jieapi/aicode>

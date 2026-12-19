@@ -78,7 +78,9 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 @Composable
 fun RemoteServerScreen(
     viewModel: RemoteServerViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit = {}
+    onNavigateBack: () -> Unit = {},
+    onLoginRemoteConnection: (String, (Boolean, String) -> Unit) -> Unit = { _, result -> result(false, "") },
+    onOpenRemoteTerminal: () -> Unit = {}
 ) {
     val coroutineScope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -109,6 +111,36 @@ fun RemoteServerScreen(
     var mountToEdit by remember { mutableStateOf<RemoteMount?>(null) }
     var pendingDeleteConnection by remember { mutableStateOf<RemoteConnection?>(null) }
     var pendingDeleteMount by remember { mutableStateOf<RemoteMount?>(null) }
+    var pendingLoginConfirmation by remember { mutableStateOf<RemoteConnection?>(null) }
+    var pendingLoginHostKey by remember { mutableStateOf<RemoteConnection?>(null) }
+    var remoteLoginError by remember { mutableStateOf<String?>(null) }
+    var remoteLoginTesting by remember { mutableStateOf(false) }
+
+    fun switchToRemote(connection: RemoteConnection) {
+        remoteLoginTesting = true
+        onLoginRemoteConnection(connection.id) { success, message ->
+            remoteLoginTesting = false
+            if (success) onOpenRemoteTerminal() else remoteLoginError = message
+        }
+    }
+
+    fun testAndSwitch(connection: RemoteConnection) {
+        remoteLoginError = null
+        remoteLoginTesting = true
+        viewModel.testSavedSshConnection(connection) { success, message ->
+            when {
+                success -> switchToRemote(connection)
+                message == RemoteServerViewModel.HOST_KEY_CONFIRM_REQUIRED -> {
+                    remoteLoginTesting = false
+                    pendingLoginHostKey = connection
+                }
+                else -> {
+                    remoteLoginTesting = false
+                    remoteLoginError = message
+                }
+            }
+        }
+    }
 
     val syncUseGitIgnore by viewModel.syncUseGitIgnore.collectAsStateWithLifecycle()
     val maxSyncBatchSize by viewModel.maxSyncBatchSize.collectAsStateWithLifecycle()
@@ -217,6 +249,7 @@ fun RemoteServerScreen(
                                                 showAddConnectionDialog = true
                                             },
                                             onDelete = { pendingDeleteConnection = it },
+                                            onRemoteLogin = { pendingLoginConfirmation = it },
                                             dragModifier = Modifier.longPressDraggableHandle(
                                                 onDragStarted = {
                                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
@@ -340,6 +373,68 @@ fun RemoteServerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteConnection = null }) { Text(stringResource(R.string.common_cancel)) }
+            }
+        )
+    }
+
+    pendingLoginConfirmation?.let { connection ->
+        AlertDialog(
+            onDismissRequest = { pendingLoginConfirmation = null },
+            title = { Text(stringResource(R.string.remote_login_confirm_title)) },
+            text = { Text(stringResource(R.string.remote_login_confirm_message, connection.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingLoginConfirmation = null
+                    testAndSwitch(connection)
+                }) { Text(stringResource(R.string.remote_login_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingLoginConfirmation = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
+    }
+
+    remoteLoginError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { remoteLoginError = null },
+            title = { Text(stringResource(R.string.remote_login_error_title)) },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { remoteLoginError = null }) {
+                    Text(stringResource(R.string.common_done))
+                }
+            }
+        )
+    }
+
+    if (remoteLoginTesting) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.remote_login_testing)) },
+            text = { CircularProgressIndicator() },
+            confirmButton = {}
+        )
+    }
+
+    pendingLoginHostKey?.let { connection ->
+        val pending = uiState.pendingHostKey
+        if (pending != null) SshHostKeyConfirmDialog(
+            host = pending.host,
+            port = pending.port,
+            keyType = pending.keyType,
+            fingerprint = pending.fingerprint,
+            changed = pending.changed,
+            onConfirm = {
+                viewModel.confirmHostKey()
+                pendingLoginHostKey = null
+                testAndSwitch(connection)
+            },
+            onReject = {
+                viewModel.rejectHostKey()
+                pendingLoginHostKey = null
+                remoteLoginTesting = false
             }
         )
     }

@@ -767,8 +767,6 @@
     <string name="agreement_notice_suffix">，了解使用规则与数据处理方式。\n\n点击“同意并继续”表示你已阅读并同意上述两份文件。</string>
     <string name="agreement_accept">同意并继续</string>
     <string name="agreement_decline">不同意</string>
-    <string name="agreement_terms_url">https://aicode.murk.top/terms</string>
-    <string name="agreement_privacy_url">https://aicode.murk.top/privacy</string>
 
     <!-- Ask User Question -->
     <string name="ask_confirm_title">AI 需要你的确认</string>
@@ -1845,7 +1843,7 @@
     <string name="mcp_add_env_var">添加环境变量</string>
 
     <!-- Permissions Settings -->
-    <string name="perm_rules_short">对话中选「始终允许」会按命令或路径生成记忆规则</string>
+    <string name="perm_rules_short">项目与全局规则会匹配 Codex 命令和文件审批；禁止规则优先于允许规则</string>
     <string name="perm_current_project">当前项目：%1$s</string>
     <string name="perm_current_project_none">当前项目（未选择）</string>
     <string name="perm_no_project_rules">本项目暂无规则</string>
@@ -1854,13 +1852,6 @@
     <string name="perm_entire_tool">整个工具</string>
     <string name="perm_deny">禁止</string>
     <string name="perm_promote_to_global">提升为全局</string>
-    <string name="perm_safety_group">安全防护</string>
-    <string name="perm_disable_safety_interception">禁用安全拦截</string>
-    <string name="perm_disable_safety_interception_desc">开启后 AUTO 模式下不再拦截灾难性删除，Shizuku 也不再逐次确认</string>
-    <string name="perm_safety_confirm_title">确认禁用安全拦截？</string>
-    <string name="perm_safety_confirm_message">禁用后，AUTO 模式下连灾难性删除也不再拦截，Shizuku 工具也不再逐次确认。请谨慎操作。</string>
-    <string name="perm_safety_confirm_action">确认（%1$d）</string>
-    <string name="perm_safety_confirm_action_ready">确认</string>
 
     <!-- Provider Editor -->
     <string name="provider_section_basic">基本信息</string>
@@ -2913,4 +2904,62 @@
     <string name="codex_login_credits">额度余额</string>
     <string name="codex_login_credits_remaining">剩余 %1$s</string>
     <string name="codex_login_unlimited">不限</string>
+    <string name="chat_auto_approve_enabled">自动审批已开启</string>
+    <string name="chat_auto_approve_disabled">自动审批已关闭</string>
+    <string name="chat_model_picker_accessibility">打开模型选择，当前模型：%1$s</string>
+    <string name="cmp_settings">模型设置</string>
+    <string name="workbench_running_tasks">运行任务</string>
+    <string name="workbench_child_sessions">子代理会话</string>
+    <string name="workbench_running">运行中</string>
+    <string name="workbench_child_agent">子代理</string>
+    <string name="workbench_failed">出错</string>
+    <string name="workbench_idle">未运行</string>
+    <string name="workbench_current_context">当前会话上下文</string>
+    <string name="workbench_no_session">未选择会话</string>
+    <string name="workbench_usage_empty">暂无用量数据</string>
+    <string name="workbench_usage_show">查看用量</string>
+    <string name="workbench_usage_collapse">收起用量</string>
+    <string name="workbench_usage_context_details">上下文使用</string>
+    <string name="workbench_usage_context_estimated">约 %1$s tokens</string>
+    <string name="workbench_usage_context_value">%1$s tokens</string>
+    <string name="workbench_usage_input_total">累计输入：%1$d tokens</string>
+    <string name="workbench_usage_output_total">累计输出：%1$d tokens</string>
+    <string name="workbench_usage_last_input">上次输入：%1$d tokens</string>
+    <string name="workbench_empty_sessions">暂无%1$s</string>
+    <string name="workbench_session_title">%1$s · %2$s</string>
+    <string name="workbench_untitled_session">未命名会话</string>
+    <string name="workbench_collapse">收起</string>
+    <string name="workbench_expand_all">展开全部</string>
+    <string name="perm_execution_group">执行授权</string>
+    <string name="root_access_title">Android Root 执行</string>
+    <string name="root_access_checking">正在读取授权状态</string>
+    <string name="root_access_disabled">未启用</string>
+    <string name="root_access_requesting">请在系统 Root 管理器中确认授权</string>
+    <string name="root_access_granted">已授权；Root 命令仍逐次由你确认</string>
+    <string name="root_access_denied">Root 授权被拒绝或执行失败</string>
+    <string name="root_access_unavailable">未检测到可用的 su / Root 管理器</string>
+    <string name="root_command_approval_title">允许以 Android Root 执行命令？</string>
+    <string name="root_command_approval_detail">将以 Android Root 身份执行：\n%1$s</string>
+    <string name="root_command_unexecuted">Root 命令未执行</string>
+    <string name="root_command_exit_code">退出码：%1$d</string>
+    <string name="root_command_timed_out">命令超时</string>
+    <string name="root_command_access_disabled">Android Root 当前未启用</string>
+    <string name="root_command_denied">用户拒绝或 Root 授权不可用</string>
+    <string name="root_command_execution_failed">Root 命令执行失败</string>
+    <string name="root_command_wrong_turn">Root 工具调用已失效</string>
+    <string name="root_command_plan_denied">PLAN 计划模式不允许执行 Android Root 命令</string>
+    <string name="chat_status_running_root_command">正在以 Android Root 执行命令</string>
+    <string name="root_session_instruction_enabled">Android Root 已由用户授权。仅当需要访问手机原始路径（如 /storage/emulated/0）或 Android 主机资源时才使用 android_root 工具；每次调用都必须等待用户单独确认。Android Root 与 Linux 容器中的 root 不同。</string>
+    <string name="root_session_instruction_disabled">Android Root 当前未启用。不要假定 Linux 容器中的 root 可访问 Android 主机路径。</string>
+    <string name="log_ai_sensitive_content_hint">AI 请求日志可能包含提示词、代码、工具结果和模型回复，仅在 DEBUG/VERBOSE 下记录。媒体 Base64 会脱敏，但普通文本中的密钥、密码和个人信息不保证被识别；分享前请检查内容。</string>
+    <string name="document_load_failed">无法读取内置文档：%1$s</string>
+    <string name="remote_login_action">登录 SSH</string>
+    <string name="remote_login_confirm_title">登录远程服务器？</string>
+    <string name="remote_login_confirm_message">将切换到「%1$s」并打开终端。切换运行环境会停止当前 AI 任务并关闭终端标签。</string>
+    <string name="remote_login_profile_name">远程 SSH · %1$s</string>
+    <string name="remote_login_testing">正在测试 SSH 连接…</string>
+    <string name="remote_login_failed">无法登录 SSH 服务器：%1$s</string>
+    <string name="remote_login_error_title">SSH 登录失败</string>
+    <string name="remote_login_timeout">等待 SSH 连接超时，请稍后重试</string>
+    <string name="remote_login_requires_sftp">此入口需要 SFTP/SSH 连接</string>
 </resources>

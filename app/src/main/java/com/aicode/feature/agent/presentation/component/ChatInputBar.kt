@@ -37,7 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -186,6 +186,7 @@ internal fun ChatInputBar(
     onCompact: (() -> Unit)? = null,
     autoApprove: Boolean,
     onAutoApproveChange: (Boolean) -> Unit,
+    onOpenModelSettings: () -> Unit = {},
     todoItems: List<TodoItem> = emptyList(),
     sessionId: String,
     modelSwitchEnabled: Boolean,
@@ -198,6 +199,9 @@ internal fun ChatInputBar(
 ) {
     val hasContent = value.isNotBlank() || pendingAttachments.isNotEmpty()
     val canSend = hasContent
+    val autoApproveDescription = stringResource(
+        if (autoApprove) R.string.chat_auto_approve_enabled else R.string.chat_auto_approve_disabled
+    )
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showFullScreenInput by remember(sessionId) { mutableStateOf(false) }
     var showTokenUsage by remember(sessionId) { mutableStateOf(false) }
@@ -373,28 +377,40 @@ internal fun ChatInputBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     UploadIconButton(
-                        enabled = !isBusy,
+                        enabled = true,
                         icon = FeatherIcons.Plus,
                         iconKey = "chat.add",
                         contentDescription = stringResource(R.string.chat_add_attachment),
                         onClick = { showAttachmentSheet = true }
                     )
-                    FilterChip(
-                        selected = autoApprove,
-                        onClick = { onAutoApproveChange(!autoApprove) },
-                        label = { Text(stringResource(R.string.settings_agent_engine_auto_approve), maxLines = 1) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = FeatherIcons.Shield,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                    IconToggleButton(
+                        checked = autoApprove,
+                        onCheckedChange = onAutoApproveChange,
+                        modifier = Modifier
+                            .padding(start = Spacing.xs)
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (autoApprove) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
                             )
-                        },
-                        modifier = Modifier.padding(start = Spacing.xs)
-                    )
+                            .semantics { contentDescription = autoApproveDescription }
+                    ) {
+                        Icon(
+                            imageVector = FeatherIcons.Shield,
+                            contentDescription = null,
+                            tint = if (autoApprove) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     Box(Modifier.weight(1f).padding(horizontal = Spacing.xs)) {
                         if (sessionId.isNotBlank()) key(sessionId) {
-                            ChatModelSwitch(sessionId, enabled = modelSwitchEnabled && !isBusy)
+                            ChatModelSwitch(
+                                sessionId,
+                                enabled = modelSwitchEnabled,
+                                onOpenSettings = onOpenModelSettings
+                            )
                         }
                     }
                     if (tokenUsage != null) {
@@ -423,8 +439,8 @@ internal fun ChatInputBar(
 
     if (showAttachmentSheet) {
         AttachmentSheet(
-            canUploadFiles = canUploadFiles && !isBusy,
-            canUploadImages = canUploadImages && !isBusy,
+            canUploadFiles = canUploadFiles,
+            canUploadImages = canUploadImages,
             onUploadFile = {
                 showAttachmentSheet = false
                 onUploadFile()

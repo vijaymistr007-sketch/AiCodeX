@@ -193,6 +193,7 @@ sealed interface CodexEvent {
     data class Notice(val message: String) : CodexEvent
 
     data class BrowserCall(val threadId: String, val requestId: String, val arguments: JsonObject, val turnId: String? = null) : CodexEvent
+    data class RootCall(val threadId: String, val requestId: String, val command: String, val turnId: String? = null) : CodexEvent
 
     data class PluginCall(
         val threadId: String, val requestId: String, val name: String, val arguments: JsonObject, val turnId: String? = null

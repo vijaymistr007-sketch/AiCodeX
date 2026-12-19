@@ -35,7 +35,8 @@ internal fun SettingsMenuResults(
     for (section in SettingsSection.entries) {
         when (section) {
             SettingsSection.Menu, SettingsSection.PluginDetail, SettingsSection.PluginStoreDetail,
-            SettingsSection.PluginDevDetail, SettingsSection.PluginPage, SettingsSection.SessionDetail -> continue
+            SettingsSection.PluginDevDetail, SettingsSection.PluginPage, SettingsSection.SessionDetail,
+            SettingsSection.Document -> continue
             else -> add(stringResource(section.titleRes), if (section == SettingsSection.AgentEngine) engineTerms else "") { open(section) }
         }
     }

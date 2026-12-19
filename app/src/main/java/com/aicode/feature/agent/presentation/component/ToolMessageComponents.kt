@@ -93,6 +93,7 @@ import compose.icons.feathericons.Image
 import compose.icons.feathericons.MessageSquare
 import compose.icons.feathericons.Search
 import compose.icons.feathericons.Server
+import compose.icons.feathericons.Shield
 import compose.icons.feathericons.Sliders
 import compose.icons.feathericons.Smartphone
 import compose.icons.feathericons.Target
@@ -659,6 +660,7 @@ private fun toolIcon(toolName: String?): ImageVector = when (toolName?.lowercase
     "bash", "terminal", "codex.exec" -> FeatherIcons.Terminal
     "codex.filechange" -> FeatherIcons.Edit3
     "shizuku" -> FeatherIcons.Smartphone
+    "android_root" -> FeatherIcons.Shield
     "askuserquestion" -> FeatherIcons.HelpCircle
     "todo" -> FeatherIcons.Check
     "task" -> FeatherIcons.Cpu
@@ -709,6 +711,7 @@ internal fun toolRunningLabelRes(toolName: String?, toolArgs: String? = null): I
             R.string.chat_status_using_terminal
         }
         "shizuku" -> R.string.chat_status_running_system_command
+        "android_root" -> R.string.chat_status_running_root_command
         // 子代理
         "task" -> when (action) {
             "send" -> R.string.chat_status_messaging_subagent

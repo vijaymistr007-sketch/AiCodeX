@@ -48,6 +48,10 @@ class RemoteServerViewModel @Inject constructor(
     val ftpServerManager: FtpServerManager
 ) : ViewModel() {
 
+    companion object {
+        const val HOST_KEY_CONFIRM_REQUIRED = "__HOST_KEY_CONFIRM_REQUIRED__"
+    }
+
     private val loginKeyMutex = Mutex()
 
     private val _uiState = MutableStateFlow(
@@ -399,6 +403,27 @@ class RemoteServerViewModel @Inject constructor(
         }
     }
 
+    fun testSavedSshConnection(connection: RemoteConnection, onResult: (Boolean, String) -> Unit) {
+        if (connection.protocol != RemoteProtocol.SFTP) {
+            onResult(false, context.getString(R.string.remote_login_requires_sftp))
+            return
+        }
+        val auth = if (connection.authType.equals("key", ignoreCase = true)) {
+            val passphrase = loginKeyStore.entries().firstOrNull { it.path == connection.authData }?.passphrase
+            RemoteAuth.PrivateKey(connection.authData, passphrase)
+        } else {
+            RemoteAuth.Password(connection.password)
+        }
+        testConnection(
+            host = connection.host,
+            port = connection.port.toString(),
+            username = connection.username,
+            auth = auth,
+            protocol = connection.protocol,
+            onResult = onResult
+        )
+    }
+
     fun testConnection(
         host: String,
         port: String,
@@ -424,6 +449,7 @@ class RemoteServerViewModel @Inject constructor(
                         fingerprint = e.fingerprint, changed = e.changed
                     )
                 )
+                onResult(false, HOST_KEY_CONFIRM_REQUIRED)
             }
         }
     }

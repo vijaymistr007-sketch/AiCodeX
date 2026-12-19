@@ -16,16 +16,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aicode.R
 import com.aicode.feature.agent.domain.model.ChatSession
 import com.aicode.feature.agent.presentation.AIAgentViewModel
 import com.aicode.feature.agent.presentation.AgentUIState
 
 @Composable
-internal fun WorkbenchActivity(workspacePath: String, onUsage: () -> Unit) {
+internal fun WorkbenchActivity(workspacePath: String) {
     val vm: AIAgentViewModel = hiltViewModel()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val children by vm.subSessionsByParent.collectAsStateWithLifecycle()
@@ -43,29 +45,31 @@ internal fun WorkbenchActivity(workspacePath: String, onUsage: () -> Unit) {
     val session = current?.takeIf { it.workspacePath == workspacePath }
     val usage = session?.let { usages[it.id] }
     val budget = usage?.inputBudget?.takeIf { it > 0 }
+    var showUsageDetails by remember(session?.id) { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ActivitySessions("运行任务", active, workspacePath) { if (it.parentId != null) "子代理" else "运行中" }
-        ActivitySessions("子代理会话", agents, workspacePath) {
+        ActivitySessions(stringResource(R.string.workbench_running_tasks), active, workspacePath) {
+            stringResource(if (it.parentId != null) R.string.workbench_child_agent else R.string.workbench_running)
+        }
+        ActivitySessions(stringResource(R.string.workbench_child_sessions), agents, workspacePath) {
             when {
-                running(it) -> "运行中"
-                states[it.id] is AgentUIState.Error -> "出错"
-                else -> "未运行"
+                running(it) -> stringResource(R.string.workbench_running)
+                states[it.id] is AgentUIState.Error -> stringResource(R.string.workbench_failed)
+                else -> stringResource(R.string.workbench_idle)
             }
         }
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("当前会话上下文", style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.workbench_current_context), style = MaterialTheme.typography.titleSmall)
                 val detail = when {
-                    usage != null -> buildString {
-                        if (usage.estimated) append("约 ")
-                        append(usage.inputTokens)
-                        if (budget != null) append(" / $budget")
-                        append(" tokens")
-                    }
-                    session == null -> "未选择会话"
-                    session.lastInputTokens > 0 -> "上次输入 ${session.lastInputTokens} tokens"
-                    else -> "暂无用量数据"
+                    usage != null -> stringResource(
+                        if (usage.estimated) R.string.workbench_usage_context_estimated
+                        else R.string.workbench_usage_context_value,
+                        if (budget != null) "${usage.inputTokens} / $budget" else usage.inputTokens.toString()
+                    )
+                    session == null -> stringResource(R.string.workbench_no_session)
+                    session.lastInputTokens > 0 -> stringResource(R.string.workbench_usage_last_input, session.lastInputTokens)
+                    else -> stringResource(R.string.workbench_usage_empty)
                 }
                 Text(detail, style = MaterialTheme.typography.bodySmall)
                 if (usage != null && budget != null) {
@@ -74,7 +78,33 @@ internal fun WorkbenchActivity(workspacePath: String, onUsage: () -> Unit) {
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                TextButton(onClick = onUsage) { Text("查看用量") }
+                TextButton(onClick = { showUsageDetails = !showUsageDetails }) {
+                    Text(stringResource(if (showUsageDetails) R.string.workbench_usage_collapse else R.string.workbench_usage_show))
+                }
+                if (showUsageDetails) {
+                    Text(stringResource(R.string.workbench_usage_context_details), style = MaterialTheme.typography.labelMedium)
+                    if (usage != null) {
+                        val contextValue = if (budget != null) "${usage.inputTokens} / $budget" else usage.inputTokens.toString()
+                        Text(
+                            stringResource(
+                                if (usage.estimated) R.string.workbench_usage_context_estimated
+                                else R.string.workbench_usage_context_value,
+                                contextValue
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (session != null) {
+                        Text(stringResource(R.string.workbench_usage_input_total, session.totalInputTokens),
+                            style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.workbench_usage_output_total, session.totalOutputTokens),
+                            style = MaterialTheme.typography.bodySmall)
+                        if (session.lastInputTokens > 0) {
+                            Text(stringResource(R.string.workbench_usage_last_input, session.lastInputTokens),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
             }
         }
     }
@@ -85,25 +115,29 @@ private fun ActivitySessions(
     title: String,
     sessions: List<ChatSession>,
     workspacePath: String,
-    status: (ChatSession) -> String
+    status: @Composable (ChatSession) -> String
 ) {
     var expanded by remember(workspacePath) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("$title · ${sessions.size}", style = MaterialTheme.typography.titleSmall)
             if (sessions.isEmpty()) {
-                Text("暂无$title", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.workbench_empty_sessions, title), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             (if (expanded) sessions else sessions.take(3)).forEach { session ->
                 Text(
-                    "${status(session)} · ${session.title.ifBlank { "未命名会话" }}",
+                    stringResource(R.string.workbench_session_title, status(session),
+                        session.title.ifBlank { stringResource(R.string.workbench_untitled_session) }),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             if (sessions.size > 3) {
-                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起" else "展开全部") }
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(stringResource(if (expanded) R.string.workbench_collapse else R.string.workbench_expand_all))
+                }
             }
         }
     }

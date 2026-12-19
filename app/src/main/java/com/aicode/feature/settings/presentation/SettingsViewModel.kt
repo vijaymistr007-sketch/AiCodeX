@@ -47,6 +47,8 @@ import com.aicode.feature.settings.data.repository.ExecutionModeHolder
 import com.aicode.feature.settings.data.repository.ExecutionModeRepository
 import com.aicode.feature.settings.data.repository.GeneralSettingsRepository
 import com.aicode.feature.settings.data.repository.DEFAULT_SFTP_CHANNEL_LIMIT
+import com.aicode.feature.settings.data.repository.DEFAULT_REMOTE_WORKSPACE_ROOT
+import com.aicode.feature.settings.data.repository.normalizeRemoteWorkspacePath
 import com.aicode.feature.settings.data.repository.DEFAULT_SUBAGENT_MAX_RUNNING
 import com.aicode.feature.settings.data.repository.AgentSoundSettingsRepository
 import com.aicode.feature.settings.data.repository.KeepaliveSettingsRepository
@@ -61,10 +63,11 @@ import com.aicode.feature.settings.data.repository.StartupSessionMode
 import com.aicode.feature.settings.data.repository.ThemeSettingsRepository
 import com.aicode.feature.settings.data.repository.AppearanceConfiguration
 import com.aicode.feature.settings.data.repository.ThemePackRepository
-import com.aicode.feature.settings.data.repository.ToolSafetySettingsRepository
 import com.aicode.feature.settings.data.repository.BackgroundSettingsRepository
 import com.aicode.feature.workspace.domain.RemoteAgentConfigIdentityChangedException
 import com.aicode.feature.workspace.domain.model.RemoteConnection
+import com.aicode.feature.workspace.domain.model.RemoteProtocol
+import com.aicode.feature.workspace.domain.remote.RemoteAuth
 import com.aicode.feature.workspace.domain.repository.RemoteRepository
 import com.aicode.feature.settings.domain.model.ProxyType
 import com.aicode.R
@@ -80,6 +83,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -92,6 +96,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import javax.inject.Inject
@@ -174,7 +179,6 @@ class SettingsViewModel @Inject constructor(
     private val generalSettingsRepository: GeneralSettingsRepository,
     private val languageSettingsRepository: LanguageSettingsRepository,
     private val permissionRulesRepository: PermissionRulesRepository,
-    private val toolSafetySettingsRepository: ToolSafetySettingsRepository,
     private val containerSettingsRepository: ContainerSettingsRepository,
     private val containerImageCatalog: ContainerImageCatalog,
     private val containerImageDownloader: ContainerImageDownloader,
@@ -395,9 +399,6 @@ class SettingsViewModel @Inject constructor(
 
     val currentProjectName: StateFlow<String?> = permissionRulesRepository.currentProjectNameFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    private val _disableSafetyInterception = MutableStateFlow(false)
-    val disableSafetyInterception: StateFlow<Boolean> = _disableSafetyInterception.asStateFlow()
 
     private val _activeProfileId = MutableStateFlow(ContainerProfile.BUILTIN_ID)
     val activeProfileId: StateFlow<String> = _activeProfileId.asStateFlow()
@@ -755,12 +756,6 @@ class SettingsViewModel @Inject constructor(
             launch {
                 permissionRulesRepository.currentProjectRulesFlow.collectLatest {
                     _projectRules.value = it
-                }
-            }
-
-            launch {
-                toolSafetySettingsRepository.disableSafetyInterceptionFlow.collectLatest {
-                    _disableSafetyInterception.value = it
                 }
             }
 
@@ -1219,6 +1214,73 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun openRemoteConnection(connection: RemoteConnection, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            if (connection.protocol != RemoteProtocol.SFTP) {
+                onResult(false, context.getString(R.string.remote_login_requires_sftp))
+                return@launch
+            }
+            val profiles = containerSettingsRepository.customProfilesFlow.first()
+            _customProfiles.value = profiles
+            val existingProfile = profiles.firstOrNull { existing ->
+                val ssh = existing.rootfsSource as? RootfsSource.RemoteSsh
+                existing.mode == ExecutionMode.REMOTE_SSH && ssh?.connectionId == connection.id
+            }
+            val profile = existingProfile ?: ContainerProfile(
+                id = "remote-${java.util.UUID.randomUUID()}",
+                name = context.getString(R.string.remote_login_profile_name, connection.name),
+                rootfsSource = RootfsSource.RemoteSsh(connection.id, DEFAULT_REMOTE_WORKSPACE_ROOT),
+                shellPath = null,
+                isBuiltin = false,
+                mode = ExecutionMode.REMOTE_SSH,
+                createdAt = System.currentTimeMillis()
+            ).also { containerSettingsRepository.upsertCustomProfile(it) }
+
+            val remotePath = normalizeRemoteWorkspacePath(
+                (profile.rootfsSource as RootfsSource.RemoteSsh).remoteWorkspacePath,
+                connection.username
+            )
+            fun authMatches(config: com.aicode.feature.agent.domain.container.RemoteConnectionConfig?): Boolean = when {
+                config == null || config.host != connection.host || config.port != connection.port ||
+                    config.username != connection.username || config.remoteWorkspacePath != remotePath -> false
+                connection.authType.equals("key", ignoreCase = true) ->
+                    (config.auth as? RemoteAuth.PrivateKey)?.privateKeyPath == connection.authData
+                else -> (config.auth as? RemoteAuth.Password)?.password == connection.password
+            }
+
+            val alreadyConnected = _activeProfileId.value == profile.id &&
+                executionBackendRegistry.currentBackend().id == ExecutionBackendRegistry.BUILTIN_REMOTE_SSH_ID &&
+                remoteSshConnection.connectionState.value == ConnectionState.CONNECTED &&
+                authMatches(remoteSshConnection.config)
+            if (alreadyConnected) {
+                onResult(true, "")
+                return@launch
+            }
+
+            val previousGeneration = remoteSshConnection.connectionGeneration
+            if (existingProfile == null) {
+                _customProfiles.value = withTimeoutOrNull(5_000L) {
+                    containerSettingsRepository.customProfilesFlow.first { it.any { candidate -> candidate.id == profile.id } }
+                } ?: containerSettingsRepository.customProfilesFlow.first()
+            }
+            applyProfile(profile.id)
+            _activeProfileId.first { it == profile.id }
+            val state = withTimeoutOrNull(90_000L) {
+                remoteSshConnection.connectionState.first {
+                    remoteSshConnection.connectionGeneration > previousGeneration &&
+                        it in setOf(ConnectionState.CONNECTED, ConnectionState.FAILED) &&
+                        authMatches(remoteSshConnection.config)
+                }
+            }
+            val connected = state == ConnectionState.CONNECTED && authMatches(remoteSshConnection.config)
+            when {
+                connected -> onResult(true, "")
+                state == null -> onResult(false, context.getString(R.string.remote_login_timeout))
+                else -> onResult(false, context.getString(R.string.remote_login_failed, connection.host))
+            }
+        }
+    }
+
     /** 设置远程工作区模式下的默认容器（仅本地 PRoot 容器可选）。 */
     fun setDefaultContainerId(id: String) {
         viewModelScope.launch {
@@ -1542,9 +1604,6 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { permissionRulesRepository.promoteToGlobal(name, rule) }
     }
 
-    fun setDisableSafetyInterception(disabled: Boolean) {
-        viewModelScope.launch { toolSafetySettingsRepository.setDisableSafetyInterception(disabled) }
-    }
 }
 
 /**

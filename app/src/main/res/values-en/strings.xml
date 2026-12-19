@@ -768,8 +768,6 @@
     <string name="agreement_notice_suffix">" to understand the usage rules and data handling practices.\n\nBy tapping “Agree and continue”, you confirm that you have read and agree to both documents."</string>
     <string name="agreement_accept">Agree and continue</string>
     <string name="agreement_decline">Disagree</string>
-    <string name="agreement_terms_url">https://aicode.murk.top/en/terms</string>
-    <string name="agreement_privacy_url">https://aicode.murk.top/en/privacy</string>
 
     <!-- Ask User Question -->
     <string name="ask_confirm_title">AI needs your confirmation</string>
@@ -1846,7 +1844,7 @@
     <string name="mcp_add_env_var">Add Environment Variable</string>
 
     <!-- Permissions Settings -->
-    <string name="perm_rules_short">Choosing "Always Allow" in chat creates remembered rules matched by command or path</string>
+    <string name="perm_rules_short">Project and global rules match Codex command and file approvals; deny rules take precedence</string>
     <string name="perm_current_project">Current project: %1$s</string>
     <string name="perm_current_project_none">Current project (not selected)</string>
     <string name="perm_no_project_rules">No rules for this project</string>
@@ -1855,13 +1853,6 @@
     <string name="perm_entire_tool">Entire tool</string>
     <string name="perm_deny">Deny</string>
     <string name="perm_promote_to_global">Promote to global</string>
-    <string name="perm_safety_group">Safety</string>
-    <string name="perm_disable_safety_interception">Disable safety interception</string>
-    <string name="perm_disable_safety_interception_desc">When on, AUTO mode stops blocking catastrophic deletes and Shizuku prompts</string>
-    <string name="perm_safety_confirm_title">Disable safety interception?</string>
-    <string name="perm_safety_confirm_message">Once disabled, AUTO mode no longer blocks catastrophic deletes and no longer prompts for the Shizuku tool. Proceed with caution.</string>
-    <string name="perm_safety_confirm_action">Confirm (%1$d)</string>
-    <string name="perm_safety_confirm_action_ready">Confirm</string>
 
     <!-- Provider Editor -->
     <string name="provider_section_basic">General</string>
@@ -2916,4 +2907,62 @@
     <string name="codex_login_credits">Credits</string>
     <string name="codex_login_credits_remaining">%1$s remaining</string>
     <string name="codex_login_unlimited">Unlimited</string>
+    <string name="chat_auto_approve_enabled">Automatic approvals on</string>
+    <string name="chat_auto_approve_disabled">Automatic approvals off</string>
+    <string name="chat_model_picker_accessibility">Open model picker, current model: %1$s</string>
+    <string name="cmp_settings">Model settings</string>
+    <string name="workbench_running_tasks">Running tasks</string>
+    <string name="workbench_child_sessions">Subagent sessions</string>
+    <string name="workbench_running">Running</string>
+    <string name="workbench_child_agent">Subagent</string>
+    <string name="workbench_failed">Failed</string>
+    <string name="workbench_idle">Idle</string>
+    <string name="workbench_current_context">Current session context</string>
+    <string name="workbench_no_session">No session selected</string>
+    <string name="workbench_usage_empty">No usage data</string>
+    <string name="workbench_usage_show">View usage</string>
+    <string name="workbench_usage_collapse">Hide usage</string>
+    <string name="workbench_usage_context_details">Context usage</string>
+    <string name="workbench_usage_context_estimated">About %1$s tokens</string>
+    <string name="workbench_usage_context_value">%1$s tokens</string>
+    <string name="workbench_usage_input_total">Total input: %1$d tokens</string>
+    <string name="workbench_usage_output_total">Total output: %1$d tokens</string>
+    <string name="workbench_usage_last_input">Last input: %1$d tokens</string>
+    <string name="workbench_empty_sessions">No %1$s</string>
+    <string name="workbench_session_title">%1$s · %2$s</string>
+    <string name="workbench_untitled_session">Untitled session</string>
+    <string name="workbench_collapse">Collapse</string>
+    <string name="workbench_expand_all">Show all</string>
+    <string name="perm_execution_group">Execution authorization</string>
+    <string name="root_access_title">Android Root execution</string>
+    <string name="root_access_checking">Checking authorization state</string>
+    <string name="root_access_disabled">Off</string>
+    <string name="root_access_requesting">Confirm access in your system Root manager</string>
+    <string name="root_access_granted">Authorized; each Root command still requires your approval</string>
+    <string name="root_access_denied">Root access was denied or the check failed</string>
+    <string name="root_access_unavailable">No available su binary or Root manager was detected</string>
+    <string name="root_command_approval_title">Allow this Android Root command?</string>
+    <string name="root_command_approval_detail">Run as Android Root:\n%1$s</string>
+    <string name="root_command_unexecuted">Root command was not executed</string>
+    <string name="root_command_exit_code">Exit code: %1$d</string>
+    <string name="root_command_timed_out">Command timed out</string>
+    <string name="root_command_access_disabled">Android Root is currently disabled</string>
+    <string name="root_command_denied">The user denied the request or Root access is unavailable</string>
+    <string name="root_command_execution_failed">Root command execution failed</string>
+    <string name="root_command_wrong_turn">Root tool call is no longer active</string>
+    <string name="root_command_plan_denied">Android Root commands are unavailable in PLAN mode</string>
+    <string name="chat_status_running_root_command">Running an Android Root command</string>
+    <string name="root_session_instruction_enabled">The user has authorized Android Root. Use android_root only when access to the phone's original paths (such as /storage/emulated/0) or Android host resources is required. Wait for separate user approval on every call. Android Root is different from root inside the Linux container.</string>
+    <string name="root_session_instruction_disabled">Android Root is currently disabled. Do not assume root inside the Linux container can access Android host paths.</string>
+    <string name="log_ai_sensitive_content_hint">AI request logs may contain prompts, code, tool results, and model replies; they are recorded only at DEBUG/VERBOSE. Media Base64 is redacted, but secrets and personal information in ordinary text may not be detected. Review logs before sharing.</string>
+    <string name="document_load_failed">Unable to load the built-in document: %1$s</string>
+    <string name="remote_login_action">Log in with SSH</string>
+    <string name="remote_login_confirm_title">Log in to the remote server?</string>
+    <string name="remote_login_confirm_message">This switches the execution environment to “%1$s” and opens a terminal. Switching environments stops running AI tasks and closes terminal tabs.</string>
+    <string name="remote_login_profile_name">Remote SSH · %1$s</string>
+    <string name="remote_login_testing">Testing SSH connection…</string>
+    <string name="remote_login_failed">Unable to log in to the SSH server: %1$s</string>
+    <string name="remote_login_error_title">SSH login failed</string>
+    <string name="remote_login_timeout">Timed out waiting for the SSH connection. Try again later.</string>
+    <string name="remote_login_requires_sftp">This entry requires an SFTP/SSH connection</string>
 </resources>

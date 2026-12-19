@@ -50,6 +50,7 @@ private data class ModelTest(val provider: CodexProvider, val model: String)
 internal fun ChatModelPicker(
     id: String?,
     model: String,
+    onOpenSettings: () -> Unit = {},
     onSelect: (String?, String) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
@@ -98,6 +99,10 @@ internal fun ChatModelPicker(
             Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = Spacing.lg)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.cmp_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = {
+                        onDismiss()
+                        onOpenSettings()
+                    }) { Text(stringResource(R.string.cmp_settings)) }
                     TextButton(onClick = onReset) { Text(stringResource(R.string.cx_session_reset)) }
                 }
                 if (id != null && providers.none { it.id == id }) {

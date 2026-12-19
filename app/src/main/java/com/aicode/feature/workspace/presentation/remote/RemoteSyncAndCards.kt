@@ -67,6 +67,7 @@ import compose.icons.feathericons.Folder
 import compose.icons.feathericons.MoreHorizontal
 import compose.icons.feathericons.Play
 import compose.icons.feathericons.Server
+import compose.icons.feathericons.Terminal
 
 /** 同步设置底部弹窗（右上角齿轮打开）。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -231,6 +232,7 @@ fun RemoteConnectionCard(
     conn: RemoteConnection,
     onEdit: (RemoteConnection) -> Unit,
     onDelete: (RemoteConnection) -> Unit,
+    onRemoteLogin: (RemoteConnection) -> Unit = {},
     dragModifier: Modifier = Modifier
 ) {
     val sortDescription = stringResource(R.string.remote_connection_sort_long_press)
@@ -271,6 +273,15 @@ fun RemoteConnectionCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
+                    )
+                }
+            }
+            if (conn.protocol == RemoteProtocol.SFTP) {
+                IconButton(onClick = { onRemoteLogin(conn) }) {
+                    Icon(
+                        imageVector = FeatherIcons.Terminal,
+                        contentDescription = stringResource(R.string.remote_login_action),
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
             }

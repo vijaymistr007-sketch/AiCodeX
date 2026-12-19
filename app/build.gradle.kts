@@ -91,6 +91,13 @@ val syncAiDocs = tasks.register<Sync>("syncAiDocs") {
     into(layout.buildDirectory.dir("generated/aiDocs/docs"))
 }
 
+val appLegalAssetsGeneratedDir = layout.buildDirectory.dir("generated/appLegalAssets")
+val syncAppLegalAssets = tasks.register<Sync>("syncAppLegalAssets") {
+    from(rootProject.file("LICENSE")) { rename { "LICENSE-GPL-3.0.txt" } }
+    from(rootProject.file("NOTICE")) { rename { "NOTICE.txt" } }
+    into(appLegalAssetsGeneratedDir.map { it.dir("licenses") })
+}
+
 fun codexAssets(abi: String, suffix: String, solo: String): Provider<Directory> {
     val assetsDir = layout.buildDirectory.dir("generated/codex/$abi/assets")
     val script = rootProject.file("scripts/prepare-codex.py")
@@ -215,8 +222,8 @@ android {
         getByName("universal") { jniLibs.srcDirs("src/_armJniLibs", "src/_x86JniLibs") }
         getByName("armsolo") { jniLibs.srcDir("src/_armJniLibs") }
         getByName("x86solo") { jniLibs.srcDir("src/_x86JniLibs") }
-        // 文档不放在 app/src/main/assets 下，改由 syncAiDocs 从 docs-site/docs 生成后并入
-        getByName("main") { assets.srcDir(aiDocsGeneratedDir) }
+        // 用户文档和法律声明由同步任务生成后并入 APK。
+        getByName("main") { assets.srcDirs(aiDocsGeneratedDir, appLegalAssetsGeneratedDir) }
     }
 
     buildTypes {
@@ -480,4 +487,4 @@ tasks.register<Exec>("checkMigrations") {
 }
 
 // assets 合并前必须先生成文档，否则首次构建（或 clean 后）APK 里会没有 docs/。
-tasks.named("preBuild") { dependsOn(syncAiDocs) }
+tasks.named("preBuild") { dependsOn(syncAiDocs, syncAppLegalAssets) }

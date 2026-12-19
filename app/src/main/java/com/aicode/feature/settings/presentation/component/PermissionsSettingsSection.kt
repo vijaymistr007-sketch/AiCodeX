@@ -13,23 +13,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,17 +35,18 @@ import com.aicode.core.ui.AppSwitch
 import com.aicode.core.ui.SwipeToDeleteRow
 import com.aicode.feature.agent.domain.permission.PermissionDecision
 import com.aicode.feature.agent.domain.permission.PermissionRule
+import com.aicode.feature.agent.domain.shizuku.RootAccessState
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.CheckCircle
 import compose.icons.feathericons.ChevronRight
 import compose.icons.feathericons.Plus
 import compose.icons.feathericons.Shield
+import compose.icons.feathericons.Smartphone
 import compose.icons.feathericons.XCircle
-import kotlinx.coroutines.delay
 
 /**
  * 「工具授权」二级页：与设置页其它二级页一致的 iOS 分组列表。
- * 顶部是「安全防护」开关；其下按「当前项目 / 全局」分组列出已保存的授权规则，分组可折叠收起；
+ * 顶部集中管理自动审批与 Root 授权；其下按「当前项目 / 全局」分组列出已保存的授权规则，分组可折叠收起；
  * 规则左滑删除；项目规则可「提升为全局」。
  */
 @Composable
@@ -59,17 +54,16 @@ internal fun PermissionsSection(
     projectName: String?,
     projectRules: List<PermissionRule>,
     globalRules: List<PermissionRule>,
-    disableSafetyInterception: Boolean,
-    onToggleSafetyInterception: (Boolean) -> Unit,
+    autoApprove: Boolean,
+    onAutoApproveChange: (Boolean) -> Unit,
+    rootAccessState: RootAccessState,
+    onRootAccessChange: (Boolean) -> Unit,
     onDeleteProject: (PermissionRule) -> Unit,
     onPromote: (PermissionRule) -> Unit,
     onDeleteGlobal: (PermissionRule) -> Unit
 ) {
     var projectExpanded by rememberSaveable { mutableStateOf(true) }
     var globalExpanded by rememberSaveable { mutableStateOf(true) }
-    // 开启「禁用安全拦截」前先弹强制确认框（确认按钮 5 秒倒计时）；关闭无需确认。
-    var showSafetyConfirm by remember { mutableStateOf(false) }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -78,19 +72,33 @@ internal fun PermissionsSection(
             .padding(bottom = Spacing.xl),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
-        SettingsGroupHeader(text = stringResource(R.string.perm_safety_group))
+        SettingsGroupHeader(text = stringResource(R.string.perm_execution_group))
         SettingsGroup {
             SettingsRow(
                 icon = FeatherIcons.Shield,
-                title = stringResource(R.string.perm_disable_safety_interception),
-                subtitle = stringResource(R.string.perm_disable_safety_interception_desc),
+                title = stringResource(R.string.settings_agent_engine_auto_approve),
+                subtitle = stringResource(R.string.settings_agent_engine_auto_approve_desc),
+                trailing = { AppSwitch(checked = autoApprove, onCheckedChange = onAutoApproveChange) }
+            )
+            SettingsDivider()
+            SettingsRow(
+                icon = FeatherIcons.Smartphone,
+                title = stringResource(R.string.root_access_title),
+                subtitle = stringResource(
+                    when (rootAccessState) {
+                        RootAccessState.CHECKING -> R.string.root_access_checking
+                        RootAccessState.DISABLED -> R.string.root_access_disabled
+                        RootAccessState.REQUESTING -> R.string.root_access_requesting
+                        RootAccessState.GRANTED -> R.string.root_access_granted
+                        RootAccessState.DENIED -> R.string.root_access_denied
+                        RootAccessState.UNAVAILABLE -> R.string.root_access_unavailable
+                    }
+                ),
                 trailing = {
                     AppSwitch(
-                        checked = disableSafetyInterception,
-                        onCheckedChange = { enabled ->
-                            if (enabled) showSafetyConfirm = true
-                            else onToggleSafetyInterception(false)
-                        }
+                        checked = rootAccessState == RootAccessState.GRANTED,
+                        enabled = rootAccessState !in setOf(RootAccessState.CHECKING, RootAccessState.REQUESTING),
+                        onCheckedChange = onRootAccessChange
                     )
                 }
             )
@@ -147,55 +155,6 @@ internal fun PermissionsSection(
         FooterNote(stringResource(R.string.perm_rules_short))
     }
 
-    if (showSafetyConfirm) {
-        SafetyConfirmDialog(
-            onConfirm = {
-                onToggleSafetyInterception(true)
-                showSafetyConfirm = false
-            },
-            onDismiss = { showSafetyConfirm = false }
-        )
-    }
-}
-
-/** 「禁用安全拦截」确认框的倒计时秒数。 */
-private const val SAFETY_CONFIRM_COUNTDOWN_SECONDS = 5
-
-/** 开启「禁用安全拦截」前的强制确认框：确认按钮带 5 秒倒计时，倒计时结束前不可点。 */
-@Composable
-private fun SafetyConfirmDialog(
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var secondsLeft by remember { mutableIntStateOf(SAFETY_CONFIRM_COUNTDOWN_SECONDS) }
-    LaunchedEffect(Unit) {
-        while (secondsLeft > 0) {
-            delay(1_000)
-            secondsLeft--
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.perm_safety_confirm_title)) },
-        text = { Text(stringResource(R.string.perm_safety_confirm_message)) },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                enabled = secondsLeft == 0
-            ) {
-                Text(
-                    if (secondsLeft > 0) {
-                        stringResource(R.string.perm_safety_confirm_action, secondsLeft)
-                    } else {
-                        stringResource(R.string.perm_safety_confirm_action_ready)
-                    }
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
-        }
-    )
 }
 
 /**

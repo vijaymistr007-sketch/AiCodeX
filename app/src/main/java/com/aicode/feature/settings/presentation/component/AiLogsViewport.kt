@@ -131,6 +131,12 @@ internal fun AiLogsViewport(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = stringResource(R.string.log_ai_sensitive_content_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md, vertical = Spacing.xs)
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()

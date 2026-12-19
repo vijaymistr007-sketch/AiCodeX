@@ -53,7 +53,8 @@ class CodexAppServerClient(
     private val extraEnv: Map<String, String> = emptyMap(),
     private val runtimeProfile: ContainerProfile = ContainerProfile.BUILTIN_ALPINE,
     private val json: Json = DEFAULT_JSON,
-    pluginTools: List<JsonObject> = emptyList()
+    pluginTools: List<JsonObject> = emptyList(),
+    rootEnabled: Boolean = false
 ) {
 
     private companion object {
@@ -90,7 +91,7 @@ class CodexAppServerClient(
 
     /** 服务端请求（审批）的应答：id → 待完成的响应体。 */
     private val serverRequests = ConcurrentHashMap<JsonPrimitive, CompletableDeferred<JsonObject>>()
-    internal val dynamicTools = CodexDynamicTools(pluginTools)
+    internal val dynamicTools = CodexDynamicTools(pluginTools, rootEnabled)
     suspend fun loadMcpDynamicTools() {
         val seen = mutableSetOf<String>()
         var cursor: String? = null

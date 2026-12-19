@@ -61,7 +61,7 @@ import compose.icons.feathericons.Terminal
 import compose.icons.feathericons.Tool
 import compose.icons.feathericons.Trash2
 
-enum class WorkbenchAction { FILES, TERMINAL, GIT, PREVIEW, MCP, SKILLS, AGENTS, PLUGINS, USAGE }
+enum class WorkbenchAction { FILES, TERMINAL, GIT, PREVIEW, MCP, SKILLS, AGENTS, PLUGINS }
 @Composable
 fun ProjectToolsDrawer(
     workspacePath: String,
@@ -119,7 +119,7 @@ fun ProjectToolsDrawer(
                         }
                     }
                 }
-                item { WorkbenchActivity(workspacePath) { onWorkbenchAction(WorkbenchAction.USAGE) } }
+                item { WorkbenchActivity(workspacePath) }
                 item {
                     Text("Codex 工作区", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
                     Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.semanticColors.cardSurface) {

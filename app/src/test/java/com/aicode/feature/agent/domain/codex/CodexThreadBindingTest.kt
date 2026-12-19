@@ -72,4 +72,21 @@ class CodexThreadBindingTest {
         assertNull(retry.history)
         assertThrows(IllegalStateException::class.java) { plan(v4, mcp = null) }
     }
+
+    @Test fun changingRootAvailabilityStartsASeparateThreadWithRecentHistory() {
+        val disabled = plan()
+        val enabled = backend.threadBinding(
+            environment, disabled.scope to "thread", "m", "p", "", "recent", rootEnabled = true
+        )
+        assertNull(enabled.resumeId)
+        assertEquals("recent", enabled.history)
+        assertNotEquals(disabled.scope, enabled.scope)
+
+        val disabledAgain = backend.threadBinding(
+            environment, enabled.scope to "root-thread", "m", "p", "", "recent", rootEnabled = false
+        )
+        assertNull(disabledAgain.resumeId)
+        assertEquals("recent", disabledAgain.history)
+        assertNotEquals(enabled.scope, disabledAgain.scope)
+    }
 }

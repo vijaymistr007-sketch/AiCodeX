@@ -46,7 +46,6 @@ import compose.icons.feathericons.Cpu
 import compose.icons.feathericons.FileText
 import compose.icons.feathericons.MessageSquare
 import compose.icons.feathericons.Server
-import compose.icons.feathericons.Shield
 import compose.icons.feathericons.Sliders
 import compose.icons.feathericons.Terminal
 import compose.icons.feathericons.User
@@ -97,7 +96,6 @@ fun AgentEngineSection(
     onOpenProviders: () -> Unit = {},
     onOpenSessions: () -> Unit = {}
 ) {
-    val autoApprove by viewModel.autoApprove.collectAsStateWithLifecycle()
     val model by viewModel.model.collectAsStateWithLifecycle()
     val effort by viewModel.effort.collectAsStateWithLifecycle()
     val providers by viewModel.providerList.collectAsStateWithLifecycle()
@@ -132,10 +130,6 @@ fun AgentEngineSection(
         SettingsGroupHeader(stringResource(R.string.cx_behavior))
         SettingsGroup {
             SettingsRow(FeatherIcons.MessageSquare, stringResource(R.string.settings_codex_sessions), onOpenSessions)
-            SettingsDivider()
-            SettingsRow(FeatherIcons.Shield, stringResource(R.string.settings_agent_engine_auto_approve),
-                subtitle = stringResource(if (autoApprove) R.string.cx_auto_on else R.string.cx_auto_off),
-                trailing = { AppSwitch(checked = autoApprove, onCheckedChange = viewModel::setAutoApprove) })
         }
     }
     if (editingModel) {

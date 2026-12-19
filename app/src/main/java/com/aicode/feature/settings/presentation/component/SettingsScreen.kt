@@ -1,7 +1,5 @@
 package com.aicode.feature.settings.presentation.component
 
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -82,6 +80,8 @@ import com.aicode.feature.agent.presentation.component.MarkdownContent
 import com.aicode.feature.agent.presentation.component.MarkdownRenderCache
 import com.aicode.feature.backup.presentation.BackupScreen
 import com.aicode.feature.settings.presentation.SettingsViewModel
+import com.aicode.feature.settings.presentation.AgentEngineViewModel
+import com.aicode.feature.settings.presentation.RootAccessViewModel
 import com.aicode.feature.settings.presentation.ShizukuViewModel
 import com.aicode.core.util.FileLogger
 import com.aicode.feature.plugin.domain.PluginPage
@@ -128,9 +128,6 @@ import com.aicode.feature.onboarding.presentation.onboardingTarget
 import com.aicode.feature.settings.data.local.ProviderPreset
 import com.aicode.feature.terminal.presentation.component.TerminalSettingsSheet
 
-/** 使用手册在线文档站地址。 */
-private const val USER_GUIDE_DOCS_URL = "https://aicode.murk.top"
-
 /** 大屏设置页左侧常驻菜单宽度。 */
 private val SettingsMenuWidth = 320.dp
 
@@ -176,7 +173,8 @@ internal enum class SettingsSection(@param:StringRes val titleRes: Int) {
     SessionDetail(R.string.settings_session_detail),
     Storage(R.string.settings_storage),
     Backup(R.string.settings_backup),
-    About(R.string.settings_about)
+    About(R.string.settings_about),
+    Document(R.string.settings_user_guide)
 }
 
 /**
@@ -213,6 +211,8 @@ internal fun SettingsScreen(
     onFollowMovedSession: (com.aicode.feature.workspace.domain.model.Workspace, String) -> Unit = { _, _ -> },
     onSessionsMutated: () -> Unit = {},
     onRerunOnboarding: () -> Unit = {},
+    onLoginRemoteConnection: (String, (Boolean, String) -> Unit) -> Unit = { _, result -> result(false, "") },
+    onOpenRemoteTerminal: () -> Unit = onNavigateBack,
     onShowStarPrompt: () -> Unit = {},
     onboardingStep: OnboardingStep? = null,
     onOnboardingModelAdded: (() -> Unit)? = null,
@@ -224,7 +224,6 @@ internal fun SettingsScreen(
     val globalRules by viewModel.globalRules.collectAsStateWithLifecycle()
     val projectRules by viewModel.projectRules.collectAsStateWithLifecycle()
     val currentProjectName by viewModel.currentProjectName.collectAsStateWithLifecycle()
-    val disableSafetyInterception by viewModel.disableSafetyInterception.collectAsStateWithLifecycle()
     val keepaliveEnabled by viewModel.keepaliveEnabled.collectAsStateWithLifecycle()
     val screenOnEnabled by viewModel.screenOnEnabled.collectAsStateWithLifecycle()
     val agentSoundEnabled by viewModel.agentSoundEnabled.collectAsStateWithLifecycle()
@@ -288,6 +287,8 @@ internal fun SettingsScreen(
 
     var section by remember(initialSection) { mutableStateOf(initialSection) }
     var logReturnSection by remember { mutableStateOf(SettingsSection.Menu) }
+    var documentReturnSection by remember { mutableStateOf(SettingsSection.Menu) }
+    var selectedDocument by remember { mutableStateOf(manualDocument("zh-CN")) }
     var showResetAppearance by rememberSaveable { mutableStateOf(false) }
     var appearanceBusy by remember { mutableStateOf(false) }
     val appearanceScope = rememberCoroutineScope()
@@ -440,6 +441,7 @@ internal fun SettingsScreen(
         SettingsSection.Subagents,
         SettingsSection.Plugins -> if (expanded || section == initialSection) null else SettingsSection.Menu
         SettingsSection.Log -> logReturnSection.takeUnless { expanded && it == SettingsSection.Menu }
+        SettingsSection.Document -> documentReturnSection.takeUnless { expanded && it == SettingsSection.Menu }
         SettingsSection.ThemePacks -> SettingsSection.Appearance
         SettingsSection.PluginDetail -> SettingsSection.Plugins
         SettingsSection.PluginStoreDetail -> SettingsSection.Plugins
@@ -526,7 +528,11 @@ internal fun SettingsScreen(
             onOpenBackgroundSheet = { if (!appearanceBusy) showBackgroundSheet = true },
             onOpenLanguageSheet = { if (!appearanceBusy) showLanguageSheet = true },
             onOpenManual = {
-                if (!appearanceBusy) context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(USER_GUIDE_DOCS_URL)))
+                if (!appearanceBusy) {
+                    documentReturnSection = SettingsSection.Menu
+                    selectedDocument = manualDocument(pluginLanguageTag)
+                    section = SettingsSection.Document
+                }
             },
             onRerunOnboarding = { if (!appearanceBusy) onRerunOnboarding() },
             pluginPages = pluginPages,
@@ -614,7 +620,9 @@ internal fun SettingsScreen(
 
             current == SettingsSection.RemoteServers ->
                 com.aicode.feature.workspace.presentation.remote.RemoteServerScreen(
-                    onNavigateBack = { section = SettingsSection.Menu }
+                    onNavigateBack = { section = SettingsSection.Menu },
+                    onLoginRemoteConnection = onLoginRemoteConnection,
+                    onOpenRemoteTerminal = onOpenRemoteTerminal
                 )
 
             current == SettingsSection.Backup ->
@@ -668,6 +676,8 @@ internal fun SettingsScreen(
                             activePluginPage?.title?.resolve(pluginLanguageTag) ?: stringResource(current.titleRes)
                         } else if (current == SettingsSection.SessionDetail) {
                             sessionDetailState?.session?.title ?: stringResource(current.titleRes)
+                        } else if (current == SettingsSection.Document) {
+                            stringResource(selectedDocument.titleRes)
                         } else if (expanded && current == SettingsSection.Menu) {
                             // 大屏左栏顶部已经写着「设置」，右栏空态不再重复
                             ""
@@ -898,16 +908,26 @@ internal fun SettingsScreen(
                     onLoadAiDetail = { logViewer.loadAiBlockDetail(it) },
                     onRefresh = { logViewer.refreshLogs(silent = true) }
                 )
-                SettingsSection.Permissions -> PermissionsSection(
-                    projectName = currentProjectName,
-                    projectRules = projectRules,
-                    globalRules = globalRules,
-                    disableSafetyInterception = disableSafetyInterception,
-                    onToggleSafetyInterception = { viewModel.setDisableSafetyInterception(it) },
-                    onDeleteProject = { viewModel.deleteProjectRule(it) },
-                    onPromote = { viewModel.promoteRuleToGlobal(it) },
-                    onDeleteGlobal = { viewModel.deleteGlobalRule(it) }
-                )
+                SettingsSection.Permissions -> {
+                    val agentEngineViewModel: AgentEngineViewModel =
+                        androidx.hilt.navigation.compose.hiltViewModel()
+                    val autoApprove by agentEngineViewModel.autoApprove.collectAsStateWithLifecycle()
+                    val rootAccessViewModel: RootAccessViewModel =
+                        androidx.hilt.navigation.compose.hiltViewModel()
+                    val rootAccessState by rootAccessViewModel.state.collectAsStateWithLifecycle()
+                    PermissionsSection(
+                        projectName = currentProjectName,
+                        projectRules = projectRules,
+                        globalRules = globalRules,
+                        autoApprove = autoApprove,
+                        onAutoApproveChange = agentEngineViewModel::setAutoApprove,
+                        rootAccessState = rootAccessState,
+                        onRootAccessChange = rootAccessViewModel::setEnabled,
+                        onDeleteProject = { viewModel.deleteProjectRule(it) },
+                        onPromote = { viewModel.promoteRuleToGlobal(it) },
+                        onDeleteGlobal = { viewModel.deleteGlobalRule(it) }
+                    )
+                }
                 SettingsSection.AppPermissions -> {
                     val shizukuViewModel: ShizukuViewModel =
                         androidx.hilt.navigation.compose.hiltViewModel()
@@ -1043,12 +1063,23 @@ internal fun SettingsScreen(
                         onInstall = { pluginsViewModel.installDevProject(project) }
                     )
                 }
+                SettingsSection.Document -> AppDocumentSection(
+                    document = selectedDocument,
+                    languageTag = pluginLanguageTag,
+                    onNavigate = { selectedDocument = it }
+                )
                 SettingsSection.About -> AboutSection(
                     updateCheckEnabled = updateCheckEnabled,
                     updateCheckChannel = updateCheckChannel,
                     onToggleUpdateCheck = { viewModel.setUpdateCheckEnabled(it) },
                     onSelectChannel = { viewModel.setUpdateCheckChannel(it) },
                     onCheckUpdate = { viewModel.checkUpdate(manual = true) },
+                    languageTag = pluginLanguageTag,
+                    onOpenDocument = { document ->
+                        documentReturnSection = SettingsSection.About
+                        selectedDocument = document
+                        section = SettingsSection.Document
+                    },
                     onShowStarPrompt = onShowStarPrompt
                 )
                 SettingsSection.PluginPage -> {} // 已在外层全屏分支处理

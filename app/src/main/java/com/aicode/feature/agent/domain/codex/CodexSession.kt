@@ -314,7 +314,9 @@ class CodexSession(
 
     internal var goalResult = ""
         private set
+    @Volatile
     private var planMode = false
+    internal val isPlanMode: Boolean get() = planMode
 
     /** 中断当前 turn。 */
     suspend fun interrupt() {
@@ -363,6 +365,10 @@ class CodexSession(
         client.respondTool(requestId, CodexBrowserTool.result(success, text, imageDataUrl))
     }
 
+    fun respondRoot(requestId: String, success: Boolean, text: String) {
+        client.respondTool(requestId, CodexRootTool.result(success, text))
+    }
+
     fun respondPlugin(requestId: String, success: Boolean, text: String, imageDataUrl: String?) {
         client.respondTool(requestId, CodexBrowserTool.result(success, text, imageDataUrl))
     }
@@ -377,6 +383,7 @@ class CodexSession(
 
     private fun requestOwner(event: CodexEvent): Pair<String, String?>? = when (event) {
         is CodexEvent.BrowserCall -> event.threadId to event.turnId
+        is CodexEvent.RootCall -> event.threadId to event.turnId
         is CodexEvent.PluginCall -> event.threadId to event.turnId
         is CodexEvent.McpCall -> event.threadId to event.turnId
         is CodexEvent.ApprovalRequested -> with(event.request.params) {
@@ -386,6 +393,10 @@ class CodexSession(
     }
 
     private fun reject(event: CodexEvent) {
+        if (event is CodexEvent.RootCall) {
+            respondRoot(event.requestId, false, "Root 工具调用已失效")
+            return
+        }
         val requestId = when (event) {
             is CodexEvent.ApprovalRequested -> {
                 respond(event.request, event.request.declined())
@@ -480,7 +491,7 @@ class CodexSession(
                 accepted
             }
             is CodexEvent.Notice -> true
-            is CodexEvent.BrowserCall, is CodexEvent.PluginCall, is CodexEvent.McpCall,
+            is CodexEvent.BrowserCall, is CodexEvent.RootCall, is CodexEvent.PluginCall, is CodexEvent.McpCall,
             is CodexEvent.ApprovalRequested -> requireNotNull(requestOwner(event)).let { (id, turn) -> ownsTurn(id, turn) }
             is CodexEvent.LoginCompleted -> false
             is CodexEvent.AccountUpdated, is CodexEvent.RateLimitsUpdated -> false

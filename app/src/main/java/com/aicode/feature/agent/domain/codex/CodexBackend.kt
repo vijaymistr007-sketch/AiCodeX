@@ -118,7 +118,7 @@ class CodexBackend(
         val project: String?, val cwd: String?, val model: String?, val effort: String?,
         val approval: String, val sandbox: String, val revision: String?, val sessionId: String?,
         val pluginTools: List<JsonObject>, val providerOverride: Pair<Boolean, String?>,
-        val instructions: String?
+        val instructions: String?, val rootEnabled: Boolean
     )
 
     data class CompactTarget(val sessionId: String, val threadId: String) {
@@ -177,7 +177,8 @@ class CodexBackend(
         pluginTools: List<JsonObject> = emptyList(),
         providerOverride: Pair<Boolean, String?> = false to null,
         baseInstructions: String? = null,
-        historyFallback: String? = null
+        historyFallback: String? = null,
+        rootEnabled: Boolean = false
     ): CodexSession {
         return clientMutex.withLock {
             val profile = runtimeProfile ?: engine.selectedProfile()
@@ -191,7 +192,7 @@ class CodexBackend(
             val options = launch?.profiles?.get(modelId.orEmpty()).cliEfforts()
             val cliEffort = effort?.takeIf { it.isNotEmpty() && it in options }
             val config = SessionConfig(projectPath, cwd, modelId, cliEffort,
-                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection, baseInstructions)
+                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection, baseInstructions, rootEnabled)
             val owner = sessionId?.takeIf { it.isNotBlank() }
             val provider = launch?.args?.single { it.startsWith("model_provider=") }
                 ?.substringAfter('=')?.removeSurrounding("\"") ?: "openai"
@@ -201,7 +202,7 @@ class CodexBackend(
             val saved = owner?.let { readThread(it) }
             fun binding(connection: CodexAppServerClient) = threadBinding(environment, saved, modelId, toolScope,
                 if (!deepSeek) "" else if (connection.dynamicTools.mcpLoaded) connection.dynamicTools.mcpFingerprint() else null,
-                historyFallback)
+                historyFallback, rootEnabled)
             session?.let { existing ->
                 val currentClient = client
                 if (sessionConfig == config && currentClient?.runningIn(profile) == true) {
@@ -216,7 +217,8 @@ class CodexBackend(
                 programArgs = args + listOf("app-server", "--listen", "stdio://"),
                 extraEnv = launch?.env.orEmpty(),
                 runtimeProfile = profile,
-                pluginTools = config.pluginTools
+                pluginTools = config.pluginTools,
+                rootEnabled = config.rootEnabled
             )
             val s: CodexSession
             try {
@@ -263,17 +265,34 @@ class CodexBackend(
 
     internal fun threadBinding(
         environment: Array<out String?>, saved: Pair<String, String>?, model: String?, tools: String,
-        mcp: String?, history: String?
+        mcp: String?, history: String?, rootEnabled: Boolean = false
     ): ThreadBinding {
         val base = fingerprint(*environment)
         val previous = saved?.first
+        val rootScope = "$base:root-enabled:"
         // 六字段记录也用于手工恢复和分叉，不能用当前工具清单推断原 rollout 的工具。
-        if (saved != null && previous == base) return ThreadBinding(base, saved.second, null)
+        if (saved != null && previous == base && !rootEnabled) return ThreadBinding(base, saved.second, null)
         if (mcp == null && saved != null) {
-            if (saved.first.startsWith("$base:")) return ThreadBinding(saved.first, saved.second, null)
+            val savedRootEnabled = saved.first.startsWith(rootScope)
+            if (rootEnabled == savedRootEnabled && saved.first.startsWith("$base:")) {
+                return ThreadBinding(saved.first, saved.second, null)
+            }
             error("MCP 工具清单暂不可用，请重试，原线程绑定已保留")
         }
-        val scope = "$base:${fingerprint(tools, mcp.orEmpty(), "dynamic-tools-v5")}"
+        val toolFingerprint = if (rootEnabled) {
+            fingerprint(tools, mcp.orEmpty(), "dynamic-tools-v5", "android-root-v1")
+        } else {
+            fingerprint(tools, mcp.orEmpty(), "dynamic-tools-v5")
+        }
+        val scope = if (rootEnabled) "$rootScope$toolFingerprint" else "$base:$toolFingerprint"
+        if (saved != null && previous == base && rootEnabled) {
+            return ThreadBinding(scope, null, history?.takeIf { it.isNotBlank() })
+        }
+        if (saved != null && previous.orEmpty().startsWith("$base:") &&
+            rootEnabled != previous.orEmpty().startsWith(rootScope)
+        ) {
+            return ThreadBinding(scope, null, history?.takeIf { it.isNotBlank() })
+        }
         if (saved == null) return ThreadBinding(scope, null, null)
         val fallback = history?.takeIf { it.isNotBlank() }
         if (previous == scope) return ThreadBinding(scope, saved.second, fallback)

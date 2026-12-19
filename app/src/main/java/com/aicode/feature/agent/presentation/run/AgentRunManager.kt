@@ -11,6 +11,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.aicode.MainActivity
 import com.aicode.R
 import com.aicode.core.util.FileLogger
+import com.aicode.core.util.AILogger
 import com.aicode.core.util.formatCostUsd
 import com.aicode.core.util.toUserMessage
 import com.aicode.feature.agent.data.local.dao.AgentMessageDao
@@ -25,8 +26,13 @@ import com.aicode.feature.agent.domain.codex.CodexEvent
 import com.aicode.feature.agent.domain.codex.CodexSummary
 import com.aicode.feature.agent.domain.codex.CodexSession
 import com.aicode.feature.agent.domain.codex.CodexApprovalDecision
+import com.aicode.feature.agent.domain.codex.CodexPermissionRules
 import com.aicode.feature.agent.domain.codex.CodexBrowserTool
+import com.aicode.feature.agent.domain.codex.CodexRootTool
 import com.aicode.feature.agent.domain.codex.CodexMcpBridge
+import com.aicode.feature.agent.domain.shizuku.RootAccessManager
+import com.aicode.feature.agent.domain.permission.PermissionDecision
+import com.aicode.feature.agent.domain.permission.PermissionRulesRepository
 import com.aicode.feature.agent.domain.codex.declined
 import com.aicode.feature.agent.domain.codex.mcpDisplay
 import com.aicode.feature.agent.domain.codex.mcpProgressText
@@ -216,6 +222,8 @@ class AgentRunManager @Inject constructor(
     private val pluginObservations: PluginObservationEvents,
     private val workspaceRepository: WorkspaceRepository,
     private val agentEngineSettings: AgentEngineSettingsRepository,
+    private val permissionRulesRepository: PermissionRulesRepository,
+    private val rootAccessManager: RootAccessManager,
     private val codexBackend: CodexBackend,
     private val codexApprovalManager: CodexApprovalManager,
     private val codexBrowser: dagger.Lazy<CodexBrowserExecutor>,
@@ -1120,6 +1128,7 @@ class AgentRunManager @Inject constructor(
             rewindSnapshots.remove(sessionId)
             fileSnapshots.remove(sessionId)
             val userMsgId = UUID.randomUUID().toString()
+            var aiLogSequence = 0
             try {
                 sessionUseCase.beginRunRecovery(sessionId, userMsgId)
                 if (persistUserMessage && !isAutoTrigger) {
@@ -1130,6 +1139,7 @@ class AgentRunManager @Inject constructor(
                 setAgentState(sessionId, AgentUIState.Streaming)
                 val session = sessionUseCase.getSessionById(sessionId)
                 val cwd = projectRoot.ifBlank { session?.workspacePath.orEmpty() }
+                val permissionProject = cwd.takeIf { it.isNotBlank() }?.let(permissionRulesRepository::captureProject)
                 val browserToken = session?.takeIf { it.workspacePath == cwd }?.let { resolveRunContext(it) }
                     ?.takeIf { it.workspacePath == cwd }?.browserToken
                 val artifactWorkspace = workspaceRepository.activeWorkspace()?.takeIf {
@@ -1145,6 +1155,7 @@ class AgentRunManager @Inject constructor(
                     emptyList()
                 }
                 val selection = sessionModels.read(sessionId)
+                val rootEnabled = rootAccessManager.isEnabled()
                 val recent = agentMessageDao.getMessagesPageDescending(sessionId, null, null, 40)
                     .filter { it.id != userMsgId && !it.isError && !it.isContextExcluded && !it.isCompacted &&
                         (it.role == MessageRole.USER.name || it.role == MessageRole.ASSISTANT.name) && it.content.isNotBlank() }
@@ -1164,6 +1175,7 @@ class AgentRunManager @Inject constructor(
                     model = (selection?.model ?: agentEngineSettings.model()).ifBlank { null },
                     effort = (selection?.effort ?: agentEngineSettings.effort()).ifBlank { null },
                     providerOverride = selection.providerOverride,
+                    rootEnabled = rootEnabled
                 )
                 val reply = CodexTurnReply()
                 val refresh = CodexStreamRefresh()
@@ -1401,6 +1413,7 @@ class AgentRunManager @Inject constructor(
                         is CodexEvent.TurnFailed -> event.threadId
                         is CodexEvent.Progress -> event.threadId
                         is CodexEvent.BrowserCall -> event.threadId
+                        is CodexEvent.RootCall -> event.threadId
                         is CodexEvent.PluginCall -> event.threadId
                         is CodexEvent.McpCall -> event.threadId
                         else -> null
@@ -1416,6 +1429,7 @@ class AgentRunManager @Inject constructor(
                         is CodexEvent.TokenUsageUpdated -> event.turnId
                         is CodexEvent.TurnFailed -> event.turnId
                         is CodexEvent.BrowserCall -> event.turnId
+                        is CodexEvent.RootCall -> event.turnId
                         is CodexEvent.PluginCall -> event.turnId
                         is CodexEvent.McpCall -> event.turnId
                         is CodexEvent.Progress -> (event.params["turnId"] as? JsonPrimitive)?.contentOrNull
@@ -1428,6 +1442,7 @@ class AgentRunManager @Inject constructor(
                         if (eventThreadId == codex.threadId && !eventTurnId.isNullOrBlank() && eventTurnId != expectedTurn.await()) {
                             when (ev) {
                                 is CodexEvent.BrowserCall -> codex.respondBrowser(ev.requestId, false, "回合已结束", null)
+                                is CodexEvent.RootCall -> codex.respondRoot(ev.requestId, false, "调用所属回合已结束")
                                 is CodexEvent.PluginCall -> codex.respondPlugin(ev.requestId, false, "回合已结束", null)
                                 is CodexEvent.McpCall -> codex.respondMcp(ev.requestId, CodexMcpBridge.failure().response)
                                 else -> Unit
@@ -1772,6 +1787,75 @@ class AgentRunManager @Inject constructor(
                             } else {
                                 codex.respondMcp(ev.requestId, CodexMcpBridge.failure().response)
                             }
+                            is CodexEvent.RootCall -> if (codex.ownsTurn(ev.threadId, ev.turnId) && !codex.isPlanMode) {
+                                val routedId = routedItemId(ev.threadId, ev.requestId)
+                                val args = buildJsonObject { put("command", ev.command) }
+                                val display = args.toString()
+                                val state = CodexToolState(routedId, "tool_$routedId", CodexRootTool.NAME, display)
+                                activeTools[routedId] = state
+                                messagePersistenceUseCase.persist(
+                                    sessionId, MessageRole.TOOL, "${SessionUseCase.PENDING_TOOL_MARKER} ${CodexRootTool.NAME}",
+                                    id = state.msgId, toolCallId = routedId, toolName = CodexRootTool.NAME,
+                                    toolArgs = display, isContextExcluded = true
+                                )
+                                setRunningTool(sessionId, state.msgId,
+                                    RunningToolOutput(state.msgId, "", CodexRootTool.NAME, display))
+                                val operation = launch(start = CoroutineStart.LAZY) {
+                                    var responseText = context.getString(R.string.root_command_unexecuted)
+                                    var success = false
+                                    try {
+                                        val enabled = rootAccessManager.isEnabled()
+                                        val approved = enabled && codexApprovalManager.awaitApproval(PendingCodexApproval(
+                                            id = JsonPrimitive(-System.nanoTime()),
+                                            sessionId = sessionId,
+                                            method = "androidRoot/command/execute",
+                                            title = context.getString(R.string.root_command_approval_title),
+                                            detail = context.getString(R.string.root_command_approval_detail, ev.command.take(2_000)),
+                                            decisions = setOf(CodexApprovalDecision.ACCEPT, CodexApprovalDecision.DECLINE, CodexApprovalDecision.CANCEL)
+                                        )) == CodexApprovalDecision.ACCEPT
+                                        if (approved && codex.ownsTurn(ev.threadId, ev.turnId) && rootAccessManager.isEnabled()) {
+                                            val result = rootAccessManager.execute(ev.command)
+                                            responseText = buildString {
+                                                append(context.getString(R.string.root_command_exit_code, result.exitCode))
+                                                if (result.timedOut) {
+                                                    append('\n')
+                                                    append(context.getString(R.string.root_command_timed_out))
+                                                }
+                                                append('\n')
+                                                append(result.output)
+                                            }
+                                            success = result.exitCode == 0
+                                        } else {
+                                            responseText = when {
+                                                !rootAccessManager.isEnabled() -> context.getString(R.string.root_command_access_disabled)
+                                                else -> context.getString(R.string.root_command_denied)
+                                            }
+                                        }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        responseText = context.getString(R.string.root_command_execution_failed)
+                                    } finally {
+                                        withContext(NonCancellable) {
+                                            codex.respondRoot(ev.requestId, success, responseText.take(40_000))
+                                            activeTools.remove(routedId, state)
+                                            messagePersistenceUseCase.persist(
+                                                sessionId, MessageRole.TOOL, responseText.take(8192),
+                                                id = state.msgId, toolCallId = routedId, toolName = CodexRootTool.NAME,
+                                                toolArgs = display, isError = !success, isContextExcluded = true
+                                            )
+                                            removeRunningTool(sessionId, state.msgId)
+                                            persistedToolMessage = true
+                                            messagePersistenceUseCase.invalidateHistory(sessionId)
+                                        }
+                                    }
+                                }
+                                dispatchTool(ev.requestId, operation)
+                            } else {
+                                val reason = if (codex.isPlanMode) context.getString(R.string.root_command_plan_denied)
+                                else context.getString(R.string.root_command_wrong_turn)
+                                codex.respondRoot(ev.requestId, false, reason)
+                            }
                             is CodexEvent.PluginCall -> if (codex.ownsTurn(ev.threadId, ev.turnId)) {
                                 val operation = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                                     codexPlugins.get().handle(sessionId, ev, codex, autoApprove = agentEngineSettings.autoApprove())
@@ -1803,7 +1887,14 @@ class AgentRunManager @Inject constructor(
                                 launch {
                                     var response = req.declined()
                                     try {
-                                        val answer = codexApprovalManager.reply(sessionId, req, agentEngineSettings.autoApprove())
+                                        val rules = permissionProject?.let { permissionRulesRepository.loadEffectiveForProject(it) }
+                                            ?: permissionRulesRepository.getGlobalRulesOnce()
+                                        val ruleDecision = CodexPermissionRules.decision(req, rules)
+                                        val answer = when (ruleDecision) {
+                                            PermissionDecision.DENY -> req.declined()
+                                            PermissionDecision.ALLOW -> codexApprovalManager.reply(sessionId, req, auto = true)
+                                            null -> codexApprovalManager.reply(sessionId, req, agentEngineSettings.autoApprove())
+                                        }
                                         if (codex.ownsTurn(reqThread, reqTurn)) response = answer
                                     } finally {
                                         codex.respond(req, response)
@@ -1836,7 +1927,15 @@ class AgentRunManager @Inject constructor(
                         progress("codex.model", notice)
                         "\n\n$notice 请勿声称已看到图片内容。"
                     }
-                    val turnId = codex.startTurn(modelRequest + documents + imageNotice,
+                    val rootContext = context.getString(
+                        if (rootEnabled) R.string.root_session_instruction_enabled
+                        else R.string.root_session_instruction_disabled
+                    )
+                    val outboundText = modelRequest + "\n\n" + rootContext + documents + imageNotice
+                    aiLogSequence = AILogger.logRequest(
+                        sessionId, "Codex CLI", selection?.model ?: "Codex", "turn/start", "stdio://app-server", outboundText
+                    )
+                    val turnId = codex.startTurn(outboundText,
                         fast = selection?.fast == true, images = if (canSee) inputImages else emptyList(),
                         hasAttachments = includesFiles)
                     expectedTurn.complete(turnId)
@@ -1914,6 +2013,11 @@ class AgentRunManager @Inject constructor(
                         if (partial.isNotBlank()) append("\n\n").append(context.getString(R.string.chat_turn_partial, partial))
                     }
                     val reasoningText = reasoning.toString().trim()
+                    AILogger.logResponse(sessionId, "Codex CLI", mapOf(
+                        "response" to answer.orEmpty(),
+                        "reasoning" to reasoningText,
+                        "error" to failure
+                    ), aiLogSequence)
                     messagePersistenceUseCase.persist(
                         sessionId, MessageRole.ASSISTANT, content, id = assistantId,
                         reasoning = reasoningText.ifBlank { null }, attachments = artifacts,
@@ -1961,6 +2065,7 @@ class AgentRunManager @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AILogger.logError(sessionId, "Codex CLI", e, aiLogSequence)
                 FileLogger.e(TAG, "Codex 轮次失败", e)
                 setAgentState(sessionId, AgentUIState.Error(e.message ?: "Codex 轮次失败"))
             } finally {

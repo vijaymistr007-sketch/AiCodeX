@@ -1,11 +1,6 @@
 package com.aicode.feature.agent.presentation.component
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
@@ -46,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +57,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -80,6 +78,8 @@ import com.aicode.core.ui.ExpandableChevronIcon
 import compose.icons.feathericons.Clock
 import compose.icons.feathericons.Key
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** 涟漪高光一个来回的周期（ms）。 */
 private const val RIPPLE_PERIOD_MS = 1600
@@ -736,6 +736,34 @@ internal fun ReasoningBubble(
     }
     // 展开渲染用节流文本（流式思考时降低 md 解析频率）；preRendered 时外部已按打字机节奏给出渲染文本。
     val renderText = if (preRendered) text else rememberThrottledStreamingText(text)
+    val latestRenderText by rememberUpdatedState(renderText)
+    var followLatest by rememberSaveable(sessionKey) { mutableStateOf(true) }
+    val scrollConnection = remember(scrollState, followLatest) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y < 0f) followLatest = false
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(scrollState) {
+        snapshotFlow { scrollState.canScrollForward }.distinctUntilChanged().collect { canScrollForward ->
+            if (!canScrollForward) followLatest = true
+        }
+    }
+    LaunchedEffect(scrollState, live, expanded, followLatest) {
+        if (!live || !expanded || !followLatest) return@LaunchedEffect
+        snapshotFlow { latestRenderText }.distinctUntilChanged().collect {
+            val lastIndex = scrollState.layoutInfo.totalItemsCount - 1
+            if (lastIndex < 0) return@collect
+            scrollState.animateScrollToItem(lastIndex)
+            val lastItem = scrollState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == lastIndex }
+            val viewportHeight = scrollState.layoutInfo.viewportSize.height
+            if (lastItem != null && viewportHeight > 0) {
+                scrollState.animateScrollToItem(lastIndex, lastItem.size - viewportHeight)
+            }
+        }
+    }
     val effectiveDurationMs = durationMs?.takeIf { it > 0 } ?: elapsedMillis.takeIf { it > 0 }
     val formattedDuration = remember(effectiveDurationMs, live) {
         effectiveDurationMs?.let { ms ->
@@ -781,11 +809,7 @@ internal fun ReasoningBubble(
                 size = 18.dp
             )
         }
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-        ) {
+        if (expanded) {
             Column {
                 Spacer(Modifier.height(Spacing.sm))
                 // 展开态用懒渲染（LazyMarkdownSuccess）：超长思考只组合可见块，不再一次性
@@ -810,6 +834,7 @@ internal fun ReasoningBubble(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = ReasoningWindowMaxHeight)
+                                .nestedScroll(scrollConnection)
                                 .nestedScroll(rememberBoundNestedScrollConnection())
                                 .pointerInput(Unit) {
                                     detectTapGestures(

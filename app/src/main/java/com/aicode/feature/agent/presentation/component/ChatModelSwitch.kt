@@ -34,12 +34,14 @@ import com.aicode.feature.agent.presentation.run.SessionModel
 import com.aicode.feature.agent.presentation.run.SessionModelStore
 import kotlin.math.roundToInt
 import compose.icons.FeatherIcons
+import compose.icons.feathericons.Cpu
 import compose.icons.feathericons.Zap
 
 @Composable
 internal fun ChatModelSwitch(
     sessionId: String,
     enabled: Boolean,
+    onOpenSettings: () -> Unit = {},
     engine: AgentEngineViewModel = hiltViewModel(),
 ) {
     val providers by engine.providerList.collectAsStateWithLifecycle()
@@ -72,6 +74,7 @@ internal fun ChatModelSwitch(
         }
     }
     val display = modelId.ifBlank { stringResource(R.string.cx_session_official) }
+    val modelAccessibility = stringResource(R.string.chat_model_picker_accessibility, display)
     val title = stringResource(R.string.settings_codex_effort)
     val strength = labels.getOrNull(options.indexOf(effort)) ?: effort
     var open by remember(sessionId, enabled) { mutableStateOf(false) }
@@ -82,15 +85,29 @@ internal fun ChatModelSwitch(
         open = false
         thinking = false
     }
-    val chip = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f))
-    Row(modifier = chip, verticalAlignment = Alignment.CenterVertically) {
-        Text("$display ▾", Modifier.weight(1f, fill = false).clickable(enabled = enabled) { open = true }
-            .padding(horizontal = Spacing.sm, vertical = Spacing.sm), maxLines = 1,
-            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-        Box {
-            Text(if (fast) "Fast · $strength" else "✦ $strength", Modifier.semantics { contentDescription = "$title $strength" }
-                .clickable(enabled = enabled) { thinking = true }.padding(Spacing.sm),
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            onClick = { open = true },
+            enabled = enabled,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f))
+                .semantics { contentDescription = modelAccessibility }
+        ) {
+            Icon(FeatherIcons.Cpu, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (strength.isNotBlank()) Text(
+                if (fast) "Fast · $strength" else "✦ $strength",
+                Modifier.semantics { contentDescription = "$title $strength" }
+                    .clickable(enabled = enabled) { thinking = true }
+                    .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             DropdownMenu(expanded = thinking && enabled, onDismissRequest = { thinking = false },
                 modifier = Modifier.width(260.dp)) {
                 var level by remember(sessionId, id, modelId, options, effort) { mutableIntStateOf(options.indexOf(effort).coerceAtLeast(0)) }
@@ -144,6 +161,7 @@ internal fun ChatModelSwitch(
         }
     }
     if (open && enabled) ChatModelPicker(id, model,
+        onOpenSettings = onOpenSettings,
         onSelect = { provider, selected ->
             val nextEffort = if (provider == id && selected == modelId) effort else ""
             applySelection(SessionModel(provider, selected, nextEffort, fast))

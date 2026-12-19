@@ -1007,6 +1007,12 @@ fun AppNavigation(
                             viewModel = agentViewModel,
                             settingsViewModel = settingsViewModel,
                             workspaceViewModel = workspaceViewModel,
+                            onOpenModelSettings = {
+                                navController.navigate("settings")
+                                navController.currentBackStackEntry?.savedStateHandle?.set(
+                                    "initialSection", SettingsSection.CodexProvider
+                                )
+                            },
                             // 窄窗拉开 modal 抽屉；大屏则始终是常驻侧栏的开关：展开时收起，收起时展开。
                             // 大屏收起侧栏时侧栏完全离开组合（见下方 sidebarWidth），不会与抽屉层抢同一个位置。
                             onOpenDrawer = {
@@ -1161,6 +1167,16 @@ fun AppNavigation(
                         navController.popBackStack()
                         // 大屏返回聊天页后侧栏本就常驻，不再弹 modal 抽屉。
                         if (!expanded && initialSection == null) scope.launch { drawerState.open() }
+                    },
+                    onLoginRemoteConnection = { connectionId, result ->
+                        val connection = settingsViewModel.remoteConnections.value.firstOrNull { it.id == connectionId }
+                        if (connection == null) result(false, context.getString(R.string.remote_login_requires_sftp))
+                        else settingsViewModel.openRemoteConnection(connection, result)
+                    },
+                    onOpenRemoteTerminal = {
+                        navController.popBackStack()
+                        if (expanded) paneKind = WorkbenchPaneKind.TERMINAL
+                        else navController.navigate("terminal")
                     },
                     onStopAllAndCloseTerminal = { agentViewModel.stopAllAndCloseTerminal() },
                     onOpenSessionInWorkspace = { targetWs, sessionId ->
@@ -1325,7 +1341,6 @@ fun AppNavigation(
                             WorkbenchAction.SKILLS -> showSettings(SettingsSection.Skills)
                             WorkbenchAction.AGENTS -> showSettings(SettingsSection.Subagents)
                             WorkbenchAction.PLUGINS -> showSettings(SettingsSection.Plugins)
-                            WorkbenchAction.USAGE -> showSettings(SettingsSection.CodexAccount)
                         }
                     }
                 },

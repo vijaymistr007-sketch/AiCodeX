@@ -215,6 +215,7 @@ fun AIChatPanel(
     welcomePluginEntries: List<PluginUiEntry> = emptyList(),
     settingsViewModel: SettingsViewModel? = null,
     workspaceViewModel: WorkspaceViewModel? = null,
+    onOpenModelSettings: () -> Unit = {},
     onOpenDrawer: () -> Unit,
     showMenuButton: Boolean = true,
     /** 大屏右栏当前开的是终端 / Git 时，顶栏对应入口高亮。 */
@@ -1420,6 +1421,7 @@ fun AIChatPanel(
                 onCompact = compactAction,
                 autoApprove = autoApprove,
                 onAutoApproveChange = agentEngineViewModel::setAutoApprove,
+                onOpenModelSettings = onOpenModelSettings,
                 tokenProgress = run {
                     val contextLimit = contextUsage?.inputBudget?.takeIf { it > 0 } ?: 0
                     if (contextLimit > 0) {
