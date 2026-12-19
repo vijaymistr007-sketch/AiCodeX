@@ -3,6 +3,7 @@ package com.aicode.feature.agent.presentation.component
 import android.text.TextUtils
 import android.util.Base64
 import android.view.View
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -34,6 +35,7 @@ import com.aicode.R
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import com.aicode.feature.agent.presentation.AgentAttachment
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -48,6 +50,13 @@ internal fun AgentAttachment.isLocalHtml() = !hasExternalSource && !isImage && (
     )
 
 internal const val HtmlPreviewMaxBytes = 2 * 1024 * 1024
+internal fun isAllowedHtmlPreviewRequest(isMainFrame: Boolean, url: String): Boolean {
+    if (!url.startsWith("data:", ignoreCase = true)) return false
+    val mime = url.substringBefore(',').substring(5).substringBefore(';').lowercase()
+    return if (isMainFrame) mime == "text/html"
+    else mime in setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/svg+xml")
+}
+
 private data class HtmlSnapshot(val bytes: ByteArray, val source: String, val page: String)
 
 private fun snapshot(path: String): HtmlSnapshot {
@@ -117,12 +126,14 @@ internal fun HtmlAttachment(
         return
     }
     val open = { expanded = true }
+    var previewFailed by remember(data?.page) { mutableStateOf(false) }
     Column {
         header(open)
         Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(Radius.md)), contentAlignment = Alignment.Center) {
             if (data == null) CircularProgressIndicator()
             else if (!expanded) {
-                HtmlSandbox(data.page, Modifier.fillMaxSize())
+                if (previewFailed) Text(stringResource(R.string.chat_html_render_failed))
+                else HtmlSandbox(data.page, Modifier.fillMaxSize()) { previewFailed = true }
                 Box(Modifier.matchParentSize().clickable(onClickLabel = stringResource(R.string.chat_attachment_preview, attachment.fileName), onClick = open))
             }
         }
@@ -134,6 +145,7 @@ internal fun HtmlAttachment(
 @Composable
 private fun HtmlViewer(name: String, data: HtmlSnapshot, actions: (@Composable (() -> Unit) -> Unit)?, close: () -> Unit) {
     var source by rememberSaveable { mutableStateOf(false) }
+    var renderFailed by remember(data.page) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
@@ -169,7 +181,9 @@ private fun HtmlViewer(name: String, data: HtmlSnapshot, actions: (@Composable (
                             items(chunks) { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
                         }
                     }
-                } else HtmlSandbox(data.page, Modifier.fillMaxSize())
+                } else if (renderFailed) {
+                    Text(stringResource(R.string.chat_html_render_failed), Modifier.padding(Spacing.lg))
+                } else HtmlSandbox(data.page, Modifier.fillMaxSize()) { renderFailed = true }
             }
         }
     }
@@ -177,7 +191,7 @@ private fun HtmlViewer(name: String, data: HtmlSnapshot, actions: (@Composable (
 
 @Suppress("DEPRECATION")
 @Composable
-private fun HtmlSandbox(page: String, modifier: Modifier) {
+private fun HtmlSandbox(page: String, modifier: Modifier, onLoadFailed: () -> Unit) {
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -200,8 +214,15 @@ private fun HtmlSandbox(page: String, modifier: Modifier) {
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
                     override fun shouldOverrideUrlLoading(view: WebView, url: String) = true
-                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                        WebResourceResponse("text/plain", "utf-8", null)
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                        if (isAllowedHtmlPreviewRequest(request.isForMainFrame, request.url.toString())) return null
+                        return WebResourceResponse(
+                            "text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                        if (request.isForMainFrame) onLoadFailed()
+                    }
                 }
                 loadData(page, "text/html; charset=utf-8", "base64")
             }

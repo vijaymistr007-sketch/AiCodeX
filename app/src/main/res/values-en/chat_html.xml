@@ -3,6 +3,7 @@
     <string name="chat_html_preview">Preview</string>
     <string name="chat_html_mode">Offline preview · Scripts disabled</string>
     <string name="chat_html_error">Attachment unavailable or larger than 2 MiB</string>
+    <string name="chat_html_render_failed">Page preview failed. Switch to source or save the file.</string>
     <string name="chat_html_saved">Original HTML saved</string>
     <string name="chat_html_failed">Save failed</string>
 </resources>

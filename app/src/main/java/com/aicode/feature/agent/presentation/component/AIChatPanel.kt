@@ -96,6 +96,7 @@ import com.aicode.feature.onboarding.domain.OnboardingStep
 import com.aicode.feature.onboarding.presentation.onboardingTarget
 import com.aicode.feature.plugin.domain.PluginUiEntry
 import com.aicode.feature.plugin.presentation.PluginTipBanner
+import com.aicode.feature.settings.presentation.AgentEngineViewModel
 import com.aicode.feature.settings.presentation.SettingsViewModel
 import com.aicode.feature.settings.domain.model.DashboardContext
 import com.aicode.feature.workspace.domain.WorkspacePathMapper
@@ -227,6 +228,8 @@ fun AIChatPanel(
     modifier: Modifier = Modifier
 ) {
     val agentState by viewModel.agentState.collectAsStateWithLifecycle()
+    val agentEngineViewModel: AgentEngineViewModel = hiltViewModel()
+    val autoApprove by agentEngineViewModel.autoApprove.collectAsStateWithLifecycle()
     val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
     val messages = messagesState.messages
     val pendingScroll by viewModel.pendingScrollMessage.collectAsStateWithLifecycle()
@@ -1406,6 +1409,8 @@ fun AIChatPanel(
                 tokenEstimated = contextUsage?.estimated ?: false,
                 tokenUsage = tokenUsageSummary,
                 onCompact = compactAction,
+                autoApprove = autoApprove,
+                onAutoApproveChange = agentEngineViewModel::setAutoApprove,
                 tokenProgress = run {
                     val contextLimit = contextUsage?.inputBudget?.takeIf { it > 0 } ?: 0
                     if (contextLimit > 0) {

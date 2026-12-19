@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.sync.withLock
 
 class BrowserWorkspaceToken internal constructor(internal val workspaceRef: WorkspaceRef? = null)
 
@@ -35,13 +36,10 @@ class BrowserWorkspaceState @Inject constructor() {
     internal val handoff = _handoff.asStateFlow()
 
     internal suspend fun withManualPreview(token: BrowserWorkspaceToken, block: suspend () -> Unit) {
-        if (!modelCalls.tryLock()) return
-        try {
+        modelCalls.withLock {
             withOperation(token) {
                 if (_handoff.value == null) block()
             }
-        } finally {
-            modelCalls.unlock()
         }
     }
 

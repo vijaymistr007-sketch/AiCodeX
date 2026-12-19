@@ -9,6 +9,7 @@ import com.aicode.feature.agent.presentation.run.codexArtifacts
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -26,6 +27,16 @@ class ArtifactViewerTest {
         assertTrue(message.rendersActionRow())
         assertEquals(listOf(file), items.single { it.key == "a1" && it.isChunkFooter }.message.attachments)
         assertTrue(reconcileStreamingAssistants(listOf(stream), stream, messages, "s1").isEmpty())
+    }
+
+    @Test fun htmlSandboxAllowsOnlyItsMainDocumentAndDataImages() {
+        assertTrue(isAllowedHtmlPreviewRequest(true, "data:text/html;charset=utf-8;base64,PHN2Zz4="))
+        assertTrue(isAllowedHtmlPreviewRequest(false, "data:image/png;base64,aGVsbG8="))
+        assertFalse(isAllowedHtmlPreviewRequest(false, "https://example.com/image.png"))
+        assertFalse(isAllowedHtmlPreviewRequest(false, "data:text/html;base64,PHN2Zz4="))
+        assertTrue(isAllowedHtmlPreviewRequest(false, "data:image/svg+xml;base64,PHN2Zz4="))
+        assertFalse(isAllowedHtmlPreviewRequest(true, "https://example.com/page.html"))
+        assertFalse(isAllowedHtmlPreviewRequest(true, "data:text/htmlx;base64,PHN2Zz4="))
     }
 
     @Test fun validatesGeneratedAndLinkedTypesWithOriginalNames() {

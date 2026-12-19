@@ -883,20 +883,16 @@ fun AppNavigation(
                         navController.currentDestination?.route == "chat" && (item == null || currentArtifact(item))
                     if (!current()) return false
                     return try {
-                        kotlinx.coroutines.withTimeout(2_500L) {
-                            var opened = false
-                            browserWorkspace.withManualPreview(token) {
-                                manager.validateHtml(local, token)
-                                kotlinx.coroutines.yield()
-                                if (!current()) return@withManualPreview
-                                val id = manager.openNewTab(token) { manager.openHtml(local, token, it) }
-                                kotlinx.coroutines.yield()
-                                opened = current() && showBrowser(BrowserForeground(session, token, id))
-                            }
-                            opened
+                        var opened = false
+                        browserWorkspace.withManualPreview(token) {
+                            manager.validateHtml(local, token)
+                            kotlinx.coroutines.yield()
+                            if (!current()) return@withManualPreview
+                            val id = manager.openNewTab(token) { manager.openHtml(local, token, it) }
+                            kotlinx.coroutines.yield()
+                            opened = current() && showBrowser(BrowserForeground(session, token, id))
                         }
-                    } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
-                        false
+                        opened
                     } catch (_: com.aicode.feature.agent.domain.tool.browser.StaleBrowserWorkspaceException) {
                         false
                     } catch (e: kotlinx.coroutines.CancellationException) {

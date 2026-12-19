@@ -36,12 +36,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aicode.R
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.ThemeIcon
@@ -104,19 +101,12 @@ internal fun CollapsibleGroupHeader(
 internal fun settingsPageBackground(): Color =
     MaterialTheme.semanticColors.pageBackground
 
-/** Codex 风格等宽字体：用于分组小标题等标签文字。 */
-private val CodexMono = FontFamily(Font(R.font.jetbrains_mono_nl))
-
-/** 分组小标题：卡片上方等宽小字，左对齐。 */
+/** 设置分区标题：使用与正文一致的比例字体，轻量区分层级。 */
 @Composable
 internal fun SettingsGroupHeader(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLarge.copy(
-            fontFamily = CodexMono,
-            fontSize = 12.sp,
-            letterSpacing = 0.4.sp
-        ),
+        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.1.sp),
         fontWeight = FontWeight.Medium,
         color = MaterialTheme.semanticColors.subtleText,
         modifier = Modifier.padding(start = Spacing.xs, top = Spacing.lg, bottom = Spacing.sm)
@@ -140,6 +130,7 @@ internal fun SettingsGroup(
         shape = RoundedCornerShape(Radius.lg),
         color = MaterialTheme.semanticColors.cardSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 1.dp,
         shadowElevation = 0.dp
     ) {
         Column(content = content)

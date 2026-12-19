@@ -9,7 +9,10 @@ import com.aicode.feature.workspace.domain.WorkspacePathMapper
 import com.aicode.feature.workspace.domain.model.WorkspaceRef
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.yield
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -94,21 +97,33 @@ class BrowserPreviewTest {
         assertFalse(state.matchesTarget(target, "s", ref, "tab"))
     }
 
-    @Test fun manualAndModelPreviewCannotOverlapOrReplay() = runBlocking {
+    @Test fun manualAndModelPreviewWaitWithoutOverlappingOrReplaying() = runBlocking {
         val state = BrowserWorkspaceState()
         val token = requireNotNull(state.token.value)
+        val firstEntered = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
         var opens = 0
-        state.withManualPreview(token) {
-            assertTrue(state.modelCalls.isLocked)
-            opens++
-            state.withManualPreview(token) { opens++ }
+        val first = async {
+            state.withManualPreview(token) {
+                assertTrue(state.modelCalls.isLocked)
+                firstEntered.complete(Unit)
+                releaseFirst.await()
+                opens++
+            }
         }
+        firstEntered.await()
+        val second = async { state.withManualPreview(token) { opens++ } }
+        yield()
+        assertEquals(0, opens)
+        releaseFirst.complete(Unit)
+        first.await()
+        second.await()
         assertFalse(state.modelCalls.isLocked)
         val pending = state.beginHandoff(BrowserForeground("s", token, "tab"))
         state.withManualPreview(token) { opens++ }
         state.completeHandoff(pending.id, false)
         assertFalse(pending.completed.await())
-        assertEquals(1, opens)
+        assertEquals(2, opens)
         assertTrue(runCatching { state.withManualPreview(token) { error("load failed") } }.isFailure)
         assertFalse(state.modelCalls.isLocked)
     }

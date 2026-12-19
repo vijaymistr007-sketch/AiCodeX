@@ -28,6 +28,7 @@ class CodexProviderProfilesTest {
         for (size in listOf(32000, 64000)) {
             val profiles = mapOf("a" to CodexModelProfile(contextWindow = size))
             first.save("p", "Test", url, "a", "", profiles = profiles)
+            assertEquals(listOf("a"), first.providers.value.single().availableModelIds())
             assertWindow(size)
         }
         first.save("p", "Test", url, "a", "", profiles = emptyMap())
@@ -51,6 +52,30 @@ class CodexProviderProfilesTest {
         assertWindow(null)
         restored.save(id, "Test", url, "d", "")
         assertWindow(null)
+    }
+
+    @Test fun modelIdsPersistSeparatelyFromModelProfiles() = runBlocking {
+        val first = store()
+        val profiles = mapOf("a" to CodexModelProfile(contextWindow = 32000))
+        first.save(null, "Test", url, "a", "fixture", profiles = profiles, modelIds = listOf("a", "b", "c"))
+        val restored = store()
+        val id = restored.providers.value.single().id
+        assertEquals(listOf("a", "b", "c"), restored.providers.value.single().modelIds)
+        restored.save(id, "Test", url, "b", "", profiles = profiles, modelIds = listOf("b", "c"))
+        assertEquals(listOf("b", "c"), store().providers.value.single().modelIds)
+        assertEquals("b", store().providers.value.single().model)
+    }
+
+    @Test fun modelListRequiresUniqueIdsAndContainsItsDefault() = runBlocking {
+        val first = runCatching {
+            store().save(null, "Test", url, "a", "fixture", modelIds = listOf("a", "a"))
+        }
+        assertTrue(first.isFailure)
+        val second = runCatching {
+            store().save(null, "Test", url, "a", "fixture", modelIds = listOf("b"))
+        }
+        assertTrue(second.isFailure)
+        assertTrue(store().providers.value.isEmpty())
     }
 
     @Test fun invalidWindowDoesNotOverwriteSavedProfile() = runBlocking {

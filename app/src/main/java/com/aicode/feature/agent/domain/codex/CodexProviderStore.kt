@@ -40,8 +40,14 @@ data class CodexProvider(
     @SerializedName("model") val model: String,
     @Transient val keys: List<CodexKeyInfo> = emptyList(),
     @SerializedName("streamIdleSeconds") val streamIdleSeconds: Int? = null,
-    @SerializedName("profiles") val profiles: Map<String, CodexModelProfile>? = null
+    @SerializedName("profiles") val profiles: Map<String, CodexModelProfile>? = null,
+    @SerializedName("modelIds") val modelIds: List<String>? = null
 )
+
+internal fun CodexProvider.availableModelIds() = buildList {
+    if (modelIds != null) addAll(modelIds) else addAll(profiles.orEmpty().keys)
+    add(model)
+}.filter { it.isNotBlank() }.distinct()
 
 class CodexLaunchConfig(
     val args: List<String>,
@@ -140,7 +146,8 @@ class CodexProviderStore internal constructor(
         apiKey: String,
         streamIdleSeconds: Int? = null,
         headers: Map<String, String>? = null,
-        profiles: Map<String, CodexModelProfile>? = null
+        profiles: Map<String, CodexModelProfile>? = null,
+        modelIds: List<String>? = null
     ) = update { state ->
         val old = id?.let { target ->
             requireNotNull(state.entries.find { it.provider.id == target }) { "供应商不存在" }
@@ -157,9 +164,21 @@ class CodexProviderStore internal constructor(
             require(MODEL.matches(key)) { "请输入有效的模型 ID" }
             profile.contextWindow?.let { require(it > 0) { "上下文窗口必须为正数" } }
         }
+        val availableModels = modelIds?.map { it.trim() } ?: buildList {
+            old?.provider?.let { existing ->
+                addAll(existing.availableModelIds())
+            }
+            addAll(modelProfiles.orEmpty().keys)
+            add(modelId)
+        }.distinct()
+        require(availableModels.isNotEmpty() && availableModels.all { MODEL.matches(it) }) {
+            "请添加有效的模型 ID"
+        }
+        require(availableModels.distinct().size == availableModels.size) { "模型 ID 不能重复" }
+        require(modelId in availableModels) { "默认模型必须属于已添加模型" }
         val provider = CodexProvider(
             id ?: "custom_${UUID.randomUUID()}", label, url, modelId,
-            streamIdleSeconds = streamIdleSeconds, profiles = modelProfiles
+            streamIdleSeconds = streamIdleSeconds, profiles = modelProfiles, modelIds = availableModels
         )
         val stored = old?.takeIf { it.provider.baseUrl == url }
         val resolved = validateHeaders(headers ?: stored?.headers.orEmpty())

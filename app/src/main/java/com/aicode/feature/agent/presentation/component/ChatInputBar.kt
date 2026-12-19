@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -183,6 +184,8 @@ internal fun ChatInputBar(
     tokenEstimatePending: Boolean = false,
     tokenUsage: TokenUsageSummary? = null,
     onCompact: (() -> Unit)? = null,
+    autoApprove: Boolean,
+    onAutoApproveChange: (Boolean) -> Unit,
     todoItems: List<TodoItem> = emptyList(),
     sessionId: String,
     modelSwitchEnabled: Boolean,
@@ -308,15 +311,6 @@ internal fun ChatInputBar(
                     )
                     .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
             ) {
-                if (value.isEmpty() && inputFieldValue.text.isEmpty() && pendingAttachments.isEmpty()) {
-                    androidx.compose.runtime.key(sessionId) {
-                        ChatReviewActions { command ->
-                            if (inputFieldValue.text.isEmpty()) {
-                                updateDraft(TextFieldValue(command, TextRange(command.length)))
-                            }
-                        }
-                    }
-                }
                 PendingAttachmentPreviewList(
                     attachments = pendingAttachments,
                     onRemoveAttachment = onRemoveAttachment
@@ -385,7 +379,20 @@ internal fun ChatInputBar(
                         contentDescription = stringResource(R.string.chat_add_attachment),
                         onClick = { showAttachmentSheet = true }
                     )
-                    Box(Modifier.weight(1f).padding(horizontal = Spacing.sm)) {
+                    FilterChip(
+                        selected = autoApprove,
+                        onClick = { onAutoApproveChange(!autoApprove) },
+                        label = { Text(stringResource(R.string.settings_agent_engine_auto_approve), maxLines = 1) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = FeatherIcons.Shield,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.padding(start = Spacing.xs)
+                    )
+                    Box(Modifier.weight(1f).padding(horizontal = Spacing.xs)) {
                         if (sessionId.isNotBlank()) key(sessionId) {
                             ChatModelSwitch(sessionId, enabled = modelSwitchEnabled && !isBusy)
                         }

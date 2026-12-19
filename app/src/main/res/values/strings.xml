@@ -2756,7 +2756,7 @@
     <string name="settings_agent_engine_codex_desc">外部 Codex app-server，JSON-RPC over stdio</string>
     <string name="settings_agent_engine_active">使用中</string>
     <string name="settings_agent_engine_auto_approve">自动审批</string>
-    <string name="settings_agent_engine_auto_approve_desc">自动允许常规命令和文件操作、内置浏览器的普通操作和本地预览，以及常规 MCP 和插件调用。回传外部网页内容、输入凭据等需本人操作的事项仍需你确认。</string>
+    <string name="settings_agent_engine_auto_approve_desc">自动允许常规命令和文件操作、内置浏览器的普通操作和本地预览（含 localhost、127.0.0.1 页面回传），以及常规 MCP 和插件调用。回传外部网页内容、输入凭据等需本人操作的事项仍需你确认。聊天发送栏也可快速切换。</string>
     <string name="settings_agent_engine_note">Codex CLI 已内置。请登录账号或配置供应商。</string>
     <string name="settings_codex_prompt">提示词</string>
     <string name="cx_builtin_prompt">默认：Codex 内置提示词 + AGENTS.md</string>

@@ -7,6 +7,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
@@ -26,6 +28,7 @@ import compose.icons.feathericons.Eye
 import compose.icons.feathericons.EyeOff
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,6 +76,7 @@ import com.aicode.core.ui.AdaptiveModalBottomSheet
 import com.aicode.core.ui.AppTextField
 import com.aicode.feature.agent.domain.codex.CodexModelProfile
 import com.aicode.feature.agent.domain.codex.CodexProvider
+import com.aicode.feature.agent.domain.codex.availableModelIds
 import com.aicode.feature.agent.presentation.component.AgentActionButton
 import com.aicode.feature.settings.presentation.CodexProviderViewModel
 import compose.icons.FeatherIcons
@@ -80,6 +84,7 @@ import compose.icons.feathericons.Check
 import compose.icons.feathericons.Plus
 import compose.icons.feathericons.Server
 import compose.icons.feathericons.Terminal
+import compose.icons.feathericons.Trash2
 
 /**
  * 「自定义供应商」设置页：管理 Codex 的 baseUrl / 模型 / 多把 API Key。
@@ -155,7 +160,9 @@ fun CodexProviderSection(
                     SettingsRow(
                         icon = FeatherIcons.Server,
                         title = provider.name,
-                        subtitle = "${provider.model} · ${provider.baseUrl}",
+                        subtitle = "${provider.model} · ${stringResource(R.string.cxprovider_counts,
+                            provider.availableModelIds().size,
+                            provider.keys.size)}\n${provider.baseUrl}",
                         onClick = {
                             editingProvider = provider
                             viewModel.clearQuery()
@@ -206,8 +213,8 @@ fun CodexProviderSection(
             onTest = viewModel::testModel,
             onQuery = viewModel::queryModels,
             clearQuery = viewModel::clearQuery,
-            onSave = { name, baseUrl, model, apiKey, seconds, headers, profiles, onSaved ->
-                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, seconds, headers, profiles, onSaved)
+            onSave = { name, baseUrl, model, apiKey, seconds, headers, profiles, modelIds, onSaved ->
+                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, seconds, headers, profiles, modelIds, onSaved)
             },
             onImportKeys = { text ->
                 currentEditing?.let { viewModel.importKeys(it.id, text) }
@@ -268,7 +275,7 @@ private fun CodexProviderEditor(
     onTest: (String, String, String, Map<String, String>?, String, String?) -> Unit,
     onQuery: (String, String, String?, Map<String, String>?) -> Unit,
     clearQuery: () -> Unit,
-    onSave: (String, String, String, String, Int?, Map<String, String>?, Map<String, CodexModelProfile>, () -> Unit) -> Unit,
+    onSave: (String, String, String, String, Int?, Map<String, String>?, Map<String, CodexModelProfile>, List<String>, () -> Unit) -> Unit,
     onImportKeys: (String) -> Unit,
     onSelectKey: (String) -> Unit,
     onDeleteKey: (String) -> Unit,
@@ -279,7 +286,17 @@ private fun CodexProviderEditor(
     var baseUrl by remember(provider?.id) { mutableStateOf(provider?.baseUrl.orEmpty()) }
     var model by remember(provider?.id) { mutableStateOf(provider?.model.orEmpty()) }
     var profiles by remember(provider?.id) { mutableStateOf(provider?.profiles.orEmpty()) }
+    val modelIds = remember(provider?.id) {
+        mutableStateListOf<String>().apply {
+            addAll(provider?.availableModelIds().orEmpty())
+        }
+    }
     var showModelEditor by remember(provider?.id) { mutableStateOf(false) }
+    var editingModelId by remember(provider?.id) { mutableStateOf<String?>(null) }
+    var newModelId by remember(provider?.id) { mutableStateOf("") }
+    val duplicateManualModel = newModelId.trim().isNotEmpty() && newModelId.trim() in modelIds
+    var modelSearch by remember(provider?.id) { mutableStateOf("") }
+    var modelError by remember(provider?.id) { mutableStateOf(false) }
     var apiKey by remember(provider?.id) { mutableStateOf("") }
     var importText by remember(provider?.id) { mutableStateOf("") }
 
@@ -372,7 +389,9 @@ private fun CodexProviderEditor(
                                 if (badHeaders) headersOpen = true
                             }
                             badModel -> modelTab = true
-                            else -> onSave(name, baseUrl, model, apiKey, seconds, headers, profiles, onDismiss)
+                            modelIds.isEmpty() -> modelTab = true
+                            model.trim() !in modelIds -> modelTab = true
+                            else -> onSave(name, baseUrl, model, apiKey, seconds, headers, profiles, modelIds.toList(), onDismiss)
                         }
                     }) {
                         Text(stringResource(R.string.common_save),
@@ -427,32 +446,111 @@ private fun CodexProviderEditor(
             ) {
             if (modelTab) {
             EditorGroup(R.string.cxedit_models) {
-            AppTextField(
-                value = model,
-                isError = attempted && badModel,
-                onValueChange = { model = it },
-                label = stringResource(R.string.codex_provider_model_id),
-                placeholder = stringResource(R.string.codex_provider_model_hint)
-            )
-            if (attempted && badModel) CodexFieldError(R.string.cxedit_invalid_model)
-            TextButton(onClick = { focus.clearFocus(); showModelEditor = true }) {
-                Text(stringResource(R.string.provider_edit_model))
-            }
-            if (showModelEditor) {
-                CodexModelEditor(
-                    model = model.trim(),
-                    saved = profiles,
-                    entries = entries,
-                    onDismiss = { showModelEditor = false },
-                    onApply = { modelId, profile ->
-                        model = modelId
-                        profiles = profiles + (modelId to profile)
-                        showModelEditor = false
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.cxmodel_added, modelIds.size),
+                        Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (models.isNotEmpty()) {
+                        TextButton(onClick = {
+                            val additions = models.filterNot { it in modelIds }
+                            modelIds.addAll(additions)
+                            profiles = profiles + additions.mapNotNull { modelId ->
+                                entries[modelId]?.let { modelId to it }
+                            }
+                            if (model.isBlank()) model = modelIds.firstOrNull().orEmpty()
+                        }) { Text(stringResource(R.string.cxmodel_add_all)) }
                     }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    AppTextField(
+                        value = newModelId,
+                        onValueChange = { newModelId = it },
+                        modifier = Modifier.weight(1f),
+                        label = stringResource(R.string.cxmodel_add_manual),
+                        placeholder = stringResource(R.string.codex_provider_model_hint),
+                        isError = newModelId.isNotBlank() && (!codexModelId.matches(newModelId.trim()) || duplicateManualModel)
+                    )
+                    TextButton(enabled = codexModelId.matches(newModelId.trim()) && !duplicateManualModel,
+                        onClick = {
+                            val next = newModelId.trim()
+                            modelIds.add(next)
+                            if (model.isBlank()) model = next
+                            newModelId = ""
+                        }) { Text(stringResource(R.string.cxmodel_add)) }
+                }
+                if (duplicateManualModel) Text(stringResource(R.string.cxmodel_duplicate),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                AppTextField(
+                    value = modelSearch,
+                    onValueChange = { modelSearch = it },
+                    placeholder = stringResource(R.string.cxmodel_search),
+                    leadingIcon = { Icon(FeatherIcons.Server, null, Modifier.size(18.dp)) }
                 )
-            }
-            Text(formats.getValue(format), style = MaterialTheme.typography.labelLarge)
-            testModel()
+                val managed = modelIds.filter { filterCodexModels(listOf(it), modelSearch).isNotEmpty() }
+                if (managed.isEmpty()) {
+                    Text(stringResource(if (modelIds.isEmpty()) R.string.cxmodel_empty else R.string.cxprovider_no_match),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.semanticColors.subtleText)
+                } else {
+                    LazyColumn(
+                        Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+                    ) {
+                        items(managed, key = { it }) { modelId ->
+                            ManagedModelCard(
+                                modelId = modelId,
+                                isDefault = modelId == model,
+                                profile = profiles[modelId] ?: entries[modelId],
+                                canRemove = modelIds.size > 1,
+                                canTest = canQuery && format == "responses" && !busy && !querying,
+                                testing = testing,
+                                testResult = testResult.takeIf { testedModel == modelId },
+                                onTest = {
+                                    testedModel = modelId
+                                    onTest(baseUrl, apiKey, modelId, headers, format, id)
+                                },
+                                onSetDefault = { model = modelId },
+                                onEdit = { editingModelId = modelId; showModelEditor = true },
+                                onRemove = {
+                                    modelIds.remove(modelId)
+                                    profiles = profiles - modelId
+                                    if (model == modelId) model = modelIds.firstOrNull().orEmpty()
+                                }
+                            )
+                        }
+                    }
+                }
+                if (modelError) Text(stringResource(R.string.cxmodel_duplicate), color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall)
+                if (attempted && (modelIds.isEmpty() || model !in modelIds)) CodexFieldError(R.string.cxedit_invalid_model)
+                if (showModelEditor) {
+                    val target = editingModelId ?: newModelId.trim().takeIf { it in modelIds } ?: model
+                    CodexModelEditor(
+                        model = target,
+                        saved = profiles,
+                        entries = entries,
+                        existingModelIds = modelIds.toSet(),
+                        onDismiss = { showModelEditor = false; editingModelId = null },
+                        onApply = { modelId, profile ->
+                            val oldId = editingModelId
+                            if (oldId != null && oldId != modelId && modelId in modelIds) {
+                                modelError = true
+                            } else {
+                                if (oldId != null && oldId != modelId) {
+                                    val index = modelIds.indexOf(oldId)
+                                    if (index >= 0) modelIds[index] = modelId
+                                    profiles = profiles - oldId
+                                    if (model == oldId) model = modelId
+                                } else if (modelId !in modelIds) {
+                                    modelIds.add(modelId)
+                                }
+                                profiles = profiles + (modelId to profile)
+                                editingModelId = null
+                                modelError = false
+                                showModelEditor = false
+                            }
+                        }
+                    )
+                }
             }
             EditorGroup(R.string.cxfull_list) {
                 AgentActionButton(
@@ -461,90 +559,46 @@ private fun CodexProviderEditor(
                     onClick = { focus.clearFocus(); onQuery(baseUrl, apiKey, id, headers) },
                     enabled = !querying && !testing && canQuery && !busy
                 )
-                Text(
-                    stringResource(R.string.cxcheck_scope),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.semanticColors.subtleText
-                )
-                if (!canQuery) {
-                    Text(
-                        text = stringResource(R.string.cxfull_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.semanticColors.subtleText
-                    )
+                Text(stringResource(R.string.cxcheck_scope),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.semanticColors.subtleText)
+                if (!canQuery) Text(stringResource(R.string.cxfull_hint),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.semanticColors.subtleText)
+                if (querying) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                queryError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                if (!querying && elapsedMs != null && canQuery) {
+                    Text(stringResource(R.string.cxcheck_result, models.size, elapsedMs), style = MaterialTheme.typography.labelLarge)
                 }
-            if (querying) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            }
-            queryError?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-            if (!querying && elapsedMs != null && canQuery) {
-                Text(
-                    stringResource(R.string.cxcheck_result, models.size, elapsedMs),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                val membership = when {
-                    model.isBlank() -> R.string.cxcheck_unset
-                    model.trim() in models -> R.string.cxcheck_listed
-                    else -> R.string.cxcheck_missing
-                }
-                Text(stringResource(membership), style = MaterialTheme.typography.bodySmall)
-            }
-            if (models.isNotEmpty()) {
-                val matches = remember(models, search) { filterCodexModels(models, search) }
-                AppTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    label = stringResource(R.string.cxprovider_search),
-                    placeholder = stringResource(R.string.cxprovider_search_hint)
-                )
-                if (matches.isEmpty()) {
-                    Text(stringResource(R.string.cxprovider_no_match), style = MaterialTheme.typography.bodySmall)
-                } else {
-                Text(
-                    text = stringResource(R.string.codex_provider_choose_model),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(Radius.mdLarge))
-                        .padding(Spacing.sm)
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(key(search) { rememberScrollState() })
-                ) {
-                    matches.forEach { item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { focus.clearFocus(); model = item }
-                                .padding(vertical = Spacing.md),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = item,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (item == model) {
-                                Icon(
-                                    imageVector = FeatherIcons.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                val available = models.filterNot { it in modelIds }
+                if (available.isNotEmpty()) {
+                    AppTextField(value = search, onValueChange = { search = it },
+                        label = stringResource(R.string.cxprovider_search), placeholder = stringResource(R.string.cxprovider_search_hint))
+                    val matches = remember(available, search) { filterCodexModels(available, search) }
+                    if (matches.isEmpty()) Text(stringResource(R.string.cxprovider_no_match), style = MaterialTheme.typography.bodySmall)
+                    else LazyColumn(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.lg))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .heightIn(max = 280.dp).padding(Spacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                    ) {
+                        items(matches, key = { it }) { item ->
+                            val profile = entries[item]
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.mdLarge))
+                                .clickable {
+                                    modelIds.add(item)
+                                    if (model.isBlank()) model = item
+                                    profile?.let { profiles = profiles + (item to it) }
+                                }.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(item, style = MaterialTheme.typography.bodyMedium)
+                                    profile?.contextWindow?.let { Text(stringResource(R.string.cxmodel_context, "${(it + 999) / 1000}K"),
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.semanticColors.subtleText) }
+                                }
+                                Icon(FeatherIcons.Plus, stringResource(R.string.cxmodel_add), tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
                 }
-                }
-            }
             }
             } else {
             ProviderLabel(R.string.codex_provider_name)
@@ -752,6 +806,73 @@ private fun CodexProviderEditor(
             if (format != "responses") CodexFieldError(R.string.cxfull_diagnostic)
         }
         }
+    }
+}
+
+@Composable
+private fun ManagedModelCard(
+    modelId: String,
+    isDefault: Boolean,
+    profile: CodexModelProfile?,
+    canRemove: Boolean,
+    canTest: Boolean,
+    testing: Boolean,
+    testResult: String?,
+    onTest: () -> Unit,
+    onSetDefault: () -> Unit,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(Radius.lg),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(modelId, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (isDefault) ModelBadge(stringResource(R.string.cxmodel_default), selected = true)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                if (profile?.contextWindow != null) {
+                    ModelBadge(stringResource(R.string.cxmodel_context, "${(profile.contextWindow + 999) / 1000}K"))
+                } else ModelBadge(stringResource(R.string.cxmodel_unknown))
+                if (profile?.imageInput == true) ModelBadge(stringResource(R.string.cxmodel_image))
+                if (profile?.tools == true) ModelBadge(stringResource(R.string.cxmodel_tools))
+                if (profile?.reasoning == true) ModelBadge(stringResource(R.string.cxmodel_reasoning))
+            }
+            testResult?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                TextButton(onClick = onTest, enabled = canTest && !testing, contentPadding = PaddingValues(horizontal = Spacing.sm)) {
+                    Text(stringResource(if (testing) R.string.cxfull_testing else R.string.cxmodel_test))
+                }
+                if (!isDefault) TextButton(onClick = onSetDefault, contentPadding = PaddingValues(horizontal = Spacing.sm)) {
+                    Text(stringResource(R.string.cxmodel_make_default))
+                }
+                TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = Spacing.sm)) {
+                    Text(stringResource(R.string.cxmodel_edit))
+                }
+                androidx.compose.material3.IconButton(onClick = onRemove, enabled = canRemove) {
+                    Icon(FeatherIcons.Trash2, stringResource(R.string.cxmodel_delete),
+                        tint = if (canRemove) MaterialTheme.colorScheme.error else MaterialTheme.semanticColors.subtleText)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelBadge(text: String, selected: Boolean = false) {
+    Surface(
+        shape = RoundedCornerShape(Radius.pill),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.semanticColors.capsuleSurface
+    ) {
+        Text(text, Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1)
     }
 }
 

@@ -2,6 +2,7 @@ package com.aicode.core.theme
 
 import android.os.Build
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -11,11 +12,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -140,8 +140,13 @@ object StorageUsagePalette {
     val Apk = Color(0xFF64748B)
 }
 
-/** Codex 风格等宽字体：标签与按钮文字使用等宽字体。 */
-private val CodexMono = FontFamily(Font(com.aicode.R.font.jetbrains_mono_nl))
+private val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(Radius.xs),
+    small = RoundedCornerShape(Radius.sm),
+    medium = RoundedCornerShape(Radius.mdLarge),
+    large = RoundedCornerShape(Radius.xl),
+    extraLarge = RoundedCornerShape(24.dp)
+)
 
 private val AppTypography = Typography().run {
     copy(
@@ -151,9 +156,8 @@ private val AppTypography = Typography().run {
         bodyLarge = bodyLarge.copy(lineHeight = 24.sp),
         bodyMedium = bodyMedium.copy(lineHeight = 21.sp),
         labelLarge = labelLarge.copy(
-            fontFamily = CodexMono,
             fontWeight = FontWeight.Medium,
-            letterSpacing = 0.sp
+            letterSpacing = 0.1.sp
         )
     )
 }
@@ -193,6 +197,7 @@ fun AIEditorTheme(
         MaterialTheme(
             colorScheme = themeColors.colorScheme,
             typography = AppTypography,
+            shapes = AppShapes,
             content = content
         )
     }

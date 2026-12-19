@@ -53,7 +53,7 @@ class CodexProviderViewModel @Inject constructor(
         streamIdleSeconds: Int?,
         headers: Map<String, String>? = null,
         onSuccess: () -> Unit = {}
-    ) = saveProvider(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers, null, onSuccess)
+    ) = saveProvider(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers, null, null, onSuccess)
 
     fun save(
         id: String?,
@@ -64,8 +64,9 @@ class CodexProviderViewModel @Inject constructor(
         streamIdleSeconds: Int?,
         headers: Map<String, String>? = null,
         profiles: Map<String, CodexModelProfile>,
+        modelIds: List<String>,
         onSaved: () -> Unit = {}
-    ) = saveProvider(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers, profiles, onSaved)
+    ) = saveProvider(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers, profiles, modelIds, onSaved)
 
     private fun saveProvider(
         id: String?,
@@ -76,11 +77,12 @@ class CodexProviderViewModel @Inject constructor(
         streamIdleSeconds: Int?,
         headers: Map<String, String>?,
         profiles: Map<String, CodexModelProfile>?,
+        modelIds: List<String>?,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
             _busy.value = true
-            runCatching { store.save(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers, profiles) }
+            runCatching { store.save(id, name, baseUrl, model, apiKey, streamIdleSeconds, headers, profiles, modelIds) }
                 .onSuccess {
                     _message.value = context.getString(R.string.codex_provider_saved)
                     onSuccess()

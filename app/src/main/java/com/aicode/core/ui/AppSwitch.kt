@@ -23,16 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.aicode.core.theme.Radius
+import com.aicode.core.theme.semanticColors
 
 /**
  * 全局统一的精致紧凑型开关组件：
  * - 紧凑尺寸（42.dp × 24.dp），告别 Material 3 默认 Switch 的笨重厚重感；
- * - 纯白微阴影圆形滑块 + 丝滑平移动画；
- * - 浅色模式为品牌蓝 / 柔和浅灰轨道；深色模式为亮蓝 / 暗灰蓝轨道。
+ * - 主题表面色滑块 + 丝滑平移动画；
+ * - 开关轨道跟随当前主题主色与语义表面色，适配所有内置、动态及自定义主题。
  */
 @Composable
 fun AppSwitch(
@@ -42,13 +42,10 @@ fun AppSwitch(
     enabled: Boolean = true,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() }
 ) {
-    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
-
     // 轨道颜色
     val targetTrackColor = when {
         checked -> MaterialTheme.colorScheme.primary
-        isLight -> Color(0xFFE2E8F0)
-        else -> Color(0xFF334155)
+        else -> MaterialTheme.semanticColors.buttonMutedBg
     }
     val animatedTrackColor by animateColorAsState(
         targetValue = targetTrackColor,
@@ -57,7 +54,7 @@ fun AppSwitch(
     )
 
     // 滑块颜色
-    val thumbColor = if (isLight) Color.White else Color(0xFFF8FAFC)
+    val thumbColor = MaterialTheme.colorScheme.surface
 
     // 滑块位移（轨道宽 42dp，内边距 2dp，滑块 20dp，位移范围 2dp -> 20dp）
     val thumbOffset by animateDpAsState(
@@ -87,7 +84,7 @@ fun AppSwitch(
             .alpha(if (enabled) 1f else 0.4f)
             .then(toggleModifier)
             .size(width = 42.dp, height = 24.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(Radius.pill))
             .background(animatedTrackColor),
         contentAlignment = Alignment.CenterStart
     ) {

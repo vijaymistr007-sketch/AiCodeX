@@ -102,6 +102,12 @@ internal class BrowserRequest(args: JsonObject) {
 internal fun BrowserRequest.requiresExportConfirmation(autoApprove: Boolean, localPage: Boolean) =
     exports && (!autoApprove || (!localPage && action != "listTabs"))
 
+internal fun isLoopbackBrowserUrl(url: String): Boolean {
+    val host = runCatching { URI(url).host }.getOrNull()
+        ?.removePrefix("[")?.removeSuffix("]") ?: return false
+    return host.equals("localhost", ignoreCase = true) || host == "127.0.0.1" || host == "::1"
+}
+
 private data class BrowserOutput(val text: String, val image: AgentImage? = null)
 
 class CodexBrowserExecutor @Inject constructor(
@@ -196,7 +202,7 @@ class CodexBrowserExecutor @Inject constructor(
                     }
                 }
                 workspace.requireCurrent(token)
-                if (request.requiresExportConfirmation(autoApprove, local != null)) {
+                if (request.requiresExportConfirmation(autoApprove, local != null || isLoopbackBrowserUrl(url))) {
                     val preview = context.getString(R.string.codex_web_preview, action, result.text)
                     record(preview, result.image)
                     if (!confirm(sessionId, R.string.codex_web_send, "$origin\n$preview")) {

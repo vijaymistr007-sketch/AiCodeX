@@ -17,6 +17,7 @@ import com.aicode.core.theme.Spacing
 import com.aicode.core.ui.AdaptiveModalBottomSheet
 import com.aicode.core.ui.AppTextField
 import com.aicode.feature.agent.domain.codex.CodexProvider
+import com.aicode.feature.agent.domain.codex.availableModelIds
 import com.aicode.feature.agent.domain.codex.CodexProviderQuery
 import com.aicode.feature.agent.domain.codex.CodexProviderStore
 import com.aicode.feature.settings.presentation.AgentEngineViewModel
@@ -114,6 +115,7 @@ internal fun ChatModelPicker(
                             if (active != null && active.isNotBlank()) add(active)
                             if (provider == null) add("") else {
                                 add(provider.model)
+                                addAll(provider.availableModelIds())
                                 addAll(fetched[provider.id].orEmpty())
                             }
                         }.distinct()
