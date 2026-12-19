@@ -71,6 +71,7 @@ internal data class TurnHeaderState(
     val endMessageId: String?,
     /** 该轮是否仍在执行（末轮且 agent 忙）。 */
     val running: Boolean,
+    val incomplete: Boolean,
     /** 展开态（已含用户手动覆盖的结果）。 */
     val expanded: Boolean,
 )
@@ -219,6 +220,7 @@ internal fun buildChatItems(
                     key = headKey,
                     endMessageId = null,
                     running = running,
+                    incomplete = !running && leading.isIncompleteTurn(),
                     expanded = turnOverrides[headKey] ?: running,
                 ),
                 turnProcess = process,
@@ -246,6 +248,7 @@ internal fun buildChatItems(
                     key = stableTurnKey,
                     endMessageId = endAssistant?.id,
                     running = running,
+                    incomplete = !running && turn.messages.isIncompleteTurn(),
                     expanded = expanded,
                 ),
                 turnProcess = process,
@@ -254,6 +257,11 @@ internal fun buildChatItems(
         items += buildTurnPersistentItems(turn.messages, resultId)
     }
     return items
+}
+
+private fun List<AgentUIMessage>.isIncompleteTurn(): Boolean {
+    val end = lastOrNull { !it.isSystemCardInTurn() && (it.role == MessageRole.TOOL || it.isResultCandidate()) }
+    return if (end == null) any { !it.isSystemCardInTurn() } else end.role == MessageRole.TOOL || end.isError
 }
 
 internal fun flattenChatProcesses(items: List<ChatRenderItem>): List<ChatRenderItem> = buildList {

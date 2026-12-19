@@ -39,6 +39,38 @@ class ArtifactViewerTest {
         assertFalse(isAllowedHtmlPreviewRequest(true, "data:text/htmlx;base64,PHN2Zz4="))
     }
 
+    @Test fun htmlPreviewKeepsInlineScriptsInsideAnIsolatedFrame() {
+        val source = """<meta http-equiv="refresh" content="1"><iframe src="file:///x"></iframe>
+            <button onclick="start()">Run</button><script src="https://example.org/external.js"></script>
+            <script>function start(){window.s = '\"></iframe><b>example</b>'; requestAnimationFrame(start)}</script>"""
+        val page = org.jsoup.Jsoup.parse(htmlPreviewDocument(source))
+        val frame = page.select("iframe").single()
+        assertEquals("allow-scripts", frame.attr("sandbox"))
+        assertTrue(page.select("script,b").isEmpty())
+        val doc = org.jsoup.Jsoup.parse(frame.attr("srcdoc"))
+        assertTrue(doc.select("iframe,script[src],meta[http-equiv=refresh]").isEmpty())
+        assertTrue(doc.select("script").single().data().contains("requestAnimationFrame(start)"))
+        assertEquals("start()", doc.select("button").single().attr("onclick"))
+        val csp = doc.select("meta[http-equiv=Content-Security-Policy]").single().attr("content")
+        for (rule in listOf("default-src 'none'", "connect-src 'none'", "form-action 'none'", "frame-src 'none'")) {
+            assertTrue(rule, csp.contains(rule))
+        }
+    }
+
+    @Test fun explicitlyOfferOnlyTheUpdatedHtmlAtTheOriginalPath() {
+        val root = temp.newFolder("workspace").canonicalFile
+        val file = File(root, "demo.html").apply { writeText("1") }
+        val original = codexArtifacts("", root.path, listOf(file.name)).single()
+        val time = file.lastModified()
+        assertNull(updatedHtmlArtifact(root.path, original, time))
+        file.writeText("new version")
+        assertNull(validatedArtifact(root.path, original, time))
+        assertEquals(original.copy(sizeBytes = file.length()), updatedHtmlArtifact(root.path, original, time))
+        assertNull(updatedHtmlArtifact(root.path, original.copy(localPath = "/foreign/demo.html"), time))
+        Files.move(file.toPath(), File(root, "moved.html").toPath())
+        assertNull(updatedHtmlArtifact(root.path, original, time))
+    }
+
     @Test fun validatesGeneratedAndLinkedTypesWithOriginalNames() {
         val root = temp.newFolder("project").canonicalFile
         for (ext in listOf("png", "HTML", "pdf", "docx", "xlsx", "pptx", "zip", "kt", "txt")) {

@@ -81,6 +81,28 @@ class CodexSession(
         private set
 
     internal val turnIdleMs get() = client.turnIdleMs
+    internal val disconnected get() = client.disconnected
+
+    internal suspend fun latestTurn(expectedId: String): JsonObject? {
+        val thread = threadId ?: return null
+        if (expectedId.isBlank() || disconnected.isCompleted) return null
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                val page = client.request("thread/turns/list", buildJsonObject {
+                    put("threadId", thread)
+                    put("limit", 1)
+                    put("itemsView", "full")
+                }, closeOnFailure = false)
+                val turn = (page["data"] as? JsonArray)?.singleOrNull() as? JsonObject
+                turn?.takeIf { threadId == thread && it.routeId("id") == expectedId }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FileLogger.w(TAG, "Turn history unavailable: ${e.javaClass.simpleName}")
+            null
+        }
+    }
 
     internal fun takeUsage(turnId: String) = threadId?.let { client.usageLedger.take(it, turnId) }
 
@@ -142,7 +164,7 @@ class CodexSession(
         fun params(id: String?) = buildJsonObject {
             overrides?.let { put("config", it) }
             baseInstructions?.let { put("baseInstructions", it) }
-            put("developerInstructions", "在 AiCodex 中检查本地 HTML 时优先使用可用的 browser 工具在后台打开工作区路径并检查页面。无需让用户打开预览，只有确需用户本人操作时才使用 handoff。除非用户要求，否则不要为预览安装浏览器。完成文件任务时在回复中用 Markdown 链接列出实际交付文件及其工作区路径。")
+            put("developerInstructions", "生成或续写 HTML 时先检查现有文件，长文件分段写入后回读末尾，检查脚本完整性、启动入口及未填充的占位符。交互页面须验证实际启动，使用 WebGPU 时考虑不支持该能力的 WebView。可用时用 browser 在后台检查当前工作区 HTML，只有需要用户本人操作网页时才用 handoff。聊天内的文件预览独立于 browser，工具失败时如实说明未验证范围，仍交付可用文件。不要为预览安装浏览器或替用户切换页面。最终答复中用 Markdown 链接指向已确认存在的实际交付文件，使用 ~/workspace/ 下的完整相对路径。")
             cwd?.let { put("cwd", it) }
             model?.let { put("model", it) }
             // 只有 thread/start 接受 dynamicTools；旧线程的工具集合由 Codex rollout 固定。
@@ -463,6 +485,10 @@ class CodexSession(
             is CodexEvent.LoginCompleted -> false
             is CodexEvent.AccountUpdated, is CodexEvent.RateLimitsUpdated -> false
         }
+
+    internal fun retireTurn(expectedId: String) = synchronized(routing) {
+        if (activeTurnId == expectedId) clearTurn()
+    }
 
     private fun finish(id: String, turn: String) {
         if (id.isEmpty() || id == threadId) clearTurn()

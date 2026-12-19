@@ -11,13 +11,56 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
 
 class CodexRunLifecycleTest {
+    @Test fun completionReplacesPartialDeltasWithoutRepeatingProgress() {
+        val reply = CodexTurnReply()
+        reply.append("p", "正在写入")
+        reply.toolStarted()
+        assertNull(reply.result())
+        reply.append("a", "完成")
+        reply.message("a", Json.parseToJsonElement("""{"phase":"final_answer","text":"完成 [页面](~/workspace/index.html)"}""").jsonObject)
+        assertEquals("完成 [页面](~/workspace/index.html)", reply.result())
+        reply.message("b", Json.parseToJsonElement("""{"phase":"commentary","text":"检查中"}""").jsonObject)
+        assertNull(reply.result())
+        reply.message("c", Json.parseToJsonElement("""{"phase":"partial_answer","text":"半段"}""").jsonObject)
+        assertNull(reply.result())
+        reply.append("d", "\u200b\u3164")
+        assertNull(reply.result())
+    }
+
+    @Test fun historyRequiresExactCompletedTurnAndAnAnswerAfterToolUse() {
+        val page = """{"status":"completed","id":"t1","items":[{"type":"agentMessage","text":"will write"},{"type":"fileChange"},{"type":"agentMessage","text":"saved"}]}"""
+        fun read(text: String) = completedTurnReply(Json.parseToJsonElement(text).jsonObject, "t1")
+        assertEquals("saved", read(page))
+        assertNull(read(page.replace("t1", "t2")))
+        assertNull(read(page.replace("completed", "failed")))
+        assertNull(read(page.replace("saved", "")))
+        assertNull(read(page.replace("\"text\":\"saved\"", "\"phase\":\"commentary\",\"text\":\"wait\"")))
+        assertNull(read(page.replace(",{" + "\"type\":\"agentMessage\",\"text\":\"saved\"}", "")))
+    }
+
+    @Test fun longStreamRefreshIsBoundedAndFinalTextIsComplete() {
+        val tick = CodexStreamRefresh()
+        val reply = CodexTurnReply()
+        var count = 0
+        repeat(10_000) { n ->
+            reply.append("a", "abcdefghij")
+            if (tick.ready(n.toLong(), reply.length)) count++
+        }
+        assertTrue(count in 40..65)
+        assertTrue(tick.ready(10_000L, reply.length, force = true))
+        assertEquals("abcdefghij".repeat(10_000), reply.result())
+    }
+
     @Test fun onlyOwnerUnlocksUiBeforeQueueAdvances() {
         val owner = Job()
         val jobs = ConcurrentHashMap<String, Job>().apply { put("s", owner) }

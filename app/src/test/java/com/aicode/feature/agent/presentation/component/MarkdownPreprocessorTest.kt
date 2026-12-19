@@ -10,6 +10,18 @@ class MarkdownPreprocessorTest {
     private fun process(s: String) = MarkdownPreprocessor.process(s)
 
     @Test
+    fun longStreamingFenceMatchesPersistedMarkdown() {
+        val code = "val ok = a < b && b > 0\n".repeat(1024)
+        val open = "```kotlin\n$code"
+        val closed = open + "```\n\nA &amp; B"
+        assertEquals(open, MarkdownPreprocessor.process(open, cacheResult = false))
+        val final = MarkdownPreprocessor.process(closed, cacheResult = false)
+        assertTrue(final.contains(code))
+        assertTrue(final.endsWith("A & B"))
+        assertEquals(process(closed), final)
+    }
+
+    @Test
     fun `plain text unchanged`() {
         val t = "普通文本，没有特殊标记。"
         assertEquals(t, process(t))

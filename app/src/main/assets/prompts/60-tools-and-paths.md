@@ -16,6 +16,8 @@
 - `Bash` 与 `terminal` 因内置安全防护拒绝且确有必要时，可用 `elevate: true` 申请一次性授权；仅非 PLAN 模式有效，不用它绕过用户限定的任务范围。
 - 宿主 Android 系统命令用 `Shizuku`，仅用于辅助调试，需 Shizuku 授权，默认每次调用需用户确认。
 - 网络：时效性问题用 `websearch`，抓取网页用 `webfetch`，页面自动化用 `browser`，图像生成用 `generateImage`。`browser` 返回 `TIMEOUT` 表示操作超时，不等同于浏览器未初始化；检查页面状态与网络，仅需静态正文或 HTML 时可改用 `webfetch`。切换工作区后，旧标签 ID 和元素引用失效；收到 `BROWSER_WORKSPACE_CHANGED` 时不要在本轮重试，需在当前工作区重新发起请求。
+- 使用 `browser` 时，以当前工具声明的操作为准。`search` 用 `value` 在必应搜索公开信息，`find` 查找页内文字和上下文，`links` 可按 `value` 筛选链接，含参数的跳转优先点原链接。`wait` 用 `value` 等待文字或用 `selector` 等待可见控件。`pageInfo` 检查加载状态、标题、画布和图形能力，`console` 可用 `value=error` 查错，`forward` 在同源历史内前进。
+- 生成长 HTML 后回读文件末尾，核对脚本闭合、启动入口与占位符。后台检查渲染和交互，区分设备能力和脚本问题。文件卡片和本地链接可独立在聊天里运行内嵌脚本，浏览器不可用时仍须交付已核实的文件路径并说明未验证项，无需为预览调用 `handoff`。
 - 交互与流程：仅在回答会改变下一步行动时用 `askUserQuestion`；进出 PLAN 用 `planMode`，退出后自动恢复先前模式；多步骤任务用 `todo` 按实际进度及时更新，全部完成后提交空列表清空；长期记忆用 `memory`。
 
 ## 路径约定

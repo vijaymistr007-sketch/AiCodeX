@@ -5,13 +5,16 @@ import android.util.Base64
 import com.aicode.R
 import com.aicode.feature.agent.domain.codex.CodexApprovalDecision
 import com.aicode.feature.agent.domain.codex.CodexApprovalManager
+import com.aicode.feature.agent.domain.codex.CodexBrowserTool
 import com.aicode.feature.agent.domain.codex.CodexEvent
 import com.aicode.feature.agent.domain.codex.CodexSession
 import com.aicode.feature.agent.domain.codex.PendingCodexApproval
 import com.aicode.feature.agent.domain.model.AgentImage
 import com.aicode.feature.agent.domain.session.MessagePersistenceUseCase
+import com.aicode.feature.agent.domain.tool.browser.BrowserHostUnavailableException
 import com.aicode.feature.agent.domain.tool.browser.BrowserManager
 import com.aicode.feature.agent.domain.tool.browser.BrowserForeground
+import com.aicode.feature.agent.domain.tool.browser.StaleBrowserWorkspaceException
 import com.aicode.feature.agent.domain.tool.browser.workspaceHtml
 import com.aicode.feature.agent.domain.tool.browser.BrowserWorkspaceState
 import com.aicode.feature.agent.domain.tool.browser.BrowserWorkspaceToken
@@ -24,11 +27,18 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -60,7 +70,7 @@ internal fun browserArgumentFingerprint(arguments: JsonObject): String {
 }
 
 internal class BrowserRequest(args: JsonObject) {
-    private val fields = args.mapValues { (_, item) ->
+    private val fields = requireNotNull(CodexBrowserTool.normalize(args)).mapValues { (_, item) ->
         require(item is JsonPrimitive && item.isString)
         item.content.also { s ->
             require(s.length <= 2048 && s.none { it.isISOControl() || it in '\u202a'..'\u202e' })
@@ -70,12 +80,13 @@ internal class BrowserRequest(args: JsonObject) {
     val action = fields.getValue("action")
     val selector = fields["selector"]
     val direction = fields["direction"] ?: "down"
-    val url = fields["url"]
     val value = fields["value"]
+    val url = if (action == "search") BrowserManager.SEARCH_ENGINE_URL +
+        java.net.URLEncoder.encode(requireNotNull(value).trim(), "UTF-8") else fields["url"]
     val key = fields["key"]
     val tabId = fields["tabId"]
     val local = url?.takeUnless { it.startsWith("http://") || it.startsWith("https://") }?.let(::workspaceHtml)
-    val exports = action in setOf("status", "listTabs", "getText", "getBackbone", "console", "screenshot")
+    val exports = action in setOf("find", "links", "wait", "pageInfo", "status", "listTabs", "getText", "getBackbone", "console", "screenshot")
     init {
         val allowed = when (action) {
             "navigate", "newTab" -> setOf("url").also {
@@ -83,7 +94,10 @@ internal class BrowserRequest(args: JsonObject) {
             }
             "selectTab", "closeTab" -> setOf("tabId").also { require(!tabId.isNullOrBlank()) }
             "press" -> setOf("key").also { require(key in setOf("Enter", "Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ")) }
-            "reload", "back", "listTabs", "status" -> emptySet()
+            "reload", "back", "forward", "pageInfo", "listTabs", "status" -> emptySet()
+            "search" -> setOf("value").also { webUri(requireNotNull(url)) }
+            "find", "links", "console" -> setOf("value")
+            "wait" -> setOf("value", "selector")
             "click" -> setOf("selector")
             "fill", "select" -> setOf("selector", "value").also { requireNotNull(value) }
             "scroll" -> setOf("direction", "selector").also {
@@ -91,13 +105,16 @@ internal class BrowserRequest(args: JsonObject) {
                 require(selector == null || "direction" !in fields)
             }
             "getText" -> setOf("selector")
-            "getBackbone", "screenshot", "console", "handoff" -> emptySet()
+            "getBackbone", "screenshot", "handoff" -> emptySet()
             else -> error("action")
         }
         require(fields.keys.all { it == "action" || it in allowed })
         if (action in setOf("click", "fill", "select") || selector != null) require(!selector.isNullOrBlank())
     }
 }
+
+internal fun BrowserRequest.metadataOnly(url: String) =
+    action == "listTabs" || (action == "status" && (url.isEmpty() || url == "about:blank"))
 
 internal fun BrowserRequest.requiresExportConfirmation(autoApprove: Boolean, localPage: Boolean) =
     exports && (!autoApprove || (!localPage && action != "listTabs"))
@@ -107,6 +124,18 @@ internal fun isLoopbackBrowserUrl(url: String): Boolean {
         ?.removePrefix("[")?.removeSuffix("]") ?: return false
     return host.equals("localhost", ignoreCase = true) || host == "127.0.0.1" || host == "::1"
 }
+
+internal fun browserLinks(result: String): String = Json.parseToJsonElement(result).jsonArray
+    .mapNotNull { item ->
+        val title = item.jsonObject.getValue("title").jsonPrimitive.content
+        val href = item.jsonObject.getValue("href").jsonPrimitive.content
+        val uri = runCatching { webUri(href) }.getOrNull() ?: return@mapNotNull null
+        if (uri.rawQuery != null || uri.rawFragment != null || credential.containsMatchIn(title)) null
+        else if (title.contains("://") || title.any { it.isISOControl() }) href
+        else "${title.take(140)} · $href"
+    }.take(30).joinToString("\n")
+
+private class BrowserPageCheckException : IllegalStateException()
 
 private data class BrowserOutput(val text: String, val image: AgentImage? = null)
 
@@ -125,9 +154,9 @@ class CodexBrowserExecutor @Inject constructor(
     ) {
         var action = "browser"
         var replied = false
-        val failed = context.getString(R.string.codex_web_failed)
+        var failure = R.string.codex_web_workspace
         val denied = context.getString(R.string.codex_web_denied)
-        var status = failed
+        var status = context.getString(R.string.codex_web_failed)
         suspend fun record(text: String, image: AgentImage? = null, error: Boolean = false) {
             messages.persist(
                 sessionId, MessageRole.TOOL, text,
@@ -141,43 +170,55 @@ class CodexBrowserExecutor @Inject constructor(
         suspend fun runRequest(token: BrowserWorkspaceToken) {
             workspace.modelCalls.withLock {
                 workspace.requireCurrent(token)
+                failure = R.string.codex_web_arguments
                 val request = BrowserRequest(event.arguments)
                 action = request.action
-                val state = browser.state.value
+                failure = R.string.codex_web_workspace
+                val state = withContext(Dispatchers.Main.immediate) { browser.state.value }
                 require(state.workspaceToken === token)
+                failure = R.string.codex_web_changed
                 check(codex.ownsTurn(event.threadId, event.turnId) && workspace.handoff.value == null)
                 val targetTab = request.tabId?.let { id -> state.tabs.single { it.id == id } }
                 val url = request.url ?: targetTab?.url ?: state.url
                 val id = targetTab?.id ?: state.activeTabId
-                val local = request.local ?: withContext(Dispatchers.Main) { browser.previewPath(id, url) }
+                val metadata = request.metadataOnly(url)
+                if (!metadata && request.url == null && targetTab == null && (url.isEmpty() || url == "about:blank")) {
+                    status = context.getString(R.string.codex_web_empty)
+                    return@withLock
+                }
+                val local = if (metadata) null else request.local ?: withContext(Dispatchers.Main) { browser.previewPath(id, url) }
                 if (local != null) {
+                    failure = R.string.codex_web_file
                     require(!credential.containsMatchIn(local))
                     browser.validateHtml(local, token)
                     if (request.url == null) webUri(url)
                 }
+                failure = R.string.codex_web_arguments
                 val origin = when {
                     local != null -> local
-                    action == "listTabs" -> "tabs"
+                    metadata -> "tabs"
                     url.isEmpty() && action in setOf("selectTab", "closeTab") -> "blank"
                     else -> webUri(url).let { "${it.scheme}://${it.rawAuthority}" }
                 }
                 val detail = "$origin\n${event.arguments}"
                 require(detail.length <= 4096)
                 grants.removeAll { it.token !== token }
-                val grant = if (request.exports && action != "listTabs") {
+                val grant = if (request.exports && !metadata) {
                     val scope = if (local == null) origin else "$origin@${webUri(url).rawAuthority}"
                     BrowserGrant(sessionId, event.threadId, token, scope, action, browserArgumentFingerprint(event.arguments))
                 } else null
                 val manual = action == "handoff"
                 if (manual && local != null) {
-                    status = "本地文件可直接在聊天里查看，请继续后台检查并返回文件链接。"
+                    status = context.getString(R.string.codex_web_local_handoff)
                     return@withLock
                 }
+                failure = R.string.codex_web_failed
                 if (!manual && !autoApprove && !confirm(sessionId, R.string.codex_web_run, detail, grant)) {
                     status = denied
                     return@withLock
                 }
                 workspace.requireCurrent(token)
+                failure = R.string.codex_web_changed
                 check(codex.ownsTurn(event.threadId, event.turnId) && browser.state.value.tabs == state.tabs && browser.state.value.activeTabId == state.activeTabId)
                 val result = if (manual) {
                     require(state.activeTabId.isNotBlank())
@@ -197,12 +238,15 @@ class CodexBrowserExecutor @Inject constructor(
                             val current = browser.state.value
                             check(current.activeTabId == state.activeTabId && current.url == state.url)
                             check(current.tabs == state.tabs && workspace.handoff.value == null)
-                            execute(request, state.activeTabId.ifBlank { null }, token)
+                            failure = if (request.url != null) R.string.codex_web_navigation else R.string.codex_web_failed
+                            if (metadata && action == "status") BrowserOutput(context.getString(R.string.codex_web_empty))
+                            else execute(request, state.activeTabId.ifBlank { null }, token)
                         }
                     }
                 }
                 workspace.requireCurrent(token)
-                if (request.requiresExportConfirmation(autoApprove, local != null || isLoopbackBrowserUrl(url))) {
+                failure = R.string.codex_web_failed
+                if (request.requiresExportConfirmation(autoApprove, metadata || local != null || isLoopbackBrowserUrl(url))) {
                     val preview = context.getString(R.string.codex_web_preview, action, result.text)
                     record(preview, result.image)
                     if (!confirm(sessionId, R.string.codex_web_send, "$origin\n$preview")) {
@@ -230,6 +274,13 @@ class CodexBrowserExecutor @Inject constructor(
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             if (replied) throw e
+            status = context.getString(when {
+                e is StaleBrowserWorkspaceException || !workspace.isCurrent(token) -> R.string.codex_web_workspace
+                e is TimeoutCancellationException -> R.string.codex_web_timeout
+                e is BrowserHostUnavailableException -> R.string.codex_web_host
+                e is BrowserPageCheckException -> R.string.codex_web_page
+                else -> failure
+            })
         }
         if (!replied) codex.respondBrowser(event.requestId, false, status, null)
         record(status, error = !replied)
@@ -258,7 +309,7 @@ class CodexBrowserExecutor @Inject constructor(
     private suspend fun execute(request: BrowserRequest, tab: String?, token: BrowserWorkspaceToken): BrowserOutput {
         val done = context.getString(R.string.codex_web_done)
         when (request.action) {
-            "navigate", "newTab" -> {
+            "navigate", "newTab", "search" -> {
                 suspend fun load(id: String) {
                     if (request.local != null) browser.openHtml(request.local, token, id)
                     else browser.navigate(requireNotNull(request.url), id)
@@ -272,20 +323,44 @@ class CodexBrowserExecutor @Inject constructor(
                 check(if (request.action == "selectTab") browser.selectTab(id) else browser.closeTab(id))
                 return BrowserOutput(done)
             }
-            "listTabs" -> return BrowserOutput(browser.listTabs().joinToString("\n") { if (it.id == tab) "* ${it.id}" else it.id })
+            "listTabs" -> return BrowserOutput(browser.listTabs().joinToString("\n") {
+                if (it.id == tab) "* ${it.id}" else it.id
+            }.ifEmpty { context.getString(R.string.codex_web_empty) })
         }
         require(!tab.isNullOrBlank())
         val url = browser.state.value.url
         suspend fun safePage() {
             browser.checkDocument(tab, url)
-            check(browser.evaluateJavaScript("if (location.href !== ${JsonPrimitive(url)}) return false; $SAFE_PAGE", tab) == "true")
+            if (browser.evaluateJavaScript("if (location.href !== ${JsonPrimitive(url)}) return false; $SAFE_PAGE", tab) != "true") {
+                throw BrowserPageCheckException()
+            }
             browser.checkDocument(tab, url)
         }
         safePage()
+        suspend fun inspect(): String {
+            browser.checkDocument(tab, url)
+            val script = "if (location.href !== ${JsonPrimitive(url)}) return null; " +
+                "return ($INSPECT)(${JsonPrimitive(request.action)}, ${JsonPrimitive(request.value)}, ${JsonPrimitive(request.selector)});"
+            val result = browser.evaluateJavaScript(script, tab)
+            if (result == null || result == "null") throw BrowserPageCheckException()
+            return result
+        }
         val text = when (request.action) {
+            "find", "pageInfo" -> inspect()
+            "links" -> browserLinks(inspect()).ifEmpty { context.getString(R.string.codex_web_no_links) }
+            "wait" -> {
+                val found = withTimeoutOrNull(9_000L) {
+                    while (inspect() != "true") delay(300L)
+                    true
+                }
+                context.getString(if (found == true) R.string.codex_web_found else R.string.codex_web_not_found)
+            }
             "status" -> "$tab · ${browser.state.value.title}\n${browser.getViewportInfo(tab)}"
             "reload" -> { browser.reload(tab); done }
-            "back" -> { check(browser.canGoBackWithinOrigin(tab)); check(browser.goBack(tab)); done }
+            "back", "forward" -> {
+                check(browser.navigateWithinOrigin(tab, url, request.action == "forward"))
+                done
+            }
             "press" -> { check(browser.pressKey(requireNotNull(request.key), tab)); done }
             "click", "fill", "select" -> {
                 // Resolve and check the element in the same DOM task as the mutation.
@@ -302,7 +377,7 @@ class CodexBrowserExecutor @Inject constructor(
             }
             "getText" -> browser.getText(request.selector, tab)
             "getBackbone" -> browser.getBackbone(tabId = tab)
-            "console" -> browser.getConsoleLogs(level = null, clear = false, tabId = tab)
+            "console" -> browser.getConsoleLogs(level = request.value, clear = false, tabId = tab)
             "screenshot" -> {
                 val image = requireNotNull(browser.screenshot(tab))
                 require(image.mimeType == "image/jpeg" && image.base64Data.length in 1..8_000_000)
@@ -318,6 +393,51 @@ class CodexBrowserExecutor @Inject constructor(
     }
 
     private companion object {
+        const val INSPECT = """function(action, value, selector) {
+            const visible = el => {
+                if (!el.getClientRects().length) return false;
+                const style = getComputedStyle(el);
+                if (style.visibility !== 'visible') return false;
+                for (let p = el; p; p = p.parentElement) if (getComputedStyle(p).opacity === '0') return false;
+                return true;
+            };
+            const clean = text => text.replace(/\s+/g, ' ').trim();
+            const keyword = clean(value || '').toLowerCase();
+            if (action === 'wait' && selector) return Array.from(document.querySelectorAll(selector)).some(visible);
+            if (action === 'find' || action === 'wait') {
+                const text = document.body && getComputedStyle(document.body).display !== 'none' ? clean(document.body.innerText) : '';
+                const lower = text.toLowerCase();
+                if (action === 'wait') return lower.includes(keyword);
+                let count = 0, index = 0;
+                const snippets = [];
+                if (keyword) while ((index = lower.indexOf(keyword, index)) !== -1) {
+                    if (++count <= 10) snippets.push(text.slice(Math.max(0, index - 60), index + Math.min(keyword.length, 120) + 60));
+                    index += keyword.length;
+                }
+                return {count, snippets};
+            }
+            if (action === 'links') {
+                const links = [];
+                for (const a of document.querySelectorAll('a[href]')) {
+                    if (!/^https?:$/.test(a.protocol) || a.username || a.password || !visible(a)) continue;
+                    const title = clean(a.innerText || a.title || a.getAttribute('aria-label') || '').slice(0, 140);
+                    const href = a.origin + a.pathname;
+                    if (href.length > 2048 || !(title + ' ' + href).toLowerCase().includes(keyword)) continue;
+                    links.push({title, href});
+                    if (links.length >= 30) break;
+                }
+                return links;
+            }
+            const headings = [];
+            for (const el of document.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+                if (visible(el)) headings.push([el.tagName, clean(el.innerText).slice(0, 120)]);
+                if (headings.length >= 24) break;
+            }
+            const canvases = document.querySelectorAll('canvas');
+            return {title: document.title.slice(0, 160), readyState: document.readyState, headings,
+                canvasCount: canvases.length, canvasSizes: Array.from(canvases).slice(0, 12).map(c => [c.width, c.height]),
+                viewport: [innerWidth, innerHeight], webgpuApi: !!navigator.gpu};
+        }"""
         const val SAFE_PAGE = """return /^https?:$/.test(location.protocol) && !Array.from(document.querySelectorAll('input,textarea,select,[contenteditable=true]')).some(el =>
             /passw|secret|token|api.?key|credential|otp|one-time|cc-|pin\b|密码|验证码|密钥/i.test([el.type,el.id,el.name,el.autocomplete,el.placeholder,el.getAttribute('aria-label')].join(' ')));"""
         const val INTERACT = """function(sel, value, select) {

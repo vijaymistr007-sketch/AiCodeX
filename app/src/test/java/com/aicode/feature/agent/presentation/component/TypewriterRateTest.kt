@@ -14,6 +14,20 @@ import org.junit.Test
  */
 class TypewriterRateTest {
 
+    @Test
+    fun longCodeSnapshotsPreserveCodePointBoundariesAndCompleteText() {
+        val code = "val n = 123\n".repeat(4096)
+        val pair = "\uD83D\uDE80"
+        for (text in listOf(code, pair + code + pair + "!", "中${pair}文$pair")) {
+            val total = text.codePointCount(0, text.length)
+            for (count in listOf(0, 1, 2, total / 2, total - 2, total - 1, total)) {
+                val expected = String(text.codePoints().limit(count.toLong()).toArray(), 0, count)
+                assertEquals(expected, typewriterPrefix(text, count, total))
+            }
+            assertTrue(typewriterPrefix(text, total, total) === text)
+        }
+    }
+
     private companion object {
         /** 模拟用的帧间隔（秒）：60fps。 */
         const val FRAME_SEC = 1f / 60f

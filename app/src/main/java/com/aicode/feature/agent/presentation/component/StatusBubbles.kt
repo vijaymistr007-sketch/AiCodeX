@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -395,16 +396,16 @@ private const val TYPEWRITER_RATE_WINDOW_MS = 500L
 private const val TYPEWRITER_RENDER_INTERVAL_MS = 24L
 
 /** 按码点数量截断字符串，避免把 emoji 等代理对截成孤立的半个字符。 */
-private fun truncateToCodePoints(text: String, codePoints: Int): String {
+internal fun typewriterPrefix(text: String, codePoints: Int, totalCodePoints: Int): String {
     if (codePoints <= 0) return ""
-    if (codePoints >= text.codePointCount(0, text.length)) return text
-    var index = 0
-    var count = 0
-    while (index < text.length && count < codePoints) {
-        index += Character.charCount(text.codePointAt(index))
-        count++
+    if (codePoints >= totalCodePoints) return text
+    val remaining = totalCodePoints - codePoints
+    val end = when {
+        totalCodePoints == text.length -> codePoints
+        remaining < codePoints -> text.offsetByCodePoints(text.length, -remaining)
+        else -> text.offsetByCodePoints(0, codePoints)
     }
-    return text.substring(0, index)
+    return text.substring(0, end)
 }
 
 /** 延续判据的前缀采样上限（字符）：只存指纹不存全文，避免大段流式文本进 saveable。 */
@@ -460,9 +461,6 @@ internal fun typewriterRate(lag: Float, arrivalRate: Float, drainRate: Float? = 
 internal fun typewriterDrainRate(lag: Float): Float =
     (lag / TYPEWRITER_DRAIN_SECONDS).coerceIn(TYPEWRITER_MIN_RATE, TYPEWRITER_DRAIN_MAX_RATE)
 
-/** 打字机当前渲染结果：[text] 为应渲染文本（上游全文的前缀），[settled] 表示是否已追平全文。 */
-internal data class TypewriterText(val text: String, val settled: Boolean)
-
 /**
  * 速率自适应打字机：显示文本滞后于上游累积文本，打字速度跟随模型吐字速度。
  *
@@ -471,13 +469,12 @@ internal data class TypewriterText(val text: String, val settled: Boolean)
  * [typewriterRate]：滞后被压在 [TYPEWRITER_LAG_TARGET] 附近，不会越积越多。
  *
  * 渲染文本每 [TYPEWRITER_RENDER_INTERVAL_MS] 快照一次（throttle 而非 debounce，
- * 保证打字期间渲染持续可见增长），把 md 解析频率压在 ~10fps；text 突变（换会话 /
+ * 保证打字期间渲染持续可见增长）。text 突变（换会话 /
  * 新一轮 / 重试）时补全为当前全文，之后继续跟着 delta 打字。
  *
  * 上游结束（[active] 变 false）**不再一帧补全**：剩余那一小段按 [typewriterDrainRate] 匀速
- * 打完（约 0.2 秒，硬上限 [TYPEWRITER_DRAIN_HARD_MS] 兜底），期间 [TypewriterText.settled]
- * 保持 false，调用方据此把这段文字的渲染交棒给刚落库的助手消息（见 AIChatPanel），
- * 打完后再让落库消息完全接管——用户看不到「整段突然跳出」，也看不到同一段文字重复两份。
+ * 打完（约 0.2 秒，硬上限 [TYPEWRITER_DRAIN_HARD_MS] 兜底）。仅在对应气泡内读取
+ * 返回的状态，避免每次快照都使整个聊天面板失效。
  *
  * 调用方应在 LazyColumn 之外持有本状态，避免尾巴 item 滚出视口被 dispose 后
  * 重新组合导致打字进度丢失。切页（chat 整棵子树离开 NavHost 组合）无法靠持有位置规避，
@@ -493,7 +490,7 @@ internal fun rememberTypewriterStreamingText(
      * 判定当成新一轮，把那段内容当着用户的面再逐字打一遍。
      */
     sessionKey: String? = null
-): TypewriterText {
+): State<String> {
     // 已渲染文本的长度与前缀指纹进 saveable：切页返回后据此延续打字进度，避免已输出的
     // 正文从头重打。校验不通过（期间换过轮或换过会话）时补全为当前全文而不是从头打字：
     // 挂载这一刻才第一次看到的文本对用户就是历史，重打一遍只会让人以为模型在重复输出。
@@ -505,7 +502,7 @@ internal fun rememberTypewriterStreamingText(
     var shownCodePoints by remember {
         mutableStateOf(restored.codePointCount(0, restored.length).toFloat())
     }
-    var renderText by remember { mutableStateOf(restored) }
+    val renderText = remember { mutableStateOf(restored) }
     // 上游到达事件窗口：(帧时间戳, 累计码点数)，用于估算吐字速率
     val arrivals = remember { ArrayDeque<Pair<Long, Int>>() }
     var lastArrivalNanos by remember { mutableStateOf(0L) }
@@ -513,7 +510,7 @@ internal fun rememberTypewriterStreamingText(
     var lastSessionKey by remember { mutableStateOf(sessionKey) }
     // 渲染文本与其 saveable 指纹必须同步更新，否则恢复时会拿指纹去校验另一段文本
     val commitRender: (String) -> Unit = { snapshot ->
-        renderText = snapshot
+        renderText.value = snapshot
         shownChars = snapshot.length
         shownHead = streamHeadFingerprint(snapshot)
     }
@@ -526,19 +523,21 @@ internal fun rememberTypewriterStreamingText(
         // 新一轮开头也走这条路径，但那时 text 只有第一个 delta 的几个字，补全与重打视觉上无差别。
         val sessionChanged = sessionKey != lastSessionKey
         lastSessionKey = sessionKey
-        if (sessionChanged || (lastText.isNotEmpty() && !text.startsWith(lastText))) {
-            shownCodePoints = text.codePointCount(0, text.length).toFloat()
+        val codePoints = text.codePointCount(0, text.length)
+        val longOutput = text.length >= 4_096
+        if (longOutput || sessionChanged || (lastText.isNotEmpty() && !text.startsWith(lastText))) {
+            shownCodePoints = codePoints.toFloat()
             commitRender(text)
             arrivals.clear()
             lastArrivalNanos = 0L
         }
         lastText = text
+        if (longOutput) return@LaunchedEffect
 
         // 上游结束进入收尾阶段：不再一帧补全（那正是「结束瞬间抽搐一下」的来源），
         // 剩余那点字按恒定速率匀速打完。此时 text 不会再变，收尾期间本协程不会被打断。
         val draining = !active
         val now = System.nanoTime()
-        val codePoints = text.codePointCount(0, text.length)
         // 收尾速率按「进入收尾时的剩余量」定，保证收尾时长恒定、且能精确打完（不残留小数）
         val drainRate = if (draining) {
             typewriterDrainRate((codePoints - shownCodePoints).coerceAtLeast(0f))
@@ -595,8 +594,8 @@ internal fun rememberTypewriterStreamingText(
                 // 渲染节流：到间隔就快照当前显示进度；追平瞬间强制渲染完整文本
                 val intervalNanos = TYPEWRITER_RENDER_INTERVAL_MS * 1_000_000L
                 if (frameNanos - lastRenderNanos >= intervalNanos || shownCodePoints >= codePoints) {
-                    val snapshot = truncateToCodePoints(text, shownCodePoints.toInt())
-                    if (snapshot != renderText) {
+                    val snapshot = typewriterPrefix(text, shownCodePoints.toInt(), codePoints)
+                    if (snapshot != renderText.value) {
                         lastRenderNanos = frameNanos
                         commitRender(snapshot)
                     }
@@ -604,10 +603,9 @@ internal fun rememberTypewriterStreamingText(
             }
         }
         // 追平后确保渲染完整文本（while 退出时 shownCodePoints 已到 available）
-        if (renderText != text) commitRender(text)
+        if (renderText.value != text) commitRender(text)
     }
-    // settled 直接由「渲染文本是否已等于上游全文」给出：收尾期间调用方据此决定渲染归属
-    return TypewriterText(text = renderText, settled = renderText == text)
+    return renderText
 }
 
 /**

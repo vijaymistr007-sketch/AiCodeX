@@ -531,7 +531,7 @@ class CodexAppServerClient(
                         ?: "turn: $status"
                     publish(CodexEvent.TurnFailed(threadId, turnId, message, status == "interrupted"))
                 } else {
-                    publish(CodexEvent.TurnCompleted(threadId, turnId, status))
+                    publish(CodexEvent.TurnCompleted(threadId, turnId, status, turn))
                 }
             }
             CodexMethods.ERROR -> {

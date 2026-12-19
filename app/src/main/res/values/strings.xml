@@ -1208,6 +1208,15 @@
     <string name="chat_tool_failed">工具执行失败</string>
     <string name="chat_tool_calls_count">%1$d 次工具调用</string>
     <string name="chat_turn_running">执行中</string>
+    <string name="chat_turn_incomplete">未完成</string>
+    <string name="chat_turn_interrupted">本轮已中断。</string>
+    <string name="chat_turn_idle">连续 %1$d 秒没有新进展，已停止等待。</string>
+    <string name="chat_turn_timeout">已达到 30 分钟的执行时限。</string>
+    <string name="chat_turn_no_result">工具已调用，但没有收到最终答复。可发送“检查当前文件并继续”。</string>
+    <string name="chat_turn_no_reply">本轮没有收到最终答复，请重试。</string>
+    <string name="chat_turn_incomplete_detail">本轮未完成。%1$s</string>
+    <string name="chat_turn_partial_files">已保留本轮写入的文件，内容可能不完整。</string>
+    <string name="chat_turn_partial">中断前的输出\n%1$s</string>
     <string name="chat_turn_completed">已完成 %1$s</string>
     <string name="chat_turn_completed_plain">已完成</string>
     <string name="chat_context_usage">上下文已用 %1$d%%</string>

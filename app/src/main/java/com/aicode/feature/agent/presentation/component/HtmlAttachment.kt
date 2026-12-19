@@ -1,7 +1,8 @@
 package com.aicode.feature.agent.presentation.component
 
-import android.text.TextUtils
-import android.util.Base64
+import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.view.View
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -31,6 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.aicode.R
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
@@ -39,6 +43,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,7 +62,22 @@ internal fun isAllowedHtmlPreviewRequest(isMainFrame: Boolean, url: String): Boo
     else mime in setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/svg+xml")
 }
 
-private data class HtmlSnapshot(val bytes: ByteArray, val source: String, val page: String)
+private class HtmlSnapshot(val bytes: ByteArray, val source: String, val page: String)
+
+internal fun htmlPreviewDocument(source: String): String {
+    val doc = Jsoup.parse(source)
+    doc.outputSettings().prettyPrint(false)
+    doc.select("iframe,frame,object,embed,link,base,meta[http-equiv],portal,script[src]").remove()
+    val policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; " +
+        "font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    doc.head().prependElement("meta").attr("http-equiv", "Content-Security-Policy").attr("content", policy)
+    // The source must stay inside srcdoc, even if a script contains quotes or closing iframe tags.
+    val escaped = doc.outerHtml().replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    return """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer">
+        <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" style="position:fixed;inset:0;border:0;width:100%;height:100%"
+        srcdoc="$escaped"></iframe>"""
+}
 
 private fun snapshot(path: String): HtmlSnapshot {
     val file = File(path)
@@ -74,30 +94,32 @@ private fun snapshot(path: String): HtmlSnapshot {
         buffer.copyOf(size)
     }
     val source = bytes.decodeToString()
-    val doc = Jsoup.parse(source)
-    doc.outputSettings().prettyPrint(false)
-    doc.select("script,iframe,frame,object,embed,link,base,meta,portal,input,textarea,select,button[formaction]").remove()
-    for (element in doc.allElements) {
-        val attributes = element.attributes().iterator()
-        while (attributes.hasNext()) {
-            val attr = attributes.next()
-            val key = attr.key.lowercase()
-            if (key.startsWith("on") || key.endsWith("href") || key in blockedAttributes ||
-                (key == "src" && !(element.normalName() == "img" && attr.value.startsWith("data:image/")))
-            ) attributes.remove()
-        }
-    }
-    // Only the escaped snapshot crosses into the opaque-origin frame. Never supply a workspace base URL.
-    val policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
-    doc.head().prependElement("meta").attr("http-equiv", "Content-Security-Policy").attr("content", policy)
-    val shell = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-        <meta http-equiv="x-dns-prefetch-control" content="off">
-        <iframe sandbox="" referrerpolicy="no-referrer" style="position:fixed;top:0;left:0;border:0;width:100%;height:100%"
-        srcdoc="${TextUtils.htmlEncode(doc.outerHtml())}"></iframe>"""
-    return HtmlSnapshot(bytes, source, Base64.encodeToString(shell.toByteArray(), Base64.NO_WRAP))
+    return HtmlSnapshot(bytes, source, htmlPreviewDocument(source))
 }
 
-private val blockedAttributes = setOf("action", "formaction", "srcdoc", "srcset", "poster", "ping", "background", "autofocus", "contenteditable")
+@Composable
+internal fun ChatHtmlViewer(attachment: AgentAttachment, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var data by remember(attachment) { mutableStateOf<HtmlSnapshot?>(null) }
+    LaunchedEffect(attachment) {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val copy = copyLinkedHtml(context, attachment)
+                try {
+                    snapshot(copy.path)
+                } finally {
+                    copy.delete()
+                    copy.parentFile?.delete()
+                }
+            }.getOrNull()
+        }
+        if (loaded == null) {
+            Toast.makeText(context, R.string.chat_html_error, Toast.LENGTH_SHORT).show()
+            onDismiss()
+        } else data = loaded
+    }
+    data?.let { HtmlViewer(attachment.fileName, it, null, onDismiss) }
+}
 
 @Composable
 internal fun HtmlAttachment(
@@ -125,19 +147,34 @@ internal fun HtmlAttachment(
         Text(stringResource(R.string.chat_html_error), style = MaterialTheme.typography.bodySmall)
         return
     }
-    val open = { expanded = true }
-    var previewFailed by remember(data?.page) { mutableStateOf(false) }
+    var running by remember(data) { mutableStateOf(false) }
+    val open = { running = false; expanded = true }
+    var previewFailed by remember(data, running) { mutableStateOf(false) }
+    var scriptError by remember(data, running) { mutableStateOf(false) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val visible = lifecycle.isAtLeast(Lifecycle.State.STARTED)
     Column {
         header(open)
-        Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(Radius.md)), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(if (running) 320.dp else 180.dp).clip(RoundedCornerShape(Radius.md)), contentAlignment = Alignment.Center) {
             if (data == null) CircularProgressIndicator()
-            else if (!expanded) {
+            else if (!expanded && visible) {
                 if (previewFailed) Text(stringResource(R.string.chat_html_render_failed))
-                else HtmlSandbox(data.page, Modifier.fillMaxSize()) { previewFailed = true }
-                Box(Modifier.matchParentSize().clickable(onClickLabel = stringResource(R.string.chat_attachment_preview, attachment.fileName), onClick = open))
+                else key(data, running) {
+                    HtmlSandbox(data.page, running, Modifier.fillMaxSize(), { scriptError = true }) { previewFailed = true }
+                }
+                if (!running) Box(Modifier.matchParentSize().clickable(
+                    onClickLabel = stringResource(R.string.chat_html_run), onClick = { running = true }))
             }
         }
-        Text(stringResource(R.string.chat_html_mode), style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(if (running) R.string.chat_html_mode else R.string.chat_html_ready),
+                Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+            TextButton(enabled = data != null, onClick = { running = !running }) {
+                Text(stringResource(if (running) R.string.chat_html_stop else R.string.chat_html_run))
+            }
+            TextButton(enabled = data != null, onClick = open) { Text(stringResource(R.string.chat_html_expand)) }
+        }
+        if (scriptError) Text(stringResource(R.string.chat_html_script_error), style = MaterialTheme.typography.bodySmall)
     }
     if (expanded && data != null) HtmlViewer(attachment.fileName, data, actions) { expanded = false }
 }
@@ -145,7 +182,9 @@ internal fun HtmlAttachment(
 @Composable
 private fun HtmlViewer(name: String, data: HtmlSnapshot, actions: (@Composable (() -> Unit) -> Unit)?, close: () -> Unit) {
     var source by rememberSaveable { mutableStateOf(false) }
-    var renderFailed by remember(data.page) { mutableStateOf(false) }
+    var renderFailed by remember(data, source) { mutableStateOf(false) }
+    var scriptError by remember(data, source) { mutableStateOf(false) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
@@ -173,7 +212,8 @@ private fun HtmlViewer(name: String, data: HtmlSnapshot, actions: (@Composable (
                         Text(stringResource(R.string.common_save))
                     }
                 }
-                Text(stringResource(R.string.chat_html_mode), Modifier.padding(Spacing.sm), style = MaterialTheme.typography.labelSmall)
+                if (!source) Text(stringResource(if (scriptError) R.string.chat_html_script_error else R.string.chat_html_mode),
+                    Modifier.padding(Spacing.sm), style = MaterialTheme.typography.labelSmall)
                 if (source) {
                     val chunks = remember(data) { data.source.chunked(4096) }
                     SelectionContainer {
@@ -183,7 +223,9 @@ private fun HtmlViewer(name: String, data: HtmlSnapshot, actions: (@Composable (
                     }
                 } else if (renderFailed) {
                     Text(stringResource(R.string.chat_html_render_failed), Modifier.padding(Spacing.lg))
-                } else HtmlSandbox(data.page, Modifier.fillMaxSize()) { renderFailed = true }
+                } else if (lifecycle.isAtLeast(Lifecycle.State.STARTED)) {
+                    key(data) { HtmlSandbox(data.page, true, Modifier.fillMaxSize(), { scriptError = true }) { renderFailed = true } }
+                }
             }
         }
     }
@@ -191,14 +233,14 @@ private fun HtmlViewer(name: String, data: HtmlSnapshot, actions: (@Composable (
 
 @Suppress("DEPRECATION")
 @Composable
-private fun HtmlSandbox(page: String, modifier: Modifier, onLoadFailed: () -> Unit) {
+private fun HtmlSandbox(page: String, runScripts: Boolean, modifier: Modifier, onScriptError: () -> Unit, onLoadFailed: () -> Unit) {
     AndroidView(
         modifier = modifier,
         factory = { context ->
             WebView(context).apply {
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                 settings.apply {
-                    javaScriptEnabled = false
+                    javaScriptEnabled = runScripts
                     javaScriptCanOpenWindowsAutomatically = false
                     allowFileAccess = false
                     allowContentAccess = false
@@ -211,7 +253,17 @@ private fun HtmlSandbox(page: String, modifier: Modifier, onLoadFailed: () -> Un
                 }
                 setDownloadListener { _, _, _, _, _ -> }
                 setOnLongClickListener { true }
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                        if (runScripts && message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) onScriptError()
+                        return true
+                    }
+                }
                 webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        onLoadFailed()
+                        return true
+                    }
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
                     override fun shouldOverrideUrlLoading(view: WebView, url: String) = true
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -224,10 +276,11 @@ private fun HtmlSandbox(page: String, modifier: Modifier, onLoadFailed: () -> Un
                         if (request.isForMainFrame) onLoadFailed()
                     }
                 }
-                loadData(page, "text/html; charset=utf-8", "base64")
+                // A fresh secure context keeps local paths and browser session origins out of the page.
+                loadDataWithBaseURL("https://${UUID.randomUUID()}.invalid/", page, "text/html", "UTF-8", null)
             }
         },
         onReset = null,
-        onRelease = { it.stopLoading(); it.destroy() }
+        onRelease = { it.destroy() }
     )
 }

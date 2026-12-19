@@ -1,8 +1,9 @@
 package com.aicode.feature.agent.presentation.run
 
+import com.aicode.asChatFilePath
 import com.aicode.feature.agent.presentation.AgentAttachment
+import com.aicode.splitPathAndLine
 import java.io.File
-import java.net.URLDecoder
 import java.nio.file.Files
 
 private val artifactLink = Regex("""!?\[[^\[\]\r\n]{0,512}]\(""")
@@ -92,10 +93,7 @@ private fun linkDestination(content: String, start: Int): String? {
     return null
 }
 
-private fun decodeLink(target: String): String {
-    val raw = if (target.startsWith("file:///")) target.removePrefix("file://") else target
-    return URLDecoder.decode(raw.substringBefore('#').replace("+", "%2B"), "UTF-8")
-}
+private fun decodeLink(target: String): String = splitPathAndLine(requireNotNull(asChatFilePath(target))).first
 
 private fun resolveArtifact(root: File, path: String, linked: Boolean): AgentAttachment? {
     if (path.length !in 1..2048) return null

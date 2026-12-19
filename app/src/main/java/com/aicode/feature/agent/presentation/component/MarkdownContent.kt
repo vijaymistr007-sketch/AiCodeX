@@ -20,7 +20,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -156,12 +158,24 @@ internal fun MarkdownContent(
         tableCornerSize = 6.dp,
     )
 
-    val highlightsBuilder = remember(isDark) {
-        Highlights.Builder().theme(SyntaxThemes.atom(darkMode = isDark))
-    }
-
-    val processed = remember(text, streamingCacheKey) {
-        MarkdownPreprocessor.process(text, cacheResult = streamingCacheKey == null)
+    val processed = if (streamingCacheKey != null && text.length > 2_000) {
+        key(streamingCacheKey) {
+            val latest = rememberUpdatedState(text)
+            // 保留首帧排版，后续串行处理最新快照，避免连续追加时反复取消尚未完成的预处理。
+            val initial = remember { MarkdownPreprocessor.process(text, cacheResult = false) }
+            val result by produceState(initial) {
+                snapshotFlow { latest.value }.collect { raw ->
+                    value = if (raw == text) initial else withContext(Dispatchers.Default) {
+                        MarkdownPreprocessor.process(raw, cacheResult = false)
+                    }
+                }
+            }
+            result
+        }
+    } else {
+        remember(text, streamingCacheKey) {
+            MarkdownPreprocessor.process(text, cacheResult = streamingCacheKey == null)
+        }
     }
     val baseTransformer = LocalMarkdownImageTransformer.current
     val mathTransformer = remember(baseTransformer, body.fontSize.value) {
@@ -175,9 +189,8 @@ internal fun MarkdownContent(
     val textSizePx = with(density) { body.fontSize.toPx() }
     val colorArgb = color.toArgb()
     LaunchedEffect(processed, textSizePx, colorArgb) {
-        if (!processed.contains("aicode-math-")) return@LaunchedEffect
         withContext(Dispatchers.Default) {
-            MathImageTransformer.prewarm(processed, textSizePx, colorArgb)
+            if (processed.contains("aicode-math-")) MathImageTransformer.prewarm(processed, textSizePx, colorArgb)
         }
     }
 
@@ -196,7 +209,6 @@ internal fun MarkdownContent(
         val mdState = rememberMarkdownState(content = processed, retainState = true)
         val parseState by mdState.state.collectAsState()
         val cachedState = cache?.get(processed)
-        val prefixFallback = cache?.getBestPrefix(processed)
         // 委托属性不能智能转换，先取局部快照再判断
         val currentState = parseState
         val parsedState: MarkdownParseState = when {
@@ -206,7 +218,7 @@ internal fun MarkdownContent(
         }
 
         // 最近一次成功解析的结果：Loading 期间的渲染兜底（初始首帧即用前缀缓存，杜绝纯文本裸奔）
-        var lastSuccessState by remember { mutableStateOf<MarkdownParseState.Success?>(prefixFallback) }
+        var lastSuccessState by remember { mutableStateOf<MarkdownParseState.Success?>(null) }
         if (parsedState is MarkdownParseState.Success) {
             lastSuccessState = parsedState
             // 同步写入缓存：让同轮次接力的落库消息首帧即可命中，避免 LaunchedEffect 异步延迟导致的裸纯文本闪烁
@@ -216,7 +228,9 @@ internal fun MarkdownContent(
         // Success 渲染当前结果；Loading 优先渲染本组件或前缀缓存的成功结果（杜绝裸纯文本闪现）；Error 回退原文
         val renderState: MarkdownParseState.Success? = when (parsedState) {
             is MarkdownParseState.Success -> parsedState
-            is MarkdownParseState.Loading -> lastSuccessState ?: prefixFallback
+            is MarkdownParseState.Loading -> lastSuccessState ?: remember(cache, processed) {
+                cache?.getBestPrefix(processed)
+            }
             is MarkdownParseState.Error -> null
         }
 
@@ -263,7 +277,7 @@ internal fun MarkdownContent(
                         content = it.content,
                         node = it.node,
                     ) { code, language, style ->
-                        SafeMarkdownHighlightedCode(code, language, style, highlightsBuilder, showHeader = true)
+                        SafeMarkdownHighlightedCode(code, language, style, streaming = streamingCacheKey != null, showHeader = true)
                     }
                 },
                 codeBlock = {
@@ -271,7 +285,7 @@ internal fun MarkdownContent(
                         content = it.content,
                         node = it.node,
                     ) { code, language, style ->
-                        SafeMarkdownHighlightedCode(code, language, style, highlightsBuilder, showHeader = true)
+                        SafeMarkdownHighlightedCode(code, language, style, streaming = streamingCacheKey != null, showHeader = true)
                     }
                 },
                 // 库默认 maxLines=1 + Ellipsis，单元格长文会被截断；这里放开为完整多行显示。
@@ -363,21 +377,23 @@ private fun SafeMarkdownHighlightedCode(
     code: String,
     language: String?,
     style: TextStyle,
-    highlightsBuilder: Highlights.Builder,
+    streaming: Boolean,
     showHeader: Boolean,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val cached = CodeHighlightCache.get(code, language, isDark)
-    val highlighted: AnnotatedString by produceState(
-        initialValue = cached ?: AnnotatedString(code),
-        code,
-        language,
-        isDark,
-    ) {
-        if (CodeHighlightCache.get(code, language, isDark) != null) return@produceState
-        value = withContext(Dispatchers.Default) {
-            buildHighlightedText(code, language, highlightsBuilder)
-        }.also { CodeHighlightCache.put(code, language, isDark, it) }
+    // A growing code fence invalidates the whole highlight job on every update.
+    val highlighted = if (streaming) {
+        remember(code) { AnnotatedString(code) }
+    } else key(code, language, isDark) {
+        val cached = remember { CodeHighlightCache.get(code, language, isDark) }
+        val result by produceState(cached ?: AnnotatedString(code)) {
+            if (cached != null) return@produceState
+            value = withContext(Dispatchers.Default) {
+                val builder = Highlights.Builder().theme(SyntaxThemes.atom(darkMode = isDark))
+                buildHighlightedText(code, language, builder)
+            }.also { CodeHighlightCache.put(code, language, isDark, it) }
+        }
+        result
     }
 
     MarkdownCodeBackground(

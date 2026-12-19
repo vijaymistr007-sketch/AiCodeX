@@ -45,6 +45,21 @@ class ToolGroupExpansionTest {
     private fun List<ChatRenderItem>.groupItems(): List<ChatRenderItem> =
         flatMap { it.turnProcess }.filter { it.toolGroup != null }
 
+    @Test fun toolOnlyAndInterruptedTurnsNeverShowSuccess() {
+        val tools = listOf(user("u0")) + List(28) { tool("t$it").copy(isError = it == 27) }
+        assertTrue(items(tools).header().turnHeader!!.incomplete)
+        assertFalse(items(tools, activeTurnKey = "turn:u0").header().turnHeader!!.incomplete)
+        val failed = assistant("answer").copy(isError = true)
+        assertTrue(items(tools + failed).header().turnHeader!!.incomplete)
+        assertTrue(items(tools + failed).any { it.key == failed.id })
+        assertFalse(items(tools + assistant("done")).header().turnHeader!!.incomplete)
+        assertTrue(items(tools.drop(1)).header().turnHeader!!.incomplete)
+        val progress = listOf(user("u1"), assistant("progress"), tool("fail").copy(isError = true))
+        assertTrue(items(progress).header().turnHeader!!.incomplete)
+        val file = AgentAttachment("draft.html", "~/workspace/draft.html", "/project/draft.html", "text/html", 48, false)
+        assertTrue(items(tools + tool("draft").copy(attachments = listOf(file))).header().turnHeader!!.incomplete)
+    }
+
     @Test
     fun compactionMarkerDoesNotStartNewTurn() {
         val marker = user("marker").copy(isCompactionMarker = true)

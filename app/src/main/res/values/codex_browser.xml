@@ -10,5 +10,18 @@
     <string name="codex_web_image">当前网页截图</string>
     <string name="codex_web_sent">%1$s · 结果已发送给 Codex</string>
     <string name="codex_web_denied">用户拒绝，未发送网页数据。</string>
-    <string name="codex_web_failed">浏览器请求无效、页面受限或操作失败。请检查工作区与页面，敏感操作请使用 handoff。</string>
+    <string name="codex_web_failed">浏览器未能完成操作。请用 listTabs 和 status 检查当前标签页。</string>
+    <string name="codex_web_workspace">浏览器未绑定当前工作区或工作区已切换。请在当前工作区重新发起请求。</string>
+    <string name="codex_web_arguments">浏览器参数或地址未通过校验。请省略未使用的字段，本地 HTML 请用 ~/workspace/index.html 形式的路径。</string>
+    <string name="codex_web_changed">回合、标签页或接管状态已变化。请重新确认当前回合与标签页。</string>
+    <string name="codex_web_file">无法读取当前本地工作区的 HTML，请检查文件是否存在且位于工作区内。</string>
+    <string name="codex_web_empty">当前没有已打开的页面。请先用 navigate 在后台加载网页或工作区 HTML。</string>
+    <string name="codex_web_local_handoff">工作区 HTML 请在后台检查并返回文件链接，无需接管。</string>
+    <string name="codex_web_timeout">浏览器请求超时。请先检查标签页状态，避免重复操作。</string>
+    <string name="codex_web_host">浏览器后台宿主尚未就绪，请等待应用界面恢复后重试。</string>
+    <string name="codex_web_page">页面未通过安全检查。请检查页面状态，登录或验证请使用 handoff。</string>
+    <string name="codex_web_navigation">地址已通过校验，但后台导航未完成。请用 listTabs 检查标签页数量，再确认页面是否加载成功。</string>
+    <string name="codex_web_found">已找到可见的目标。</string>
+    <string name="codex_web_not_found">等待 9 秒后仍未发现可见的目标。</string>
+    <string name="codex_web_no_links">没有可返回的匹配链接。</string>
 </resources>

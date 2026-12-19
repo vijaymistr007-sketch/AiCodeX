@@ -65,6 +65,7 @@ import com.aicode.feature.agent.presentation.AgentUIMessage
 import com.aicode.feature.agent.presentation.hasVisibleContent
 import com.aicode.feature.agent.presentation.MessageRole
 import compose.icons.FeatherIcons
+import compose.icons.feathericons.AlertCircle
 import compose.icons.feathericons.Check
 import compose.icons.feathericons.ChevronDown
 import compose.icons.feathericons.ChevronRight
@@ -562,6 +563,7 @@ internal fun AgentMessageItem(
 @Composable
 internal fun TurnCollapseHeader(
     running: Boolean,
+    incomplete: Boolean,
     durationMs: Long?,
     expanded: Boolean,
     onToggle: () -> Unit,
@@ -580,16 +582,21 @@ internal fun TurnCollapseHeader(
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(Spacing.lg).background(
-            if (running) MaterialTheme.semanticColors.success else MaterialTheme.colorScheme.onSurface,
-            CircleShape
-        ), contentAlignment = Alignment.Center) {
-            if (!running) Icon(FeatherIcons.Check, null, Modifier.size(Spacing.md), tint = MaterialTheme.colorScheme.surface)
+        if (incomplete) {
+            Icon(FeatherIcons.AlertCircle, null, Modifier.size(Spacing.lg), tint = MaterialTheme.colorScheme.error)
+        } else {
+            Box(Modifier.size(Spacing.lg).background(
+                if (running) MaterialTheme.semanticColors.success else MaterialTheme.colorScheme.onSurface,
+                CircleShape
+            ), contentAlignment = Alignment.Center) {
+                if (!running) Icon(FeatherIcons.Check, null, Modifier.size(Spacing.md), tint = MaterialTheme.colorScheme.surface)
+            }
         }
         Spacer(Modifier.width(Spacing.lg))
         Text(
             text = when {
                 running -> stringResource(R.string.chat_turn_running)
+                incomplete -> stringResource(R.string.chat_turn_incomplete)
                 durationMs != null -> stringResource(R.string.chat_turn_completed, formatTaskDuration(durationMs))
                 // 拿不到耗时（被窗口截断的半轮、消息缺时间戳）时只说「已完成」，不留空档
                 else -> stringResource(R.string.chat_turn_completed_plain)

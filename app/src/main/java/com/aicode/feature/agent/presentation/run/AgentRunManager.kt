@@ -31,6 +31,7 @@ import com.aicode.feature.agent.domain.codex.declined
 import com.aicode.feature.agent.domain.codex.mcpDisplay
 import com.aicode.feature.agent.domain.codex.mcpProgressText
 import com.aicode.feature.agent.domain.codex.codexPlan
+import com.aicode.feature.agent.domain.codex.codexDisplayText
 import com.aicode.feature.agent.domain.codex.hookProgress
 import com.aicode.feature.agent.domain.codex.agentProgress
 import com.aicode.feature.agent.domain.codex.reply
@@ -150,10 +151,31 @@ private class CodexToolState(
     val itemId: String,
     val msgId: String,
     val toolName: String,
-    var toolArgs: String,
-    val output: StringBuilder = StringBuilder(),
-    var lastFlushMs: Long = 0L
-)
+    var toolArgs: String
+) {
+    private val output = StringBuilder()
+    private val refresh = CodexStreamRefresh()
+    private var tail: StringBuilder? = null
+
+    fun append(delta: String): Boolean {
+        val remaining = MessagePersistenceUseCase.MAX_CONTENT_BYTES - output.length
+        if (remaining < delta.length) {
+            // Keep live output moving even after the persisted prefix reaches its limit.
+            val window = tail ?: StringBuilder(output.takeLast(8192)).also { tail = it }
+            window.append(delta, maxOf(0, delta.length - 8192), delta.length)
+            if (window.length > 16_384) window.delete(0, window.length - 8192)
+        }
+        if (remaining > 0) output.append(delta, 0, minOf(remaining, delta.length))
+        return refresh.ready(System.nanoTime() / 1_000_000L, output.length)
+    }
+
+    fun preview(): RunningToolOutput {
+        val live = tail ?: output
+        return RunningToolOutput(msgId, live.substring(maxOf(0, live.length - 8192)), toolName, toolArgs)
+    }
+
+    fun result() = if (tail != null) output.toString() + MessagePersistenceUseCase.CONTENT_TRUNCATED_MARKER else output.toString()
+}
 
 /** 一次会话运行固定下来的执行后端与工作区。 */
 private data class RunContext(
@@ -913,7 +935,8 @@ class AgentRunManager @Inject constructor(
                     role = MessageRole.ASSISTANT,
                     content = stoppedAssistant.content,
                     id = stoppedAssistant.messageId,
-                    reasoning = stoppedAssistant.reasoning.ifEmpty { null }
+                    reasoning = stoppedAssistant.reasoning.ifEmpty { null },
+                    isError = true, isContextExcluded = true
                 )
                 streamingAssistantStore.markPersisted(
                     sessionId, stoppedAssistant.messageId, stoppedAssistant.content, stoppedAssistant.reasoning
@@ -1142,9 +1165,9 @@ class AgentRunManager @Inject constructor(
                     effort = (selection?.effort ?: agentEngineSettings.effort()).ifBlank { null },
                     providerOverride = selection.providerOverride,
                 )
-                val text = StringBuilder()
+                val reply = CodexTurnReply()
+                val refresh = CodexStreamRefresh()
                 val reasoning = CodexSummary()
-                val agentMessageDeltaItems = mutableSetOf<String>()
                 val childAgentMessages = mutableMapOf<String, StringBuilder>()
                 val childAgentLastFlush = mutableMapOf<String, Long>()
                 val assistantId = UUID.randomUUID().toString()
@@ -1218,6 +1241,7 @@ class AgentRunManager @Inject constructor(
 
                 val generatedPaths = linkedSetOf<String>()
                 var commandSucceeded = false
+                var attemptedFileWork = false
                 val generatedFiles = artifactWorkspace?.let { withContext(Dispatchers.IO) { CodexGeneratedFiles(cwd) } }
 
                 fun commandArgs(
@@ -1290,12 +1314,12 @@ class AgentRunManager @Inject constructor(
                 }
 
                 val planDraft = StringBuilder()
-                fun refreshAssistant() {
+                fun refreshAssistant(force: Boolean = false) {
+                    if (!refresh.ready(System.nanoTime() / 1_000_000L, reply.length + planDraft.length, force)) return
                     val summary = reasoning.toString()
-                    if (summary.isBlank() && text.isBlank() && planDraft.isBlank()) return
-                    updateStreamingAssistant(sessionId, assistantId) {
-                        it.copy(content = text.toString() + planDraft, reasoning = summary)
-                    }
+                    if (summary.isBlank() && reply.length == 0 && planDraft.isEmpty()) return
+                    val content = if (planDraft.isEmpty()) reply.toString() else reply.toString() + planDraft
+                    updateStreamingAssistant(sessionId, assistantId) { it.copy(content = content, reasoning = summary) }
                 }
 
                 suspend fun startToolItem(item: JsonObject, toolName: String, toolArgs: String, itemId: String = itemIdOf(item)) {
@@ -1320,7 +1344,7 @@ class AgentRunManager @Inject constructor(
                     val leftovers = activeTools.values.toList()
                     activeTools.clear()
                     leftovers.forEach { state ->
-                        val output = state.output.toString().ifBlank { "Codex 在返回工具结果前结束了本轮。请先核对操作状态。" }
+                        val output = state.result().ifBlank { "Codex 在返回工具结果前结束了本轮。请先核对操作状态。" }
                         messagePersistenceUseCase.persist(
                             sessionId,
                             MessageRole.TOOL,
@@ -1342,6 +1366,16 @@ class AgentRunManager @Inject constructor(
                     persistedToolMessage = true
                 }
 
+                val pendingDiffs = mutableMapOf<String, String>()
+                var lastDiffAt: Long? = null
+                suspend fun flushDiffs(force: Boolean) {
+                    val now = System.nanoTime() / 1_000_000L
+                    val previous = lastDiffAt
+                    if (!force && previous != null && now - previous < 500L) return
+                    for ((key, body) in pendingDiffs) progress("codex.diff", body, key)
+                    pendingDiffs.clear()
+                    lastDiffAt = now
+                }
                 val lastProgress = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
                 val pendingApprovals = java.util.concurrent.atomic.AtomicInteger(0)
                 fun dispatchTool(requestId: String, operation: Job) {
@@ -1421,17 +1455,25 @@ class AgentRunManager @Inject constructor(
                                                 put("processId", processId)
                                             }.toString()
                                             state.toolArgs = enriched
-                                            setRunningTool(sessionId, state.msgId,
-                                                RunningToolOutput(state.msgId, state.output.toString(), state.toolName, enriched))
+                                            setRunningTool(sessionId, state.msgId, state.preview())
                                         }
                                     }
                                     "hook/started", "hook/completed" -> hookProgress(p)?.let { (id, body) ->
                                         progress("codex.hook", body, "hook_$id")
                                     }
                                     "turn/plan/updated" -> codexPlan(p)?.let { progress("todo", it) }
-                                    "turn/diff/updated", "item/fileChange/outputDelta" -> {
-                                        val diff = strOf(p, "diff").ifBlank { strOf(p, "delta") }
-                                        if (diff.isNotBlank()) progress("codex.diff", diff, "diff_${strOf(p, "itemId")}")
+                                    "turn/diff/updated" -> {
+                                        val diff = strOf(p, "diff")
+                                        if (diff.isNotBlank()) {
+                                            pendingDiffs["diff_${ev.threadId}"] = diff
+                                            flushDiffs(force = false)
+                                        }
+                                    }
+                                    "item/fileChange/outputDelta" -> {
+                                        val state = activeTools[routedItemId(ev.threadId, strOf(p, "itemId"))]
+                                        if (state != null && state.append(strOf(p, "delta"))) {
+                                            setRunningTool(sessionId, state.msgId, state.preview())
+                                        }
                                     }
                                     "item/fileChange/patchUpdated" -> {
                                         val patch = (p["changes"] as? JsonArray).orEmpty().mapNotNull { value ->
@@ -1440,7 +1482,10 @@ class AgentRunManager @Inject constructor(
                                             val diff = strOf(change, "diff")
                                             if (diff.isBlank()) null else "--- a/$path\n+++ b/$path\n$diff"
                                         }.joinToString("\n")
-                                        if (patch.isNotBlank()) progress("codex.diff", patch, "patch_${strOf(p, "id")}")
+                                        if (patch.isNotBlank()) {
+                                            pendingDiffs["patch_${routedItemId(ev.threadId, strOf(p, "id"))}"] = patch
+                                            flushDiffs(force = false)
+                                        }
                                     }
                                     "item/plan/delta" -> {
                                         planDraft.append(strOf(p, "delta"))
@@ -1468,10 +1513,8 @@ class AgentRunManager @Inject constructor(
                                             activeTools[routedId]
                                         }
                                         val update = mcpProgressText(p)
-                                        if (state != null && update.isNotBlank()) {
-                                            state.output.append(update).append('\n')
-                                            setRunningTool(sessionId, state.msgId,
-                                                RunningToolOutput(state.msgId, state.output.toString(), state.toolName, state.toolArgs))
+                                        if (state != null && update.isNotBlank() && state.append("$update\n")) {
+                                            setRunningTool(sessionId, state.msgId, state.preview())
                                         }
                                     }
                                     else -> if (ev.method.contains("mcp", ignoreCase = true)) {
@@ -1482,8 +1525,7 @@ class AgentRunManager @Inject constructor(
                             }
                             is CodexEvent.AgentMessageDelta -> {
                                 if (ev.threadId == codex.threadId) {
-                                    agentMessageDeltaItems.add(ev.itemId)
-                                    text.append(ev.delta)
+                                    reply.append(ev.itemId, ev.delta)
                                     refreshAssistant()
                                 } else {
                                     val key = "${ev.threadId}:${ev.itemId}"
@@ -1505,6 +1547,11 @@ class AgentRunManager @Inject constructor(
                                 val item = ev.item
                                 val itemId = routedItemId(ev.threadId, itemIdOf(item))
                                 if (ev.threadId == codex.threadId) {
+                                    if (itemTypeOf(item) in setOf("fileChange", "commandExecution")) attemptedFileWork = true
+                                    when (itemTypeOf(item)) {
+                                        "agentMessage" -> reply.message(itemId, item)
+                                        "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch" -> reply.toolStarted()
+                                    }
                                     perFile.observe(item, false, rewindFiles)
                                     snapshot.observe(item, false, rewindFiles)
                                 }
@@ -1544,16 +1591,7 @@ class AgentRunManager @Inject constructor(
                                     persistedToolMessage = true
                                     created
                                 }
-                                state.output.append(ev.delta)
-                                val now = System.currentTimeMillis()
-                                if (now - state.lastFlushMs >= 100L) {
-                                    state.lastFlushMs = now
-                                    setRunningTool(
-                                        sessionId,
-                                        state.msgId,
-                                        RunningToolOutput(state.msgId, state.output.toString(), state.toolName, state.toolArgs)
-                                    )
-                                }
+                                if (state.append(ev.delta)) setRunningTool(sessionId, state.msgId, state.preview())
                             }
                             is CodexEvent.ItemCompleted -> {
                                 val item = ev.item
@@ -1574,15 +1612,15 @@ class AgentRunManager @Inject constructor(
                                     "plan", "exitedReviewMode" -> {
                                         val content = if (itemTypeOf(item) == "plan") strOf(item, "text").ifBlank { planDraft.toString() } else strOf(item, "review")
                                         planDraft.clear()
-                                        if (content.isNotBlank() && !text.contains(content)) text.append("\n\n").append(content)
-                                        refreshAssistant()
+                                        if (content.isNotBlank()) reply.append(itemId, content)
+                                        refreshAssistant(force = true)
                                     }
                                     "commandExecution" -> {
                                         val state = activeTools.remove(itemId)
                                         val command = strOf(item, "command")
                                         val output = strOf(item, "aggregatedOutput")
                                             .ifBlank { strOf(item, "output") }
-                                            .ifBlank { state?.output?.toString().orEmpty() }
+                                            .ifBlank { state?.result().orEmpty() }
                                         val exitCode = (item["exitCode"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
                                         val msgId = state?.msgId ?: "tool_$itemId"
                                         val content = output.ifBlank {
@@ -1607,7 +1645,8 @@ class AgentRunManager @Inject constructor(
                                         val changes = item["changes"]
                                         val paths = changePaths(changes)
                                         val failed = !itemSucceeded(item)
-                                        val summary = describeFileChanges(changes).ifBlank { changes?.toString().orEmpty() }
+                                        val summary = describeFileChanges(changes).ifBlank { state?.result().orEmpty() }
+                                            .ifBlank { changes?.toString().orEmpty() }
                                         val content = if (failed && summary.isNotBlank()) "文件修改失败：$summary" else summary
                                         if (!failed) generatedPaths.addAll(paths)
                                         val msgId = state?.msgId ?: "tool_$itemId"
@@ -1626,22 +1665,16 @@ class AgentRunManager @Inject constructor(
                                     }
                                     "reasoning" -> {
                                         reasoning.complete(itemId, item)
-                                        refreshAssistant()
+                                        refreshAssistant(force = true)
                                     }
                                     "agentMessage" -> {
-                                        if (itemId !in agentMessageDeltaItems) {
-                                            val msgText = strOf(item, "text")
-                                            if (msgText.isNotEmpty() && !text.contains(msgText)) {
-                                                if (text.isNotEmpty()) text.append("\n\n")
-                                                text.append(msgText)
-                                                refreshAssistant()
-                                            }
-                                        }
+                                        reply.message(itemId, item)
+                                        refreshAssistant(force = true)
                                     }
                                     else -> if (itemTypeOf(item).contains("mcp", ignoreCase = true)) {
                                         val state = activeTools.remove(itemId)
                                         val display = mcpDisplay(item)
-                                        val result = display.text.ifBlank { state?.output?.toString().orEmpty() }
+                                        val result = display.text.ifBlank { state?.result().orEmpty() }
                                         val msgId = state?.msgId ?: "tool_$itemId"
                                         messagePersistenceUseCase.persist(
                                             sessionId, MessageRole.TOOL, result,
@@ -1808,70 +1841,98 @@ class AgentRunManager @Inject constructor(
                         hasAttachments = includesFiles)
                     expectedTurn.complete(turnId)
                     if (turnId.isEmpty()) {
-                        text.append(codex.goalResult)
+                        reply.append("goal", codex.goalResult)
                         done.complete(CodexEvent.TurnCompleted(codex.threadId.orEmpty(), turnId, "completed"))
                     } else activeTurns[sessionId] = codex
                     var expiredIdle = false
+                    var lastProbe = lastProgress.get()
+                    var missedProbeAt: Long? = null
                     val end = withTimeoutOrNull(30 * 60 * 1000L) {
                         while (!done.isCompleted) {
                             withTimeoutOrNull(15_000L) { done.join() }
-                            if (!done.isCompleted && activeTools.isEmpty() && pendingApprovals.get() == 0 &&
-                                System.nanoTime() - lastProgress.get() >= codex.turnIdleMs * 1_000_000L
-                            ) {
-                                expiredIdle = true
+                            if (done.isCompleted) break
+                            if (codex.disconnected.isCompleted) {
+                                done.complete(CodexEvent.TurnFailed("", "", codex.disconnected.await()))
                                 break
+                            }
+                            val progressAt = lastProgress.get()
+                            if (pendingApprovals.get() != 0 ||
+                                System.nanoTime() - maxOf(progressAt, lastProbe) < codex.turnIdleMs * 1_000_000L) continue
+                            lastProbe = System.nanoTime()
+                            val saved = codex.latestTurn(turnId)
+                            if (done.isCompleted || lastProgress.get() != progressAt || pendingApprovals.get() != 0) continue
+                            val thread = codex.threadId.orEmpty()
+                            when (saved?.let { strOf(it, "status") }) {
+                                "completed" -> done.complete(CodexEvent.TurnCompleted(thread, turnId, "completed", saved))
+                                "failed", "interrupted" -> done.complete(CodexEvent.TurnFailed(thread, turnId,
+                                    context.getString(R.string.chat_turn_interrupted)))
+                                else -> {
+                                    if (activeTools.isEmpty() || (saved == null && missedProbeAt == progressAt)) {
+                                        expiredIdle = true
+                                        break
+                                    }
+                                    missedProbeAt = if (saved == null) progressAt else null
+                                }
                             }
                         }
                         if (done.isCompleted) done.await() else null
                     }
-                    when {
-                        end is CodexEvent.TurnFailed -> {
-                            if (end.interrupted) usageStatus = "cancelled"
-                            setAgentState(sessionId, AgentUIState.Error(end.message))
+                    collector.cancel()
+                    if (end == null) withTimeoutOrNull(2_000L) { codex.interrupt() }
+                    collector.join()
+                    codex.retireTurn(turnId)
+                    flushDiffs(force = true)
+                    finalizeActiveTools()
+                    val completed = end as? CodexEvent.TurnCompleted
+                    val answer = if (completed?.status == "completed") {
+                        completedTurnReply(completed.turn, turnId) ?: reply.result()
+                            ?: completedTurnReply(codex.latestTurn(turnId), turnId)
+                    } else null
+                    val failure = when {
+                        end is CodexEvent.TurnFailed -> codexDisplayText(end.message).ifBlank { context.getString(R.string.chat_turn_interrupted) }
+                        end == null && expiredIdle -> context.getString(R.string.chat_turn_idle, codex.turnIdleMs / 1000)
+                        end == null -> context.getString(R.string.chat_turn_timeout)
+                        answer == null -> context.getString(if (persistedToolMessage) R.string.chat_turn_no_result else R.string.chat_turn_no_reply)
+                        else -> null
+                    }
+                    if (completed != null && failure == null) {
+                        if (snapshot.ready()) rewindSnapshots[sessionId] = snapshot
+                        perFile.available().takeIf { it.isNotEmpty() }?.let { fileSnapshots[sessionId] = it }
+                    }
+                    val artifacts = if (artifactWorkspace != null && artifactWorkspace == workspaceRepository.activeWorkspace()) {
+                        withContext(Dispatchers.IO) {
+                            if (commandSucceeded || (failure != null && attemptedFileWork)) {
+                                generatedPaths.addAll(generatedFiles?.changedPaths().orEmpty())
+                            }
+                            codexArtifacts(answer.orEmpty(), cwd, generatedPaths.toList())
                         }
-                        end == null -> {
-                            val reason = if (expiredIdle) "Codex 连续 ${codex.turnIdleMs / 1000} 秒没有返回新进展，已停止等待。"
-                                else "本轮任务已达到 30 分钟时限，已停止等待。"
-                            FileLogger.w(TAG, reason)
-                            setAgentState(sessionId, AgentUIState.Error(reason))
-                        }
-                        else -> {
-                            if (end is CodexEvent.TurnCompleted && end.status == "completed") {
-                                if (snapshot.ready()) rewindSnapshots[sessionId] = snapshot
-                                perFile.available().takeIf { it.isNotEmpty() }?.let { fileSnapshots[sessionId] = it }
-                            }
-                            usageStatus = "success"
-                            val content = (text.toString() + planDraft).trim()
-                            val reasoningText = reasoning.toString().trim()
-                            val artifacts = if (end is CodexEvent.TurnCompleted && end.status == "completed" &&
-                                artifactWorkspace != null && artifactWorkspace == workspaceRepository.activeWorkspace()
-                            ) withContext(Dispatchers.IO) {
-                                if (commandSucceeded) generatedPaths.addAll(generatedFiles?.changedPaths().orEmpty())
-                                codexArtifacts(content, cwd, generatedPaths.toList())
-                            } else emptyList()
-                            if (content.isNotEmpty() || reasoningText.isNotEmpty() || artifacts.isNotEmpty()) {
-                                messagePersistenceUseCase.persist(
-                                    sessionId,
-                                    MessageRole.ASSISTANT,
-                                    content,
-                                    id = assistantId,
-                                    reasoning = reasoningText.ifBlank { null },
-                                    attachments = artifacts
-                                )
-                                updateStreamingAssistant(sessionId, assistantId) {
-                                    it.copy(content = content, reasoning = reasoningText, settled = true, persisted = true)
-                                }
-                            }
-                            if (content.isNotEmpty() || reasoningText.isNotEmpty() || artifacts.isNotEmpty() || persistedToolMessage) {
-                                messagePersistenceUseCase.invalidateHistory(sessionId)
-                            }
-                            setAgentState(sessionId, AgentUIState.Result(WorkflowStatus.SUCCESS))
-                            if (end is CodexEvent.TurnCompleted && end.status == "completed" &&
-                                runCatching { agentSoundSettings.isEnabled() }.getOrDefault(false)) {
-                                withContext(Dispatchers.Main.immediate) {
-                                    if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                                        showAgentCompletedNotification(sessionId, request)
-                                    }
+                    } else emptyList()
+                    val content = answer ?: buildString {
+                        append(context.getString(R.string.chat_turn_incomplete_detail, failure.orEmpty()))
+                        if (artifacts.isNotEmpty()) append("\n\n").append(context.getString(R.string.chat_turn_partial_files))
+                        val partial = (reply.toString() + planDraft).trim()
+                        if (partial.isNotBlank()) append("\n\n").append(context.getString(R.string.chat_turn_partial, partial))
+                    }
+                    val reasoningText = reasoning.toString().trim()
+                    messagePersistenceUseCase.persist(
+                        sessionId, MessageRole.ASSISTANT, content, id = assistantId,
+                        reasoning = reasoningText.ifBlank { null }, attachments = artifacts,
+                        isError = failure != null, isContextExcluded = failure != null
+                    )
+                    messagePersistenceUseCase.invalidateHistory(sessionId)
+                    updateStreamingAssistant(sessionId, assistantId) {
+                        it.copy(content = content, reasoning = reasoningText, settled = true, persisted = true)
+                    }
+                    if (failure != null) {
+                        if (end is CodexEvent.TurnFailed && end.interrupted) usageStatus = "cancelled"
+                        setAgentState(sessionId, AgentUIState.Error(failure))
+                    } else {
+                        usageStatus = "success"
+                        setAgentState(sessionId, AgentUIState.Result(WorkflowStatus.SUCCESS))
+                        if (runCatching { agentSoundSettings.isEnabled() }.getOrDefault(false)) {
+                            withContext(Dispatchers.Main.immediate) {
+                                if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                    showAgentCompletedNotification(sessionId, request)
                                 }
                             }
                         }
@@ -1883,8 +1944,10 @@ class AgentRunManager @Inject constructor(
                     withContext(NonCancellable) {
                         activeTurns.remove(sessionId, codex)
                         collector.cancel()
-                        if (expectedTurn.isCompleted && expectedTurn.await().isNotEmpty() && !done.isCompleted) {
+                        if (expectedTurn.isCompleted && expectedTurn.await().isNotEmpty() && !done.isCompleted &&
+                            codex.activeTurnId == expectedTurn.await()) {
                             withTimeoutOrNull(2_000L) { codex.interrupt() }
+                            codex.retireTurn(expectedTurn.await())
                         }
                         collector.join()
                         if (expectedTurn.isCompleted && expectedTurn.await().isNotEmpty()) {

@@ -1,15 +1,60 @@
 package com.aicode
 
+import com.aicode.feature.agent.domain.tool.browser.workspaceHtml
+import com.aicode.feature.agent.presentation.run.codexArtifacts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * 聊天区 Markdown 链接目标的「文件路径 vs 网址」判定与行号拆分（[asChatFilePath] / [splitPathAndLine]）。
- *
- * 不覆盖 `file://`：其解码走 android.net.Uri，JVM 单测下被桩成默认返回值。
  */
 class ChatFileLinkTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun resolveHtml(link: String) = tmp.root.canonicalPath.let { root ->
+        val (path, _) = splitPathAndLine(requireNotNull(asChatFilePath(link)))
+        val local = workspaceHtml(chatWorkspacePath(path, root))
+        codexArtifacts("", root, listOf(local)).singleOrNull()
+    }
+
+    @Test fun htmlLinksResolveToTheExactWorkspaceAttachment() {
+        for (name in listOf("new_index.html", "atoll-jelly.html")) {
+            val file = tmp.newFile(name).canonicalFile.apply { writeText("<p>test</p>") }
+            for (link in listOf(name, "./$name:12", "~/workspace/$name", "/root/workspace/$name#top",
+                "file:///root/workspace/$name?download#L3", "sandbox:/root/workspace/$name",
+                "sandbox:~/workspace/$name", "sandbox:$name", file.path, "file://${file.path}")) {
+                val attachment = requireNotNull(resolveHtml(link)) { link }
+                assertEquals(link, file.path, attachment.localPath)
+                assertEquals(link, "~/workspace/$name", attachment.containerPath)
+                assertEquals(link, attachment, codexArtifacts("[page]($link)", tmp.root.canonicalPath).single())
+            }
+            assertNull(resolveHtml("missing/$name"))
+        }
+    }
+
+    @Test fun decodeOnceAndKeepDirectoryAndPlus() {
+        val file = tmp.newFolder("a b").resolve("x+y.html").apply { writeText("test") }
+        assertEquals(file.canonicalPath, resolveHtml("sandbox:/root/workspace/a%20b/x+y.html")?.localPath)
+        assertEquals(file.canonicalPath, resolveHtml("./a%20b/x%2By.html:7:3")?.localPath)
+        assertEquals("a_b.kt" to 7, splitPathAndLine("a_b.kt:7:3"))
+        assertEquals("a_b.kt" to 8, splitPathAndLine("a_b.kt#L8-L11"))
+        assertEquals("a_b.kt" to 9, splitPathAndLine("a_b.kt:9#L8"))
+    }
+
+    @Test fun rejectsAmbiguousOrEscapingTargets() {
+        for (link in listOf("file://host/root/workspace/page.html", "sandbox://host/page.html",
+            "sandbox:/tmp/page.html", "//host/page.html", "../page.html", "file:///root/workspace/%2e%2e/page.html",
+            "sandbox:/root/workspace/%252e%252e/page.html", "page%00.html", "page%zz.html")) {
+            assertNull(link, asChatFilePath(link))
+        }
+        assertEquals("/host/project2/page.html", chatWorkspacePath("/host/project2/page.html", "/host/project"))
+        assertEquals("/root/workspace/page.html", chatWorkspacePath("/root/workspace/page.html", null))
+        assertEquals("/etc/hosts", chatWorkspacePath("/etc/hosts", "/host/project"))
+    }
+
 
     // ---------- asChatFilePath：判定为文件路径 ----------
 

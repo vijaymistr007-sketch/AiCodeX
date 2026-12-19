@@ -1209,6 +1209,15 @@
     <string name="chat_tool_failed">Tool failed</string>
     <string name="chat_tool_calls_count">%1$d tool calls</string>
     <string name="chat_turn_running">Running</string>
+    <string name="chat_turn_incomplete">Incomplete</string>
+    <string name="chat_turn_interrupted">The turn was interrupted.</string>
+    <string name="chat_turn_idle">Stopped waiting after %1$d seconds without progress.</string>
+    <string name="chat_turn_timeout">Reached the 30-minute time limit.</string>
+    <string name="chat_turn_no_result">Tools ran but no final reply arrived. You can ask to check the current files and continue.</string>
+    <string name="chat_turn_no_reply">No final reply arrived. Try again.</string>
+    <string name="chat_turn_incomplete_detail">This turn did not finish. %1$s</string>
+    <string name="chat_turn_partial_files">Files written during this turn are available below. They may be incomplete.</string>
+    <string name="chat_turn_partial">Last output\n%1$s</string>
     <string name="chat_turn_completed">Completed in %1$s</string>
     <string name="chat_turn_completed_plain">Completed</string>
     <string name="chat_context_usage">Context %1$d%% used</string>

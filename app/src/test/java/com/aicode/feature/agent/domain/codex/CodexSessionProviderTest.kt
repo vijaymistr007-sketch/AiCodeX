@@ -30,6 +30,27 @@ class CodexSessionProviderTest {
             Json.parseToJsonElement("""{"turn":{"id":"first"}}""").jsonObject
     }
 
+    @Test fun recoveryReadsOnlyTheRequestedTurnAndRetiresItsChildren() = runBlocking {
+        val events = MutableSharedFlow<CodexEvent>()
+        val client = client(events)
+        every { client.disconnected } returns kotlinx.coroutines.CompletableDeferred<String>()
+        coEvery { client.request("thread/turns/list", any(), false) } returns
+            Json.parseToJsonElement("""{"data":[{"id":"first","status":"completed","items":[]}]}""").jsonObject
+        val session = CodexSession(client, null, resumeId = "main")
+        session.startTurn("one")
+        val collector = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) { session.events().collect() }
+        events.emit(CodexEvent.ThreadStarted("child", "main"))
+        events.emit(CodexEvent.TurnStarted("child", "work"))
+        assertNull(session.latestTurn("old"))
+        session.retireTurn("old")
+        assertTrue(session.ownsTurn("child", "work"))
+        assertEquals(JsonPrimitive("completed"), session.latestTurn("first")?.get("status"))
+        session.retireTurn("first")
+        assertNull(session.activeTurnId)
+        assertFalse(session.ownsTurn("child", "work"))
+        collector.cancelAndJoin()
+    }
+
     @Test fun mainTurnIsInvalidUntilStartResponseEvenAfterNotification() = runBlocking {
         val events = MutableSharedFlow<CodexEvent>()
         val client = client(events)

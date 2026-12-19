@@ -69,6 +69,7 @@ import com.aicode.feature.agent.presentation.AIAgentViewModel
 import com.aicode.feature.agent.presentation.AgentAttachment
 import com.aicode.feature.agent.presentation.AgentUIMessage
 import com.aicode.feature.agent.presentation.MessageRole
+import com.aicode.feature.agent.presentation.run.codexArtifacts
 import com.aicode.feature.agent.presentation.run.revalidateCodexArtifact
 import com.aicode.feature.agent.presentation.run.validCodexUpload
 import com.aicode.feature.workspace.domain.FileAccessProvider
@@ -209,6 +210,19 @@ private fun artifactCopy(context: Context, file: File, stamp: ArtifactStamp, siz
     }
 }
 
+internal fun copyLinkedHtml(context: Context, item: AgentAttachment): File {
+    require(item.isLocalHtml() && item.sizeBytes in 1L..HtmlPreviewMaxBytes.toLong())
+    val file = File(item.localPath)
+    return artifactCopy(context, file, artifactStamp(file), item.sizeBytes)
+}
+
+internal fun updatedHtmlArtifact(root: String, original: AgentAttachment, timestamp: Long): AgentAttachment? {
+    if (!original.isLocalHtml()) return null
+    val latest = codexArtifacts("", root, listOf(original.containerPath)).singleOrNull() ?: return null
+    if (latest != original.copy(sizeBytes = latest.sizeBytes)) return null
+    return latest.takeIf { it.sizeBytes != original.sizeBytes || File(it.localPath).lastModified() > timestamp }
+}
+
 @Composable
 private fun ArtifactRow(item: AgentAttachment, root: String, timestamp: Long, upload: Boolean, current: () -> Boolean) {
     val context = LocalContext.current
@@ -218,6 +232,8 @@ private fun ArtifactRow(item: AgentAttachment, root: String, timestamp: Long, up
     var granted by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val html = item.isLocalHtml()
+    var updatedHtml by remember { mutableStateOf<AgentAttachment?>(null) }
+    var showUpdated by remember { mutableStateOf(false) }
     var stamp by remember { mutableStateOf<ArtifactStamp?>(null) }
     var preview by remember { mutableStateOf<File?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -234,6 +250,9 @@ private fun ArtifactRow(item: AgentAttachment, root: String, timestamp: Long, up
                 } else null
                 identity to copy
             }.getOrNull()
+        }
+        if (initial == null && html && !upload) {
+            updatedHtml = withContext(Dispatchers.IO) { updatedHtmlArtifact(root, item, timestamp) }
         }
         if (current()) {
             stamp = initial?.first
@@ -339,6 +358,19 @@ private fun ArtifactRow(item: AgentAttachment, root: String, timestamp: Long, up
     }
     val actions: @Composable (() -> Unit) -> Unit = { close ->
         ArtifactMenu(html, directory != null, browser != null) { act(it, close) }
+    }
+    val updated = updatedHtml
+    if (updated != null && current()) {
+        MessageAttachmentRow(updated, { showUpdated = true }, preview = true)
+        TextButton(onClick = { showUpdated = true }) { Text(stringResource(R.string.chat_html_updated)) }
+        if (showUpdated) {
+            if (updated.sizeBytes <= HtmlPreviewMaxBytes) ChatHtmlViewer(updated) { showUpdated = false }
+            else LaunchedEffect(updated) {
+                if (browser?.invoke(updated) != true) notify(R.string.chat_html_error)
+                showUpdated = false
+            }
+        }
+        return
     }
     if (html && preview != null && item.sizeBytes <= HtmlPreviewMaxBytes) {
         HtmlAttachment(safe, actions) { expand ->

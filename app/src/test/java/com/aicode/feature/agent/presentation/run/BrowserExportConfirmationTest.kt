@@ -1,6 +1,10 @@
 package com.aicode.feature.agent.presentation.run
 
+import com.aicode.feature.agent.domain.tool.browser.sameBrowserOrigin
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonObject
+import org.junit.Assert.assertEquals
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,6 +25,19 @@ class BrowserExportConfirmationTest {
         }
     }
 
+    @Test fun onlyTabIdsAndEmptyStatusCanSkipPageInspection() {
+        for (url in listOf("", "about:blank")) {
+            assertTrue(request("status").metadataOnly(url))
+            assertTrue(request("listTabs").metadataOnly(url))
+            for (action in listOf("handoff", "getText", "screenshot", "getBackbone", "console")) {
+                assertFalse(request(action).metadataOnly(url))
+            }
+        }
+        assertTrue(request("listTabs").metadataOnly("https://example.com"))
+        assertFalse(request("status").metadataOnly("https://example.com"))
+        assertFalse(request("status").metadataOnly("about:blank#fragment"))
+    }
+
     @Test fun externalPageExportsStillRequireConfirmation() {
         val request = request("screenshot")
         assertTrue(request.requiresExportConfirmation(autoApprove = true, localPage = isLoopbackBrowserUrl("https://example.com")))
@@ -39,6 +56,50 @@ class BrowserExportConfirmationTest {
         assertTrue(isLoopbackBrowserUrl("http://[::1]:8000"))
         assertFalse(isLoopbackBrowserUrl("https://example.com"))
         assertFalse(isLoopbackBrowserUrl("not a url"))
+    }
+
+    @Test fun searchesEncodeQueriesAndCannotOverrideTheDestination() {
+        val request = BrowserRequest(Json.parseToJsonElement("""{"action":"search","value":"WebGPU & Canvas+"}""").jsonObject)
+        assertEquals("https://www.bing.com/search?q=WebGPU+%26+Canvas%2B", request.url)
+        assertFalse(request.exports)
+        for (args in listOf("""{"action":"search"}""", """{"action":"search","value":" "}""",
+            """{"action":"search","value":"test","url":"https://example.org"}""")) {
+            assertTrue(runCatching { BrowserRequest(Json.parseToJsonElement(args).jsonObject) }.isFailure)
+        }
+    }
+
+    @Test fun inspectionActionsKeepExportChecks() {
+        for (args in listOf("""{"action":"find","value":"demo"}""", """{"action":"links"}""",
+            """{"action":"links","value":"docs"}""", """{"action":"wait","selector":"#ready"}""",
+            """{"action":"wait","value":"complete"}""", """{"action":"console","value":"error"}""",
+            """{"action":"pageInfo"}""")) {
+            val query = BrowserRequest(Json.parseToJsonElement(args).jsonObject)
+            assertTrue(query.requiresExportConfirmation(true, false))
+            assertTrue(query.requiresExportConfirmation(false, true))
+            assertFalse(query.requiresExportConfirmation(true, true))
+            assertFalse(query.metadataOnly(""))
+        }
+        for (args in listOf("""{"action":"wait"}""", """{"action":"wait","selector":"p","value":"x"}""",
+            """{"action":"find","value":" "}""", """{"action":"console","value":"clear"}""",
+            """{"action":"links","selector":"a"}""", """{"action":"pageInfo","script":"foo"}""")) {
+            assertTrue(runCatching { BrowserRequest(Json.parseToJsonElement(args).jsonObject) }.isFailure)
+        }
+    }
+
+    @Test fun historyChecksSchemeAuthorityAndCredentials() {
+        val source = "https://example.org/a"
+        assertFalse(request("forward").exports)
+        assertTrue(sameBrowserOrigin(source, "https://example.org/b"))
+        for (target in listOf("http://example.org", "https://example.org:8443", "https://other.org",
+            "https://user@example.org/", "file:///tmp/x")) assertFalse(sameBrowserOrigin(source, target))
+    }
+
+    @Test fun linksRevalidatePageOutputBeforeExport() {
+        val urls = listOf("https://example.org/docs", "https://example.org/?a=b", "https://example.org/#x",
+            "https://example.org/%74oken", "javascript:alert(1)", "https://user@example.org/")
+        val links = urls.joinToString(prefix = "[", postfix = "]") { """{"title":"Docs","href":"$it"}""" }
+        assertEquals("Docs · https://example.org/docs", browserLinks(links))
+        assertEquals("https://example.org/docs", browserLinks(links.replace("Docs", "https://example.org/docs?q=x")))
     }
 
     @Test fun reloadDoesNotExportPageData() {

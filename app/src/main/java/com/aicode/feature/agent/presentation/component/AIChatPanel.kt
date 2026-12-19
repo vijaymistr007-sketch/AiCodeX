@@ -269,9 +269,13 @@ fun AIChatPanel(
     //    直接说清在做什么（「正在读取文件」、「正在给子代理发消息」等，见 toolRunningLabelRes）；
     // 2. 否则（如等待模型首字吐出、纯思考间隙）兜底显示「正在思考」。
     // 运行中的工具带参数，可据此区分同一工具的不同动作；参数还在流式时只有工具名，用名称级默认文案。
-    val activeTool = runningTool.lastOrNull()?.takeIf { it.toolName.isNotBlank() }
-    val activeToolLabelRes = remember(activeTool?.toolName, activeTool?.toolArgs) {
-        activeTool?.let { toolRunningLabelRes(it.toolName, it.toolArgs) }
+    val activeTool by remember(viewModel) {
+        derivedStateOf {
+            runningTool.lastOrNull()?.takeIf { it.toolName.isNotBlank() }?.let { it.toolName to it.toolArgs }
+        }
+    }
+    val activeToolLabelRes = remember(activeTool) {
+        activeTool?.let { (name, args) -> toolRunningLabelRes(name, args) }
     }
     val thinkingLabel = pluginThinkingLabel
         ?: activeToolLabelRes?.let { stringResource(it) }
@@ -664,15 +668,14 @@ fun AIChatPanel(
         active = lastStreamingAssistant?.settled == false,
         sessionKey = lastStreamingAssistant?.messageId,
     )
-    val typewriterRenderText = typewriter.text
     // 思考过程同样走打字机：与回复文本共用同一速率自适应逻辑。
     // 正文开始输出或思考计时结束时，思考打字机立即收尾，
     // 避免思考还没打完、正文已开始导致两者叠着慢慢打。
-    val typewriterReasoningText = rememberTypewriterStreamingText(
+    val reasoningTypewriter = rememberTypewriterStreamingText(
         text = displayStreamingReasoning ?: "",
         active = showReasoning,
         sessionKey = lastStreamingAssistant?.messageId,
-    ).text
+    )
 
     // 自动滚动跟随
     // 两个状态都必须 saveable：窄窗打开编辑器 / 终端 / Git / 设置都是全屏路由，聊天页整棵组合
@@ -1014,6 +1017,7 @@ fun AIChatPanel(
             header != null -> {
                 TurnCollapseHeader(
                     running = header.running,
+                    incomplete = header.incomplete,
                     durationMs = header.endMessageId?.let { taskDurations[it] },
                     expanded = header.expanded,
                     onToggle = {
@@ -1051,7 +1055,12 @@ fun AIChatPanel(
             }
             else -> {
                 val message = item.message
-                val live = runningTool.firstOrNull { it.messageId == message.id }?.text
+                val live = if (message.id in runningToolIds) {
+                    val output by remember(viewModel, message.id) {
+                        derivedStateOf { runningTool.firstOrNull { it.messageId == message.id }?.text }
+                    }
+                    output
+                } else null
                 val displayText = if (
                     chatDisplayActive &&
                     displayExternalSession == null &&
@@ -1253,7 +1262,7 @@ fun AIChatPanel(
                                 item(key = "${assistant.messageId}#reasoning", contentType = REASONING_CONTENT_TYPE) {
                                     val reasoningLive = assistant == lastStreamingAssistant && showReasoning
                                     ReasoningBubble(
-                                        text = if (assistant == lastStreamingAssistant) typewriterReasoningText else assistant.reasoning,
+                                        text = if (assistant == lastStreamingAssistant) reasoningTypewriter.value else assistant.reasoning,
                                         cache = markdownCache,
                                         showTimer = reasoningLive,
                                         durationMs = assistant.reasoningEndMs?.let { end ->
@@ -1277,7 +1286,7 @@ fun AIChatPanel(
                             if (assistant.content.hasVisibleContent()) {
                                 item(key = assistant.messageId, contentType = MessageRole.ASSISTANT.name) {
                                     StreamingBubble(
-                                        text = if (assistant == lastStreamingAssistant) typewriterRenderText else assistant.content,
+                                        text = if (assistant == lastStreamingAssistant) typewriter.value else assistant.content,
                                         cache = markdownCache,
                                         streamingCacheKey = "${assistant.messageId}:content",
                                     )

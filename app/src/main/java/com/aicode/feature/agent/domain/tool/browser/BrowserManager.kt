@@ -159,6 +159,16 @@ data class BrowserConsoleEntry(
     val source: String
 )
 
+internal fun sameBrowserOrigin(source: String, target: String): Boolean {
+    val current = URI(source)
+    val next = URI(target)
+    return current.scheme in setOf("https", "http") && current.scheme == next.scheme &&
+        current.host != null && next.host != null && current.rawAuthority == next.rawAuthority &&
+        current.rawUserInfo == null && next.rawUserInfo == null
+}
+
+internal class BrowserHostUnavailableException : IllegalStateException("Browser host unavailable")
+
 internal fun workspaceHtml(input: String): String {
     val path = if (input.startsWith("file:///")) {
         val uri = URI(input)
@@ -299,7 +309,7 @@ class BrowserManager @Inject constructor(
         const val MAX_TABS = 10
 
         /** 地址栏输入不像网址时，作为关键词交给该搜索引擎（Bing）。 */
-        private const val SEARCH_ENGINE_URL = "https://www.bing.com/search?q="
+        internal const val SEARCH_ENGINE_URL = "https://www.bing.com/search?q="
 
         private const val NIGHT_STYLE_ID = "__bicode_night_css__"
         private val NIGHT_BG_COLOR = 0xFF121212.toInt()
@@ -547,7 +557,7 @@ class BrowserManager @Inject constructor(
 
     private fun ensureTabReadyForAutomation(tab: TabHolder) {
         if (containerView == null && hiddenHost == null) {
-            throw IllegalStateException("浏览器宿主尚未就绪")
+            throw BrowserHostUnavailableException()
         }
         if (tab.webView.layerType != View.LAYER_TYPE_HARDWARE) {
             tab.webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -2113,13 +2123,14 @@ class BrowserManager @Inject constructor(
         unescapeJsString(tab.webView.evaluateJavascriptSync(js))
     }
 
-    internal fun canGoBackWithinOrigin(tabId: String): Boolean {
-        val history = resolveTab(tabId).webView.copyBackForwardList()
-        if (history.currentIndex <= 0) return false
-        val current = URI(requireNotNull(history.currentItem).url)
-        val previous = URI(requireNotNull(history.getItemAtIndex(history.currentIndex - 1)).url)
-        return current.scheme in setOf("https", "http") && current.scheme == previous.scheme &&
-            current.rawAuthority == previous.rawAuthority && previous.rawUserInfo == null
+    internal suspend fun navigateWithinOrigin(tabId: String, expected: String, forward: Boolean): Boolean {
+        val offset = if (forward) 1 else -1
+        return navigateHistory(tabId, { view ->
+            val history = view.copyBackForwardList()
+            val index = history.currentIndex + offset
+            view.url == expected && history.currentItem?.url == expected && index in 0 until history.size &&
+                sameBrowserOrigin(expected, history.getItemAtIndex(index)?.url ?: return@navigateHistory false)
+        }) { it.goBackOrForward(offset) }
     }
 
     suspend fun goBack(tabId: String? = null): Boolean =

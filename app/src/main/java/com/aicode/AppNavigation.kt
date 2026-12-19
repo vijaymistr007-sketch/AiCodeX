@@ -73,6 +73,11 @@ import com.aicode.feature.agent.presentation.AIAgentViewModel
 import com.aicode.feature.agent.presentation.AgentAttachment
 import com.aicode.feature.agent.presentation.component.AIChatPanel
 import com.aicode.feature.agent.presentation.component.ChatDrawerContent
+import com.aicode.feature.agent.presentation.component.ChatHtmlViewer
+import com.aicode.feature.agent.presentation.component.HtmlPreviewMaxBytes
+import com.aicode.feature.agent.presentation.run.codexArtifacts
+import com.aicode.feature.agent.domain.tool.browser.workspaceHtml
+import com.aicode.feature.workspace.domain.WorkspacePathMapper
 import com.aicode.feature.agent.presentation.component.LocalChatAnimationsEnabled
 import com.aicode.feature.agent.presentation.component.chatImageLoader
 import com.aicode.feature.agent.presentation.component.openSentAttachment
@@ -904,7 +909,27 @@ fun AppNavigation(
                 val openArtifactBrowser: suspend (AgentAttachment) -> Boolean = { item ->
                     chatFileRoute(item.containerPath) == ChatFileRoute.HTML && openManualHtml(item.containerPath, item)
                 }
-                val latestOpenFile = rememberUpdatedState<(String, Int) -> Unit> { path, line ->
+                val localRoot = root?.takeIf {
+                    it.backendId == com.aicode.feature.agent.domain.container.ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID
+                }?.path
+                var htmlPreview by remember(root, sessionId, activeExternalSession, isInitializingWorkspace) {
+                    mutableStateOf<AgentAttachment?>(null)
+                }
+                htmlPreview?.let { item ->
+                    if (currentArtifact(item)) ChatHtmlViewer(item) { htmlPreview = null }
+                }
+                fun currentLink(): Boolean {
+                    if (root == null || !root.available || workspaceViewModel.current.value != root ||
+                        workspaceViewModel.isInitializing.value || navController.currentDestination?.route != "chat" ||
+                        sessionId == null || agentViewModel.currentSessionId.value != sessionId ||
+                        agentViewModel.activeExternalSession.value != activeExternalSession) return false
+                    if (activeExternalSession != null) return true
+                    val session = agentViewModel.currentSessionState.value ?: return false
+                    return session.id == sessionId && session.workspacePath == root.path &&
+                        (session.workspaceRef == null || session.workspaceRef == root.ref)
+                }
+                val latestOpenFile = rememberUpdatedState<(String, Int) -> Unit> { target, line ->
+                    val path = chatWorkspacePath(target, localRoot)
                     val name = path.substringAfterLast('/')
                     val ext = name.substringAfterLast('.', "").lowercase()
                     when (chatFileRoute(path)) {
@@ -913,12 +938,22 @@ fun AppNavigation(
                             Toast.LENGTH_SHORT
                         ).show()
                         ChatFileRoute.HTML -> chatScope.launch {
-                            val local = when {
-                                path.startsWith('/') || path.startsWith("~/") || path.startsWith("file:") -> path
-                                else -> "~/workspace/${path.removePrefix("./")}"
+                            val local = runCatching { workspaceHtml(path) }.getOrNull()
+                            if (local == null) {
+                                Toast.makeText(context, R.string.chat_html_error, Toast.LENGTH_SHORT).show()
+                                return@launch
                             }
-                            if (!openManualHtml(local)) {
-                                Toast.makeText(context, R.string.chat_open_file_missing, Toast.LENGTH_SHORT).show()
+                            val item = if (localRoot != null && activeExternalSession == null) {
+                                withContext(Dispatchers.IO) { codexArtifacts("", localRoot, listOf(local)).singleOrNull() }
+                            } else null
+                            if (!currentLink()) return@launch
+                            when {
+                                item != null && !currentArtifact(item) -> return@launch
+                                item != null && item.sizeBytes <= HtmlPreviewMaxBytes -> htmlPreview = item
+                                localRoot != null && activeExternalSession == null && item == null ->
+                                    Toast.makeText(context, R.string.chat_html_error, Toast.LENGTH_SHORT).show()
+                                !openManualHtml(local, item) && currentLink() ->
+                                    Toast.makeText(context, R.string.chat_html_browser_error, Toast.LENGTH_SHORT).show()
                             }
                         }
                         ChatFileRoute.TREE -> openTreeEntry(path)
@@ -936,9 +971,9 @@ fun AppNavigation(
                         ChatFileRoute.TEXT -> openFile(path, line)
                     }
                 }
-                val fileUriHandler = remember(defaultUriHandler) {
+                val fileUriHandler = remember(defaultUriHandler, root, sessionId, activeExternalSession) {
                     FileAwareUriHandler(defaultUriHandler) { filePath, line ->
-                        latestOpenFile.value(filePath, line)
+                        if (currentLink()) latestOpenFile.value(filePath, line)
                     }
                 }
                 val paneOpen = expanded && paneKind != WorkbenchPaneKind.NONE
@@ -1606,7 +1641,10 @@ private class FileAwareUriHandler(
     override fun openUri(uri: String) {
         val filePath = asChatFilePath(uri)
         if (filePath == null) {
-            delegate.openUri(uri)
+            val target = uri.trim()
+            if (!LOCAL_LINK_SCHEME.containsMatchIn(target) &&
+                (HIERARCHICAL_SCHEME.containsMatchIn(target) || OPAQUE_URL_SCHEME.containsMatchIn(target))
+            ) delegate.openUri(uri)
             return
         }
         val (path, line) = splitPathAndLine(filePath)
@@ -1627,7 +1665,9 @@ private val OPAQUE_URL_SCHEME = Regex(
     RegexOption.IGNORE_CASE
 )
 
-private val TRAILING_LINE = Regex("^(.*):(\\d+)$")
+private val LOCAL_LINK_SCHEME = Regex("^(file|sandbox):", RegexOption.IGNORE_CASE)
+private val TRAILING_LINE = Regex("""^(.*?):(\d+)(?::\d+)?$""")
+private val FRAGMENT_LINE = Regex("""L(\d+)(?:C\d+)?(?:-L?\d+)?""", RegexOption.IGNORE_CASE)
 
 /** 文件树里点击即在内置查看器预览的图片格式（与 sendFile 的图片判定一致）。 */
 private val PREVIEWABLE_IMAGE_EXTS = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
@@ -1651,20 +1691,39 @@ internal fun chatFileRoute(path: String): ChatFileRoute {
     }
 }
 
-/** 聊天区链接目标 → 归一化后的文件路径；判定为网址（非 `file` scheme）时返回 null。 */
-internal fun asChatFilePath(uri: String): String? {
-    val hierarchical = HIERARCHICAL_SCHEME.find(uri)?.groupValues?.get(1)?.lowercase()
+internal fun chatWorkspacePath(path: String, localRoot: String?): String {
+    val base = WorkspacePathMapper.CONTAINER_ROOT
     return when {
-        hierarchical == "file" -> android.net.Uri.decode(uri.substringAfter("://"))
-        hierarchical != null -> null // http/https/content 等交给系统
-        OPAQUE_URL_SCHEME.containsMatchIn(uri) -> null // mailto/tel 等
-        else -> uri // 容器绝对路径或相对工作区路径，含 `notes.md:12` 这种纯文件名
+        localRoot != null && path.startsWith("/root/workspace/") -> "$base/${path.removePrefix("/root/workspace/")}"
+        !localRoot.isNullOrBlank() && path.startsWith("$localRoot/") -> "$base/${path.removePrefix("$localRoot/")}"
+        path.startsWith('/') || path.startsWith("~/") -> path
+        else -> "$base/${path.removePrefix("./")}"
     }
+}
+
+/** 聊天区链接目标 → 文件路径；网址和无效路径返回 null。 */
+internal fun asChatFilePath(uri: String): String? {
+    val target = uri.trim()
+    val scheme = LOCAL_LINK_SCHEME.find(target)?.groupValues?.get(1)?.lowercase()
+    if (scheme == null && (HIERARCHICAL_SCHEME.containsMatchIn(target) || OPAQUE_URL_SCHEME.containsMatchIn(target))) return null
+    val raw = if (scheme == null) target else target.substringAfter(':')
+    val local = if (scheme != null && raw.startsWith("///")) raw.drop(2) else raw
+    if (scheme == "file" && !local.startsWith('/')) return null
+    val path = runCatching {
+        java.net.URLDecoder.decode(local.substringBefore('#').substringBefore('?').replace("+", "%2B"), "UTF-8")
+    }.getOrNull() ?: return null
+    if (path.isBlank() || path != path.trim() || path.startsWith("//") || path.any { it.isISOControl() || it in "\\?#%" } ||
+        path.split('/').contains("..")) return null
+    if (scheme == "sandbox" && (path.startsWith('/') || path.startsWith('~')) &&
+        !path.startsWith("/root/workspace/") && !path.startsWith("~/workspace/")) return null
+    val fragment = local.substringAfter('#', "")
+    return if (FRAGMENT_LINE.matches(fragment)) "$path#$fragment" else path
 }
 
 /** 拆出可选的 `:行号` 后缀；无则行号为 0。 */
 internal fun splitPathAndLine(path: String): Pair<String, Int> {
     val cleaned = path.substringBefore('#').substringBefore('?').trim()
-    val m = TRAILING_LINE.find(cleaned) ?: return cleaned to 0
+    val fragment = FRAGMENT_LINE.matchEntire(path.substringAfter('#', ""))
+    val m = TRAILING_LINE.find(cleaned) ?: return cleaned to (fragment?.groupValues?.get(1)?.toIntOrNull() ?: 0)
     return m.groupValues[1] to (m.groupValues[2].toIntOrNull() ?: 0)
 }

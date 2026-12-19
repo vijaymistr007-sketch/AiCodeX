@@ -10,5 +10,18 @@
     <string name="codex_web_image">Current page screenshot</string>
     <string name="codex_web_sent">%1$s · Result sent to Codex</string>
     <string name="codex_web_denied">Declined. No page data sent.</string>
-    <string name="codex_web_failed">Invalid request, restricted page or browser failure. Check workspace and page. Use handoff for sensitive actions.</string>
+    <string name="codex_web_failed">Browser action failed. Check the active tab with listTabs and status.</string>
+    <string name="codex_web_workspace">Browser workspace missing or changed. Start a new request in the current workspace.</string>
+    <string name="codex_web_arguments">Invalid or restricted browser arguments or address. Omit unused fields. Use paths like ~/workspace/index.html for local HTML.</string>
+    <string name="codex_web_changed">Turn, tab or handoff state changed. Check the current turn and tab.</string>
+    <string name="codex_web_file">Cannot read local HTML. Check that the file exists inside the current local workspace.</string>
+    <string name="codex_web_empty">No page is open. Use navigate to load a web page or workspace HTML in the background first.</string>
+    <string name="codex_web_local_handoff">Inspect workspace HTML in the background and return a file link. No handoff is needed.</string>
+    <string name="codex_web_timeout">Browser request timed out. Check tab status before repeating any action.</string>
+    <string name="codex_web_host">Background browser host unavailable. Retry when the app UI resumes.</string>
+    <string name="codex_web_page">Page safety check failed. Check page status and use handoff for sign-in or verification.</string>
+    <string name="codex_web_navigation">Address validated but background navigation did not complete. Check the tab count with listTabs and verify page loading.</string>
+    <string name="codex_web_found">Visible target found.</string>
+    <string name="codex_web_not_found">Target not visible after 9 seconds.</string>
+    <string name="codex_web_no_links">No matching links available to return.</string>
 </resources>

@@ -178,7 +178,9 @@ sealed interface CodexEvent {
     data class ItemCompleted(val threadId: String, val item: JsonObject, val turnId: String? = null) : CodexEvent
 
     /** 一轮完成。 */
-    data class TurnCompleted(val threadId: String, val turnId: String, val status: String) : CodexEvent
+    data class TurnCompleted(
+        val threadId: String, val turnId: String, val status: String, val turn: JsonObject? = null
+    ) : CodexEvent
 
     data class TokenUsageUpdated(
         val threadId: String, val turnId: String, val total: CodexTokenUsage, val last: CodexTokenUsage

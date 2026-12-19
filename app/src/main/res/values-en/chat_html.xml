@@ -1,8 +1,15 @@
 <resources>
     <string name="chat_html_source">Source</string>
     <string name="chat_html_preview">Preview</string>
-    <string name="chat_html_mode">Offline preview · Scripts disabled</string>
-    <string name="chat_html_error">Attachment unavailable or larger than 2 MiB</string>
+    <string name="chat_html_ready">Tap to run</string>
+    <string name="chat_html_mode">Offline · Embedded resources only</string>
+    <string name="chat_html_run">Run</string>
+    <string name="chat_html_stop">Stop</string>
+    <string name="chat_html_expand">Full screen</string>
+    <string name="chat_html_updated">File updated. View current version</string>
+    <string name="chat_html_script_error">Page error. Check the scripts, external resources, and device graphics support.</string>
+    <string name="chat_html_error">Cannot read this HTML file. Check the workspace, file path, and size.</string>
+    <string name="chat_html_browser_error">The browser could not open the page. Check the workspace and browser status.</string>
     <string name="chat_html_render_failed">Page preview failed. Switch to source or save the file.</string>
     <string name="chat_html_saved">Original HTML saved</string>
     <string name="chat_html_failed">Save failed</string>
