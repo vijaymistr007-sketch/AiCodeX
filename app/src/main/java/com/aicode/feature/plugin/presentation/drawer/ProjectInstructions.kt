@@ -94,15 +94,16 @@ internal fun ProjectInstructions(workspacePath: String, onDismiss: () -> Unit) {
         val baseline = original
         val text = draft
         try {
+            val currentProject = requireNotNull(project) { "项目路径不匹配，请重新打开。" }
             val result = withContext(Dispatchers.IO + binding) {
-                check(project != null && root.isNotBlank() && project.path == root && workspacePath == root) {
+                check(root.isNotBlank() && currentProject.path == root && workspacePath == root) {
                     "项目路径不匹配，请重新打开。"
                 }
                 var loaded: InstructionsSnapshot? = null
                 var last: Throwable? = null
                 for (attempt in 0..2) {
                     try {
-                        check(vm.projects.withCurrentWorkspace(project.ref) {
+                        check(vm.projects.withCurrentWorkspace(currentProject.ref) {
                             val active = vm.projects.current.value
                             check(active?.path == root && active.available) { "工作区已变化，请重新打开。" }
                             loaded = vm.files.transferInstructions(root, backend.id, baseline, if (save) text else null)
