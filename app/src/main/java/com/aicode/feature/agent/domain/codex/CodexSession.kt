@@ -151,6 +151,13 @@ class CodexSession(
     }
 
     private fun observeChildThreads(sender: String, item: JsonObject) {
+        // v2 可能只在父线程上报活动项，不单独通知子线程 thread/started。
+        if (item.routeId("type") == "subAgentActivity") {
+            if (item.routeId("kind") == "started") {
+                registerChildThread(item.routeId("agentThreadId") ?: return, sender)
+            }
+            return
+        }
         if (item.routeId("type") != "collabAgentToolCall" || item.routeId("tool") != "spawnAgent" ||
             item.routeId("senderThreadId") != sender || item.routeId("status") !in setOf("inProgress", "completed")) return
         val receiver = (item["receiverThreadIds"] as? JsonArray)?.singleOrNull() as? JsonPrimitive ?: return
@@ -336,26 +343,31 @@ class CodexSession(
     }
 
     /** 往当前 turn 追加输入（steer）。 */
-    suspend fun steer(text: String) {
+    suspend fun steer(
+        text: String,
+        turnId: String = checkNotNull(activeTurnId),
+        messageId: String? = null,
+        images: List<AgentImage> = emptyList()
+    ) {
         val tid = checkNotNull(threadId)
-        val turnId = checkNotNull(activeTurnId)
+        check(activeTurnId == turnId)
+        require(text.isNotBlank() || images.isNotEmpty())
+        require(images.isEmpty() || imageInput != false)
         val response = client.request(
             CodexMethods.TURN_STEER,
             buildJsonObject {
                 put("threadId", tid)
                 put("expectedTurnId", turnId)
-                put(
-                    "input",
-                    buildJsonArray {
-                        add(
-                            buildJsonObject {
-                                put("type", "text")
-                                put("text", text)
-                            }
-                        )
-                    }
-                )
-            }
+                messageId?.let { put("clientUserMessageId", it) }
+                put("input", buildJsonArray {
+                    if (text.isNotBlank()) add(buildJsonObject {
+                        put("type", "text")
+                        put("text", text)
+                    })
+                    images.forEach { add(codexImageInput(it)) }
+                })
+            },
+            closeOnFailure = false
         )
         check(response["turnId"] == JsonPrimitive(turnId))
     }
@@ -377,6 +389,9 @@ class CodexSession(
 
     fun respondMcp(requestId: String, result: JsonObject) = client.respondTool(requestId, result)
 
+    internal fun respondWorkspaceRead(requestId: String, text: String) =
+        client.respondTool(requestId, CodexBrowserTool.result(true, text))
+
     internal fun respondToolFailure(requestId: String, message: String) =
         client.respondTool(requestId, CodexBrowserTool.result(false, message))
 
@@ -386,6 +401,7 @@ class CodexSession(
     private fun requestOwner(event: CodexEvent): Pair<String, String?>? = when (event) {
         is CodexEvent.BrowserCall -> event.threadId to event.turnId
         is CodexEvent.RootCall -> event.threadId to event.turnId
+        is CodexEvent.WorkspaceRead -> event.threadId to event.turnId
         is CodexEvent.PluginCall -> event.threadId to event.turnId
         is CodexEvent.McpCall -> event.threadId to event.turnId
         is CodexEvent.ApprovalRequested -> with(event.request.params) {
@@ -405,6 +421,7 @@ class CodexSession(
                 return
             }
             is CodexEvent.BrowserCall -> event.requestId
+            is CodexEvent.WorkspaceRead -> event.requestId
             is CodexEvent.PluginCall -> event.requestId
             is CodexEvent.McpCall -> event.requestId
             else -> return
@@ -454,8 +471,9 @@ class CodexSession(
             is CodexEvent.TurnStarted -> {
                 val id = event.threadId
                 val turn = event.turnId
-                if (id != threadId && isRelatedThread(id) && turn.isNotBlank() && turn.none(Char::isWhitespace) &&
-                    (id to turn) !in retired) {
+                // turn/started 可能先于父线程确认；仅记录轮次，归属仍由 ownsTurn 单独校验。
+                if (activeTurnId != null && id != threadId && id.isNotBlank() && id.none(Char::isWhitespace) &&
+                    turn.isNotBlank() && turn.none(Char::isWhitespace) && (id to turn) !in retired) {
                     childTurnIds.put(id, turn)?.takeIf { it != turn }?.let { retired.add(id to it) }
                 }
                 ownsTurn(id, turn)
@@ -483,18 +501,18 @@ class CodexSession(
             }
             is CodexEvent.TurnCompleted -> {
                 val accepted = ownsTurn(event.threadId, event.turnId)
-                if (accepted) finish(event.threadId, event.turnId)
+                if (accepted || childTurnIds[event.threadId] == event.turnId) finish(event.threadId, event.turnId)
                 accepted
             }
             is CodexEvent.TurnFailed -> {
                 val accepted = ownsTurn(event.threadId, event.turnId) ||
                     (event.threadId.isEmpty() && event.turnId.isEmpty())
-                if (accepted) finish(event.threadId, event.turnId)
+                if (accepted || childTurnIds[event.threadId] == event.turnId) finish(event.threadId, event.turnId)
                 accepted
             }
             is CodexEvent.Notice -> true
             is CodexEvent.BrowserCall, is CodexEvent.RootCall, is CodexEvent.PluginCall, is CodexEvent.McpCall,
-            is CodexEvent.ApprovalRequested -> requireNotNull(requestOwner(event)).let { (id, turn) -> ownsTurn(id, turn) }
+            is CodexEvent.WorkspaceRead, is CodexEvent.ApprovalRequested -> requireNotNull(requestOwner(event)).let { (id, turn) -> ownsTurn(id, turn) }
             is CodexEvent.LoginCompleted -> false
             is CodexEvent.AccountUpdated, is CodexEvent.RateLimitsUpdated -> false
         }

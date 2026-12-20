@@ -3,6 +3,7 @@ package com.aicode.feature.agent.presentation.run
 import com.aicode.feature.agent.presentation.AgentAttachment
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Paths
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,6 +49,24 @@ class CodexDocumentInputTest {
         assertEquals("", codexDocumentInput(listOf(file), directory.path))
         File(file.localPath).appendText("changed")
         assertEquals("", input(file))
+    }
+
+    @Test fun onlyAndroidOwnerDataAliasMayChangeTheWorkspacePrefix() {
+        val workspace = Paths.get("/data/user/0/com.aicodex/files/projects/demo")
+        val real = Paths.get("/data/data/com.aicodex/files/projects/demo")
+        assertTrue(matchesUploadRoot(workspace, real))
+        assertTrue(matchesUploadRoot(workspace, workspace))
+        assertFalse(matchesUploadRoot(workspace, real.resolveSibling("other")))
+        assertFalse(matchesUploadRoot(workspace, Paths.get("/data/data/other/files/projects/demo")))
+        assertFalse(matchesUploadRoot(Paths.get("/data/user/10/com.aicodex/files/projects/demo"), real))
+    }
+
+    @Test fun rejectsLinkedConfigEvenWithMatchingMetadata() {
+        val file = upload("doc.txt", "body")
+        val config = root.toPath().resolve(".aicode")
+        val moved = Files.move(config, config.resolveSibling("moved"))
+        Files.createSymbolicLink(config, moved)
+        assertFalse(validCodexUpload(file, root.path))
     }
 
     @Test fun rejectsLinkedFileAndParent() {

@@ -107,12 +107,10 @@ class BackupViewModel @Inject constructor(
 
     /** 导出数据范围：勾选即持久化，下次进入页面沿用。 */
     fun updateExportOptions(options: BackupOptions) {
-        _exportOptions.value = options
+        _exportOptions.value = options.copy(providers = false, mcpServers = false)
         prefs.edit()
-            .putBoolean(KEY_PROVIDERS, options.providers)
             .putBoolean(KEY_REMOTE_CONNECTIONS, options.remoteConnections)
             .putBoolean(KEY_CHAT_HISTORY, options.chatHistory)
-            .putBoolean(KEY_MCP_SERVERS, options.mcpServers)
             .putBoolean(KEY_PERMISSION_RULES, options.permissionRules)
             .putBoolean(KEY_APP_SETTINGS, options.appSettings)
             .putBoolean(KEY_WORKSPACE_FILES, options.workspaceFiles)
@@ -120,10 +118,10 @@ class BackupViewModel @Inject constructor(
     }
 
     private fun loadExportOptions(): BackupOptions = BackupOptions(
-        providers = prefs.getBoolean(KEY_PROVIDERS, true),
+        providers = false,
         remoteConnections = prefs.getBoolean(KEY_REMOTE_CONNECTIONS, true),
         chatHistory = prefs.getBoolean(KEY_CHAT_HISTORY, true),
-        mcpServers = prefs.getBoolean(KEY_MCP_SERVERS, true),
+        mcpServers = false,
         permissionRules = prefs.getBoolean(KEY_PERMISSION_RULES, true),
         appSettings = prefs.getBoolean(KEY_APP_SETTINGS, true),
         workspaceFiles = prefs.getBoolean(KEY_WORKSPACE_FILES, false)
@@ -136,7 +134,7 @@ class BackupViewModel @Inject constructor(
             val pw = password.toCharArray().takeIf { it.isNotEmpty() }
             try {
                 withContext(Dispatchers.IO) {
-                    backupManager.export(pw, options, output, pluginIds)
+                    backupManager.export(pw, options.copy(providers = false, mcpServers = false), output, pluginIds)
                 }
                 _state.value = BackupState.ExportDone
             } catch (e: Exception) {
@@ -170,7 +168,7 @@ class BackupViewModel @Inject constructor(
         }
     }
 
-    /** 导出当前备份并上传到 [target]。备份默认含解密后的 API Key / SSH 凭据，禁止明文上传远端。 */
+    /** 导出当前备份并上传到 [target]。备份可能含 SSH 凭据，禁止明文上传远端。 */
     fun uploadToTarget(target: BackupTarget, password: String, pluginIds: Set<String>) {
         if (password.isEmpty()) {
             _networkState.value = NetworkBackupState.Error(
@@ -450,10 +448,8 @@ class BackupViewModel @Inject constructor(
 
     companion object {
         private const val TAG = "Backup"
-        private const val KEY_PROVIDERS = "providers"
         private const val KEY_REMOTE_CONNECTIONS = "remote_connections"
         private const val KEY_CHAT_HISTORY = "chat_history"
-        private const val KEY_MCP_SERVERS = "mcp_servers"
         private const val KEY_PERMISSION_RULES = "permission_rules"
         private const val KEY_APP_SETTINGS = "app_settings"
         private const val KEY_WORKSPACE_FILES = "workspace_files"

@@ -244,7 +244,7 @@ internal fun ChatInputBar(
                 QueuedRequestPanel(
                     queuedRequests = queuedRequests,
                     sessionId = sessionId,
-                    forceCollapse = forceCollapseDashboard,
+                    forceCollapse = blockToolsPanel,
                     isStopping = isStoppingPreviousRun,
                     onRemoveQueued = onRemoveQueued,
                     onMoveQueued = onMoveQueued,

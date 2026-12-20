@@ -108,6 +108,42 @@ class CodexSessionProviderTest {
         collector.cancelAndJoin()
     }
 
+    @Test fun v2ChildWithoutThreadStartedReceivesOnlyItsOwnToolsAndApprovals() = runBlocking {
+        val events = MutableSharedFlow<CodexEvent>()
+        val session = CodexSession(client(events), null, resumeId = "main")
+        val seen = mutableListOf<CodexEvent>()
+        session.startTurn("inspect")
+        val collector = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.events().collect { seen.add(it) }
+        }
+        fun activity(id: String, kind: String) = Json.parseToJsonElement(
+            """{"type":"subAgentActivity","kind":"$kind","agentThreadId":"$id","agentPath":"/root/inspect"}"""
+        ).jsonObject
+        events.emit(CodexEvent.ItemStarted("main", activity("stale", "started"), "old"))
+        events.emit(CodexEvent.ItemCompleted("main", activity("done", "completed"), "first"))
+        assertFalse(session.isRelatedThread("stale"))
+        assertFalse(session.isRelatedThread("done"))
+        events.emit(CodexEvent.TurnStarted("early", "before"))
+        assertFalse(session.ownsTurn("early", "before"))
+        events.emit(CodexEvent.ItemCompleted("main", activity("early", "started"), "first"))
+        assertTrue(session.ownsTurn("early", "before"))
+        events.emit(CodexEvent.TurnStarted("late", "gone"))
+        events.emit(CodexEvent.TurnCompleted("late", "gone", "completed"))
+        events.emit(CodexEvent.ItemCompleted("main", activity("late", "started"), "first"))
+        assertFalse(session.ownsTurn("late", "gone"))
+        events.emit(CodexEvent.ItemStarted("main", activity("child", "started"), "first"))
+        events.emit(CodexEvent.TurnStarted("child", "inspect"))
+        val read = CodexEvent.WorkspaceRead("child", "r", ".", "inspect")
+        val approval = CodexEvent.ApprovalRequested(CodexServerRequest(JsonPrimitive(2),
+            CodexMethods.COMMAND_EXEC_APPROVAL, Json.parseToJsonElement("""{"threadId":"child","turnId":"inspect"}""").jsonObject))
+        events.emit(read)
+        events.emit(approval)
+        assertEquals(listOf(read, approval), seen.takeLast(2))
+        events.emit(CodexEvent.TurnCompleted("child", "inspect", "completed"))
+        assertFalse(session.ownsTurn("child", "inspect"))
+        collector.cancelAndJoin()
+    }
+
     @Test fun earlyEventsAreRoutedInOrderAndStaleRequestsDeclined() = runBlocking {
         val events = MutableSharedFlow<CodexEvent>()
         val client = client(events)

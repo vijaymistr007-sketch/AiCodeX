@@ -1,7 +1,6 @@
 package com.aicode.feature.settings.presentation.component
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,21 +28,23 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.R
 import com.aicode.core.theme.Spacing
 import com.aicode.core.ui.AppSwitch
 import com.aicode.core.ui.AppTextField
+import com.aicode.feature.agent.domain.codex.cliEfforts
 import com.aicode.feature.settings.presentation.AgentEngineViewModel
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.ChevronRight
 import compose.icons.feathericons.Cpu
-import compose.icons.feathericons.FileText
+import compose.icons.feathericons.ChevronsDown
 import compose.icons.feathericons.MessageSquare
+import compose.icons.feathericons.RefreshCw
+import compose.icons.feathericons.Layers
+import compose.icons.feathericons.Target
 import compose.icons.feathericons.Server
-import compose.icons.feathericons.Shield
 import compose.icons.feathericons.Sliders
 import compose.icons.feathericons.User
 
@@ -52,7 +53,7 @@ internal val LocalShowReasoning = androidx.compose.runtime.compositionLocalOf { 
 @Composable
 internal fun CodexOverview(
     viewModel: AgentEngineViewModel = hiltViewModel(),
-    onOpen: (() -> Unit)? = null
+    onOpen: () -> Unit
 ) {
     val providers by viewModel.providerList.collectAsStateWithLifecycle()
     val selected by viewModel.activeProviderId.collectAsStateWithLifecycle()
@@ -60,61 +61,68 @@ internal fun CodexOverview(
     val active = providers.firstOrNull { it.id == selected }
     val source = active?.name ?: stringResource(R.string.cx_default_source)
     val model = override.ifBlank { active?.model.orEmpty() }
-    SettingsGroup {
-        Row(
-            Modifier.fillMaxWidth().then(if (onOpen == null) Modifier else Modifier.clickable(onClick = onOpen))
-                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.codex_engine),
-                contentDescription = null,
-                tint = androidx.compose.ui.graphics.Color.Unspecified,
-                modifier = Modifier.size(72.dp)
-            )
-            Column(Modifier.weight(1f).padding(start = Spacing.lg, end = Spacing.md)) {
-                Text(
-                    stringResource(if (onOpen == null) R.string.settings_agent_engine_codex else R.string.cx_engine),
-                    style = MaterialTheme.typography.titleLarge
-                )
-                Text(
-                    if (active == null && model.isBlank()) stringResource(R.string.settings_agent_engine_codex_desc)
-                    else listOf(source, model).filter { it.isNotBlank() }.joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (onOpen != null) Icon(FeatherIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = Spacing.lg, vertical = Spacing.md),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(painterResource(R.drawable.codex_engine), null, tint = androidx.compose.ui.graphics.Color.Unspecified,
+            modifier = Modifier.size(Spacing.xxl))
+        Column(Modifier.weight(1f).padding(horizontal = Spacing.md)) {
+            Text(stringResource(R.string.cx_engine), style = MaterialTheme.typography.titleMedium)
+            Text(listOf(source, model).filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        Icon(FeatherIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.size(Spacing.lg + Spacing.xs))
     }
 }
 
 @Composable
 fun AgentEngineSection(
     viewModel: AgentEngineViewModel = hiltViewModel(),
-    onOpenAccount: () -> Unit = {},
-    onOpenProviders: () -> Unit = {},
-    onOpenSessions: () -> Unit = {},
-    onOpenPermissions: () -> Unit = {}
+    autoExpandReasoning: Boolean,
+    onToggleAutoExpandReasoning: (Boolean) -> Unit,
+    onOpenAccount: () -> Unit,
+    onOpenProviders: () -> Unit,
+    onOpenSessions: () -> Unit
 ) {
     val model by viewModel.model.collectAsStateWithLifecycle()
-    val autoApprove by viewModel.autoApprove.collectAsStateWithLifecycle()
-    val effort by viewModel.effort.collectAsStateWithLifecycle()
+    val showSummary = LocalShowReasoning.current
+    val preferredEffort by viewModel.effort.collectAsStateWithLifecycle()
     val providers by viewModel.providerList.collectAsStateWithLifecycle()
-    val options = listOf("", "low", "medium", "high", "xhigh")
-    val labels = stringArrayResource(R.array.cx_efforts)
+    val selected by viewModel.activeProviderId.collectAsStateWithLifecycle()
+    val active = providers.firstOrNull { it.id == selected }
+    val compactPercent by viewModel.compactPercent.collectAsStateWithLifecycle(initialValue = 85)
+    val goalTokens by viewModel.goalTokens.collectAsStateWithLifecycle(initialValue = 500_000)
+    val retries by viewModel.networkRetries.collectAsStateWithLifecycle(initialValue = 6)
+    var editingLimit by rememberSaveable { mutableStateOf<Int?>(null) }
+    val modelId = model.ifBlank { active?.model.orEmpty() }
+    val options = active?.profiles?.get(modelId).cliEfforts()
+    val effort = preferredEffort.takeIf { it in options }.orEmpty()
+    val defaultLabel = stringArrayResource(R.array.cx_efforts).first()
+    val labels = options.map {
+        when (it) {
+            "none" -> stringResource(R.string.common_close)
+            "minimal" -> stringResource(R.string.chat_reasoning_effort_minimal)
+            "low" -> stringResource(R.string.chat_reasoning_effort_low)
+            "medium" -> stringResource(R.string.chat_reasoning_effort_medium)
+            "high" -> stringResource(R.string.chat_reasoning_effort_high)
+            "xhigh" -> stringResource(R.string.chat_reasoning_effort_xhigh)
+            "max" -> stringResource(R.string.chat_reasoning_effort_max)
+            else -> defaultLabel
+        }
+    }
     var editingModel by rememberSaveable { mutableStateOf(false) }
     var pickingEffort by rememberSaveable { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.lg)) {
-        CodexOverview(viewModel)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = Spacing.lg).padding(bottom = Spacing.xl)) {
         SettingsGroupHeader(stringResource(R.string.cx_connection))
         SettingsGroup {
             SettingsRow(FeatherIcons.User, stringResource(R.string.codex_login_title), onOpenAccount,
                 trailing = { SettingValue("ChatGPT") })
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(FeatherIcons.Server, stringResource(R.string.codex_provider_title), onOpenProviders,
                 trailing = { SettingValue(stringResource(R.string.cx_provider_count, providers.size)) })
         }
@@ -123,25 +131,55 @@ fun AgentEngineSection(
             SettingsRow(FeatherIcons.Cpu, stringResource(R.string.settings_codex_model), { editingModel = true },
                 subtitle = model.takeIf { it.isNotBlank() },
                 trailing = { if (model.isBlank()) SettingValue(stringResource(R.string.cx_follow)) })
-            SettingsDivider()
-            SettingsRow(FeatherIcons.Sliders, stringResource(R.string.settings_codex_effort), { pickingEffort = true },
-                trailing = { SettingValue(labels.getOrNull(options.indexOf(effort)) ?: effort) })
-            SettingsDivider()
+            if (options.size > 1) {
+                SettingsDivider(insetForIcon = true)
+                SettingsRow(FeatherIcons.Sliders, stringResource(R.string.settings_codex_effort), { pickingEffort = true },
+                    trailing = { SettingValue(labels[options.indexOf(effort)]) })
+            }
+            SettingsDivider(insetForIcon = true)
             SettingsRow(FeatherIcons.MessageSquare, stringResource(R.string.cx_show_summary),
                 subtitle = stringResource(R.string.cx_summary_hint),
-                trailing = { AppSwitch(checked = LocalShowReasoning.current, onCheckedChange = viewModel::setShowReasoning) })
+                trailing = { AppSwitch(checked = showSummary, onCheckedChange = viewModel::setShowReasoning) })
+            if (showSummary) {
+                SettingsDivider(insetForIcon = true)
+                SettingsRow(FeatherIcons.ChevronsDown, stringResource(R.string.settings_auto_expand_reasoning),
+                    subtitle = stringResource(R.string.settings_auto_expand_reasoning_desc),
+                    trailing = { AppSwitch(checked = autoExpandReasoning, onCheckedChange = onToggleAutoExpandReasoning) })
+            }
         }
-        SettingsGroupHeader(stringResource(R.string.cx_behavior))
+        SettingsGroupHeader(stringResource(R.string.cx_runtime))
+        SettingsGroup {
+            SettingsRow(FeatherIcons.Layers, stringResource(R.string.cx_compaction),
+                onClick = { editingLimit = R.string.cx_compaction },
+                subtitle = stringResource(R.string.cx_compaction_desc),
+                trailing = { HomeValue(stringResource(R.string.settings_percent_value, compactPercent)) })
+            SettingsDivider(insetForIcon = true)
+            SettingsRow(FeatherIcons.Target, stringResource(R.string.cx_goal_budget),
+                onClick = { editingLimit = R.string.cx_goal_budget },
+                subtitle = stringResource(R.string.cx_goal_budget_desc),
+                trailing = { HomeValue(stringResource(R.string.settings_tokens_value, goalTokens)) })
+            SettingsDivider(insetForIcon = true)
+            SettingsRow(FeatherIcons.RefreshCw, stringResource(R.string.settings_max_network_retries),
+                onClick = { editingLimit = R.string.settings_max_network_retries },
+                subtitle = stringResource(R.string.cx_retry_desc),
+                trailing = { HomeValue(stringResource(R.string.settings_retries_count, retries.coerceIn(0, 100))) })
+        }
+        SettingsGroupHeader(stringResource(R.string.cx_session_tools))
         SettingsGroup {
             SettingsRow(FeatherIcons.MessageSquare, stringResource(R.string.settings_codex_sessions), onOpenSessions)
-            SettingsDivider(insetForIcon = true)
-            SettingsRow(
-                FeatherIcons.Shield,
-                stringResource(R.string.settings_agent_engine_auto_approve),
-                onOpenPermissions,
-                trailing = { SettingValue(if (autoApprove) stringResource(R.string.common_enabled) else stringResource(R.string.common_disabled)) }
-            )
+            CodexConfigActions()
         }
+    }
+    when (editingLimit) {
+        R.string.cx_compaction -> NumberInputDialog(stringResource(R.string.cx_compaction), compactPercent,
+            stringResource(R.string.settings_compaction_threshold_input_hint), 1, 100,
+            { viewModel.setCompactPercent(it); editingLimit = null }, { editingLimit = null })
+        R.string.cx_goal_budget -> NumberInputDialog(stringResource(R.string.cx_goal_budget), goalTokens,
+            stringResource(R.string.settings_goal_max_tokens_input_hint), 1000, Int.MAX_VALUE,
+            { viewModel.setGoalTokens(it); editingLimit = null }, { editingLimit = null })
+        R.string.settings_max_network_retries -> NumberInputDialog(stringResource(R.string.settings_max_network_retries),
+            retries.coerceIn(0, 100), stringResource(R.string.cx_retry_hint), 0, 100,
+            { viewModel.setNetworkRetries(it); editingLimit = null }, { editingLimit = null })
     }
     if (editingModel) {
         var draft by rememberSaveable { mutableStateOf(model) }
@@ -167,7 +205,7 @@ fun AgentEngineSection(
             }
         )
     }
-    if (pickingEffort) {
+    if (pickingEffort && options.size > 1) {
         AlertDialog(
             onDismissRequest = { pickingEffort = false },
             title = { Text(stringResource(R.string.settings_codex_effort)) },

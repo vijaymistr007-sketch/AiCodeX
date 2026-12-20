@@ -18,7 +18,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.feathericons.ArrowLeft
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -39,15 +38,11 @@ import com.aicode.feature.plugin.domain.PluginUiSlots
 import com.aicode.feature.plugin.presentation.pluginPageIcon
 import com.aicode.feature.plugin.presentation.currentLanguageTag
 import compose.icons.FeatherIcons
-import compose.icons.feathericons.BarChart2
-import compose.icons.feathericons.Book
 import compose.icons.feathericons.BookOpen
 import compose.icons.feathericons.Box
-import compose.icons.feathericons.Cloud
-import compose.icons.feathericons.Cpu
+import compose.icons.feathericons.Link
 import compose.icons.feathericons.FileText
 import compose.icons.feathericons.Globe
-import compose.icons.feathericons.HardDrive
 import compose.icons.feathericons.Image
 import compose.icons.feathericons.Info
 import compose.icons.feathericons.Lock
@@ -63,9 +58,6 @@ import compose.icons.feathericons.Sliders
 import compose.icons.feathericons.Terminal
 import compose.icons.feathericons.Users
 import compose.icons.feathericons.X
-import compose.icons.feathericons.Zap
-import com.aicode.feature.onboarding.domain.OnboardingStep
-import com.aicode.feature.onboarding.presentation.onboardingTarget
 import com.aicode.feature.terminal.data.repository.TerminalSettings
 
 /** 设置首页：每个分区一个可点击的二级菜单入口。 */
@@ -87,7 +79,6 @@ internal fun SettingsMenu(
     onOpenBackgroundSheet: () -> Unit,
     onOpenLanguageSheet: () -> Unit,
     onOpenManual: () -> Unit,
-    onRerunOnboarding: () -> Unit,
     pluginPages: List<PluginPage>,
     onOpenPluginPage: (PluginPage) -> Unit,
     onOpen: (SettingsSection) -> Unit
@@ -132,13 +123,13 @@ internal fun SettingsMenu(
                     { focus.clearFocus(); onOpenTerminalSettingsSheet() },
                     { focus.clearFocus(); onOpenBackgroundSheet() },
                     { focus.clearFocus(); onOpenLanguageSheet() },
-                    { focus.clearFocus(); onOpenManual() }, { focus.clearFocus(); onRerunOnboarding() })
+                    { focus.clearFocus(); onOpenManual() })
             }
         } else {
             SettingsMenuBody(scrollState, containerName, proxyLabel, themeMode, themePresetId, appThemePackName,
                 dynamicColorEnabled, terminalSettings, currentLanguageDisplayName, backgroundImagePath, backgroundAlpha,
                 onOpenTerminalSettingsSheet, onOpenBackgroundSheet, onOpenLanguageSheet, onOpenManual,
-                onRerunOnboarding, pluginPages, onOpenPluginPage, onOpen, pluginLanguageTag)
+                pluginPages, onOpenPluginPage, onOpen, pluginLanguageTag)
         }
     }
 }
@@ -160,7 +151,6 @@ private fun SettingsMenuBody(
     onOpenBackgroundSheet: () -> Unit,
     onOpenLanguageSheet: () -> Unit,
     onOpenManual: () -> Unit,
-    onRerunOnboarding: () -> Unit,
     pluginPages: List<PluginPage>,
     onOpenPluginPage: (PluginPage) -> Unit,
     onOpen: (SettingsSection) -> Unit,
@@ -173,7 +163,23 @@ private fun SettingsMenuBody(
             .padding(horizontal = Spacing.lg)
             .padding(bottom = Spacing.xl)
     ) {
-        CodexOverview(onOpen = { onOpen(SettingsSection.AgentEngine) })
+        SettingsGroupHeader(text = stringResource(R.string.settings_category_ai))
+        SettingsGroup {
+            CodexOverview(onOpen = { onOpen(SettingsSection.AgentEngine) })
+            SettingsDivider(insetForIcon = true)
+            SettingsRow(FeatherIcons.FileText, stringResource(SettingsSection.CodexPrompt.titleRes), { onOpen(SettingsSection.CodexPrompt) })
+            SettingsDivider(insetForIcon = true)
+            SettingsRow(FeatherIcons.BookOpen, stringResource(SettingsSection.Skills.titleRes), { onOpen(SettingsSection.Skills) })
+            SettingsDivider(insetForIcon = true)
+            SettingsRow(FeatherIcons.Users, stringResource(SettingsSection.Subagents.titleRes), { onOpen(SettingsSection.Subagents) })
+            SettingsDivider(insetForIcon = true)
+            SettingsRow(FeatherIcons.Link, stringResource(SettingsSection.Mcp.titleRes), { onOpen(SettingsSection.Mcp) })
+            SettingsDivider(insetForIcon = true)
+            SettingsRow(FeatherIcons.Package, stringResource(SettingsSection.Plugins.titleRes),
+                { onOpen(SettingsSection.Plugins) }, iconKey = "settings.plugins")
+            PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_AI, pluginLanguageTag, onOpenPluginPage)
+        }
+
         // ── 通用设置 ──
         SettingsGroupHeader(text = stringResource(R.string.settings_category_general))
         SettingsGroup {
@@ -201,12 +207,8 @@ private fun SettingsMenuBody(
                 title = stringResource(R.string.settings_background_image),
                 onClick = onOpenBackgroundSheet,
                 trailing = {
-                    Text(
-                        text = if (backgroundImagePath != null) "${BackgroundSettingsRepository.alphaToSlider(backgroundAlpha).toInt()}%"
-                        else stringResource(R.string.settings_background_image_none),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.semanticColors.subtleText
-                    )
+                    HomeValue(if (backgroundImagePath != null) "${BackgroundSettingsRepository.alphaToSlider(backgroundAlpha).toInt()}%"
+                        else stringResource(R.string.settings_background_image_none))
                 }
             )
             SettingsDivider(insetForIcon = true)
@@ -245,22 +247,6 @@ private fun SettingsMenuBody(
                 onClick = { onOpen(SettingsSection.RemoteServers) }
             )
             PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_ENVIRONMENT, pluginLanguageTag, onOpenPluginPage)
-        }
-
-        SettingsGroupHeader(text = stringResource(R.string.settings_category_ai))
-        SettingsGroup {
-            SettingsRow(FeatherIcons.Package, stringResource(SettingsSection.Plugins.titleRes),
-                { onOpen(SettingsSection.Plugins) }, iconKey = "settings.plugins",
-                trailing = { HomeValue(stringResource(R.string.common_beta)) })
-            SettingsDivider(insetForIcon = true)
-            SettingsRow(FeatherIcons.Globe, stringResource(R.string.settings_mcp), { onOpen(SettingsSection.Mcp) })
-            SettingsDivider(insetForIcon = true)
-            SettingsRow(FeatherIcons.BookOpen, stringResource(R.string.settings_skills), { onOpen(SettingsSection.Skills) })
-            SettingsDivider(insetForIcon = true)
-            SettingsRow(FeatherIcons.Cpu, stringResource(R.string.settings_subagents), { onOpen(SettingsSection.Subagents) })
-            SettingsDivider(insetForIcon = true)
-            SettingsRow(FeatherIcons.FileText, stringResource(R.string.settings_codex_prompt), { onOpen(SettingsSection.CodexPrompt) })
-            PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_AI, pluginLanguageTag, onOpenPluginPage)
         }
 
         // ── 权限与后台 ──
@@ -333,13 +319,6 @@ private fun SettingsMenuBody(
             )
             SettingsDivider(insetForIcon = true)
             SettingsRow(
-                icon = FeatherIcons.Zap,
-                iconKey = "settings.onboarding",
-                title = stringResource(R.string.settings_rerun_onboarding),
-                onClick = onRerunOnboarding
-            )
-            SettingsDivider(insetForIcon = true)
-            SettingsRow(
                 icon = FeatherIcons.Info,
                 iconKey = "settings.about",
                 title = stringResource(SettingsSection.About.titleRes),
@@ -352,7 +331,7 @@ private fun SettingsMenuBody(
 }
 
 @Composable
-private fun HomeValue(value: String) {
+internal fun HomeValue(value: String) {
     Text(value, modifier = Modifier.widthIn(max = 108.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.semanticColors.subtleText)
 }

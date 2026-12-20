@@ -2100,10 +2100,6 @@ class AIAgentViewModel @Inject constructor(
         _currentSessionId.value?.let { agentRunManager.updateQueuedRequest(it, id, newText) }
     }
 
-    /**
-     * 把当前会话队列中某条消息立即插入正在运行的轮次：从队列移除，转成用户插话通知交给
-     * 运行器的统一分发——忙碌时搭车注入本批工具结果，空闲时作为新一轮用户消息发送。
-     */
     fun interjectQueuedRequest(id: String) {
         _currentSessionId.value?.let { agentRunManager.interjectQueuedRequest(it, id) }
     }

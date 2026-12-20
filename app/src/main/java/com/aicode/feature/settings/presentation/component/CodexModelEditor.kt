@@ -32,10 +32,7 @@ internal fun CodexModelEditor(
     var locked by remember(model, saved) { mutableStateOf(model in saved) }
     var profile by remember(model) { mutableStateOf(codexDraft(model, saved[model], entries)) }
     fun toFields(model: String, profile: CodexModelProfile) =
-        mutableStateListOf(model, profile.contextWindow?.toString().orEmpty(),
-            profile.inputWindow?.toString().orEmpty(), profile.outputWindow?.toString().orEmpty(),
-            profile.inputPrice?.toString().orEmpty(), profile.outputPrice?.toString().orEmpty(),
-            profile.cacheRead?.toString().orEmpty(), profile.cacheWrite?.toString().orEmpty())
+        mutableStateListOf(model, profile.contextWindow?.toString().orEmpty())
     var fields by remember(model) { mutableStateOf(toFields(model, profile)) }
     var resetting by remember(model) { mutableStateOf(false) }
     var confirming by remember(model) { mutableStateOf(false) }
@@ -52,26 +49,16 @@ internal fun CodexModelEditor(
         locked = true
         profile = value
     }
-    val labels = listOf(R.string.codex_provider_model_id, R.string.cxmodel_context_window,
-        R.string.cxmodel_input_window, R.string.cxmodel_output_window, R.string.cxmodel_input_price,
-        R.string.cxmodel_output_price, R.string.cxmodel_cache_read, R.string.cxmodel_cache_write)
+    val labels = listOf(R.string.codex_provider_model_id, R.string.cxmodel_context_window)
     val context = fields[1].toIntOrNull()
     val duplicateId = fields[0].trim() != model.trim() && fields[0].trim() in existingModelIds
-    val invalid = fields.mapIndexed { i, value ->
-        when {
-            i == 0 -> !codexModelId.matches(value.trim())
-            value.isBlank() -> false
-            i <= 3 -> value.toIntOrNull()?.let { it <= 0 || (context != null && it > context) } ?: true
-            else -> value.toDoubleOrNull()?.let { !it.isFinite() || it < 0 } ?: true
-        }
-    }
+    val invalid = listOf(!codexModelId.matches(fields[0].trim()), fields[1].isNotBlank() && (context == null || context <= 0))
     AdaptiveModalBottomSheet(onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
             Text(stringResource(R.string.cxmodel_editor_title), style = MaterialTheme.typography.titleLarge)
             labels.forEachIndexed { i, label ->
-                if (i == 4) Text(stringResource(R.string.cxmodel_price_unit), style = MaterialTheme.typography.titleSmall)
                 if (i == 1) {
                     Text(stringResource(when {
                         locked -> R.string.cxmodel_saved_profile
@@ -89,16 +76,10 @@ internal fun CodexModelEditor(
                         fields[i] = it
                     }
                 }, label = stringResource(label), singleLine = true, isError = invalid[i],
-                    keyboardOptions = KeyboardOptions(keyboardType = when (i) {
-                        0 -> KeyboardType.Text
-                        in 1..3 -> KeyboardType.Number
-                        else -> KeyboardType.Decimal
-                    }))
+                    keyboardOptions = KeyboardOptions(keyboardType = if (i == 0) KeyboardType.Text else KeyboardType.Number))
             }
             Text(stringResource(R.string.cxmodel_capabilities), style = MaterialTheme.typography.titleMedium)
             CapabilityRow(stringResource(R.string.cxmodel_image_input), profile.imageInput) { edit(profile.copy(imageInput = it)) }
-            CapabilityRow(stringResource(R.string.cxmodel_image_output), profile.imageOutput) { edit(profile.copy(imageOutput = it)) }
-            CapabilityRow(stringResource(R.string.cxmodel_tool_calling), profile.tools) { edit(profile.copy(tools = it)) }
             CapabilityRow(stringResource(R.string.cxmodel_reasoning_capability), profile.reasoning) { edit(profile.copy(reasoning = it)) }
             if (profile.reasoning) {
                 Text(stringResource(R.string.cxmodel_reasoning_effort), style = MaterialTheme.typography.titleMedium)
@@ -127,10 +108,7 @@ internal fun CodexModelEditor(
             if (duplicateId) Text(stringResource(R.string.cxmodel_duplicate), color = MaterialTheme.colorScheme.error)
             if (invalid.any { it }) Text(stringResource(R.string.cxmodel_validation), color = MaterialTheme.colorScheme.error)
             fun applyDraft() {
-                onApply(fields[0].trim(), profile.copy(contextWindow = context,
-                    inputWindow = fields[2].toIntOrNull(), outputWindow = fields[3].toIntOrNull(),
-                    inputPrice = fields[4].toDoubleOrNull(), outputPrice = fields[5].toDoubleOrNull(),
-                    cacheRead = fields[6].toDoubleOrNull(), cacheWrite = fields[7].toDoubleOrNull()))
+                onApply(fields[0].trim(), profile.copy(contextWindow = context))
             }
             if (resetting || confirming) {
                 fun cancel() {

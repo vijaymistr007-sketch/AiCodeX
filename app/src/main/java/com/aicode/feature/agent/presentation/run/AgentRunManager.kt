@@ -23,12 +23,14 @@ import com.aicode.feature.agent.domain.codex.CodexApprovalManager
 import com.aicode.feature.agent.domain.codex.PendingCodexApproval
 import com.aicode.feature.agent.domain.codex.CodexBackend
 import com.aicode.feature.agent.domain.codex.CodexEvent
+import com.aicode.feature.agent.domain.codex.CodexException
 import com.aicode.feature.agent.domain.codex.CodexSummary
 import com.aicode.feature.agent.domain.codex.CodexSession
 import com.aicode.feature.agent.domain.codex.CodexApprovalDecision
 import com.aicode.feature.agent.domain.codex.CodexPermissionRules
 import com.aicode.feature.agent.domain.codex.CodexBrowserTool
 import com.aicode.feature.agent.domain.codex.CodexRootTool
+import com.aicode.feature.agent.domain.codex.CodexWorkspaceRead
 import com.aicode.feature.agent.domain.codex.CodexMcpBridge
 import com.aicode.feature.agent.domain.shizuku.RootAccessManager
 import com.aicode.feature.agent.domain.permission.PermissionDecision
@@ -65,6 +67,7 @@ import com.aicode.feature.agent.presentation.LlmCallEvent
 import com.aicode.feature.agent.presentation.MessageRole
 import com.aicode.feature.agent.presentation.WorkflowStatus
 import com.aicode.feature.agent.presentation.hasVisibleContent
+import com.aicode.feature.agent.presentation.QueueDelivery
 import com.aicode.feature.agent.presentation.QueuedRequest
 import com.aicode.feature.agent.presentation.RetryState
 import com.aicode.feature.agent.presentation.RequestQueueState
@@ -728,10 +731,10 @@ class AgentRunManager @Inject constructor(
         processNextInQueue(sid)
     }
 
-    fun removeQueuedRequest(sessionId: String, id: String) {
+    fun removeQueuedRequest(sessionId: String, id: String) = synchronized(sessionJobs) {
         _queuedRequests.update { all ->
             val queue = all[sessionId] ?: return@update all
-            all + (sessionId to queue.filterNot { req -> req.id == id })
+            all + (sessionId to queue.filterNot { it.id == id && it.delivery != QueueDelivery.Inserting })
         }
     }
 
@@ -743,14 +746,14 @@ class AgentRunManager @Inject constructor(
         }
     }
 
-    fun updateQueuedRequest(sessionId: String, id: String, newText: String) {
+    fun updateQueuedRequest(sessionId: String, id: String, newText: String) = synchronized(sessionJobs) {
         val text = newText.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty()) return@synchronized
         _queuedRequests.update { all ->
             val queue = all[sessionId] ?: return@update all
             all + (
                 sessionId to queue.map { req ->
-                    if (req.id != id) req
+                    if (req.id != id || req.delivery == QueueDelivery.Inserting) req
                     else req.copy(request = text, modelRequest = syncQueuedModelRequest(req, text))
                 }
                 )
@@ -768,46 +771,30 @@ class AgentRunManager @Inject constructor(
         }
     }
 
-    private val activeTurns = ConcurrentHashMap<String, CodexSession>()
-    private val steering = ConcurrentHashMap.newKeySet<String>()
+    // 在任务登记时创建，允许 turn/start 返回前的点击；每轮独占，不能把插话交给下一轮。
+    private val interjections = mutableMapOf<String, Channel<QueuedRequest>>()
 
-    fun interjectQueuedRequest(sessionId: String, id: String) {
-        synchronized(sessionJobs) {
-            val queue = _queuedRequests.value[sessionId] ?: return
-            val req = queue.firstOrNull { it.id == id } ?: return
-            val turn = activeTurns[sessionId]
-            if (turn == null || req.inputImages.isNotEmpty() || req.inputAttachments.isNotEmpty() || req.request.startsWith('/')) {
-                moveQueuedRequest(sessionId, queue.indexOf(req), 0)
-                processNextInQueue(sessionId)
-                return
-            }
-            if (!steering.add(sessionId)) return
-            val delivery = scope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    deliverQueuedInterjection(
-                        steer = { turn.steer(req.modelRequest) },
-                        dequeue = { removeQueuedRequest(sessionId, id) },
-                        persist = {
-                            if (req.persistUserMessage) {
-                                messagePersistenceUseCase.persist(sessionId, MessageRole.USER, req.request)
-                                messagePersistenceUseCase.invalidateHistory(sessionId)
-                            }
-                        },
-                        warn = { FileLogger.w(TAG, it) }
-                    )
-                } finally {
-                    steering.remove(sessionId)
-                    processNextInQueue(sessionId)
-                }
-            }
-            trackLocalJob(sessionId, delivery)
-            delivery.start()
+    fun interjectQueuedRequest(sessionId: String, id: String) = synchronized(sessionJobs) {
+        if (sessionId in rewindingSessions.value) return@synchronized
+        val channel = interjections[sessionId]?.takeIf {
+            sessionJobs[sessionId]?.isActive == true && sessionId !in _cancellingSessions.value
+        }
+        if (requestInterjection(_queuedRequests, sessionId, id, channel)) processNextInQueue(sessionId)
+    }
+
+    private fun finishInterjection(sessionId: String, request: QueuedRequest, state: QueueDelivery?) {
+        _queuedRequests.update { all ->
+            val queue = all[sessionId] ?: return@update all
+            all + (sessionId to queue.mapNotNull {
+                if (it !== request) it else state?.let { status -> request.copy(delivery = status) }
+            })
         }
     }
 
     private fun processNextInQueue(sessionId: String) = synchronized(sessionJobs) {
-        if (sessionId in steering) return@synchronized
-        val next = _queuedRequests.value[sessionId]?.firstOrNull() ?: return@synchronized
+        val next = _queuedRequests.value[sessionId]?.firstOrNull {
+            it.delivery == QueueDelivery.Queued || it.delivery == QueueDelivery.NextTurn
+        } ?: return@synchronized
         // 先准入再出队：会话仍被占用时请求留在队列里，由占用方结束时的 finally/finishCommand 继续消费。
         executeAgentRequestStream(
             request = next.request,
@@ -1124,6 +1111,7 @@ class AgentRunManager @Inject constructor(
         isAutoTrigger: Boolean,
         inputImages: List<AgentImage> = emptyList()
     ): Job? {
+        val inbox = Channel<QueuedRequest>(Channel.UNLIMITED)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             rewindSnapshots.remove(sessionId)
             fileSnapshots.remove(sessionId)
@@ -1138,16 +1126,28 @@ class AgentRunManager @Inject constructor(
                     sessionUseCase.touch(sessionId, messagePersistenceUseCase.nextTimestamp())
                 }
                 setAgentState(sessionId, AgentUIState.Streaming)
-                val session = sessionUseCase.getSessionById(sessionId)
-                val cwd = projectRoot.ifBlank { session?.workspacePath.orEmpty() }
-                val permissionProject = cwd.takeIf { it.isNotBlank() }?.let(permissionRulesRepository::captureProject)
-                val browserToken = session?.takeIf { it.workspacePath == cwd }?.let { resolveRunContext(it) }
-                    ?.takeIf { it.workspacePath == cwd }?.browserToken
+                val session = checkNotNull(sessionUseCase.getSessionById(sessionId)) { context.getString(R.string.chat_workspace_unavailable) }
+                val runContext = checkNotNull(resolveRunContext(session)) { context.getString(R.string.chat_workspace_unavailable) }
+                val cwd = runContext.workspacePath
+                check(runContext.backend.id == ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID &&
+                    cwd.isNotBlank() && session.workspacePath == cwd && (projectRoot.isBlank() || projectRoot == cwd) &&
+                    withContext(Dispatchers.IO) { java.io.File(cwd).isDirectory }
+                ) { context.getString(R.string.chat_workspace_unavailable) }
+                val permissionProject = permissionRulesRepository.captureProject(cwd)
+                val browserToken = runContext.browserToken
                 val artifactWorkspace = workspaceRepository.activeWorkspace()?.takeIf {
-                    it.available && it.backendId == ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID &&
-                        it.path == cwd && session != null && session.workspacePath == cwd &&
-                        (session.workspaceRef == it.ref || (session.backendInstanceId == null && session.workspaceId == null))
+                    it.available && it.ref == runContext.workspace.ref && it.path == cwd
                 }
+                val includesFiles = attachments.isNotEmpty() || inputImages.isNotEmpty()
+                suspend fun checkAttachments(files: List<AgentAttachment> = attachments, images: List<AgentImage> = inputImages) {
+                    if (files.isEmpty() && images.isEmpty()) return
+                    check(artifactWorkspace != null && workspaceRepository.activeWorkspace() == artifactWorkspace) {
+                        "附件所在的工作区已切换，请切回原工作区后重新发送。"
+                    }
+                    withContext(Dispatchers.IO) { validateCodexUploads(files, images, cwd) }
+                }
+                // CLI 在首轮开始后才持久化 rollout；先排除无效附件，启动后再复核。
+                checkAttachments()
                 val pluginTools = try {
                     codexPlugins.get().tools()
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1171,13 +1171,16 @@ class AgentRunManager @Inject constructor(
                         .getString("baseInstructions", null),
                     pluginTools = pluginTools,
                     sessionId = sessionId,
-                    projectPath = cwd.ifBlank { null },
-                    cwd = if (cwd.isBlank()) null else "/root/workspace",
+                    projectPath = cwd,
+                    cwd = "/root/workspace",
                     model = (selection?.model ?: agentEngineSettings.model()).ifBlank { null },
                     effort = (selection?.effort ?: agentEngineSettings.effort()).ifBlank { null },
                     providerOverride = selection.providerOverride,
                     rootEnabled = rootEnabled,
-                    subagentMaxRunning = generalSettingsRepository.subagentMaxRunning()
+                    subagentMaxRunning = generalSettingsRepository.subagentMaxRunning(),
+                    compactPercent = generalSettingsRepository.compactionThresholdPercent(),
+                    goalTokens = generalSettingsRepository.goalMaxTokens(),
+                    networkRetries = generalSettingsRepository.maxNetworkRetries().coerceIn(0, 100)
                 )
                 openedSession = codex
                 val reply = CodexTurnReply()
@@ -1393,6 +1396,7 @@ class AgentRunManager @Inject constructor(
                 }
                 val lastProgress = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
                 val pendingApprovals = java.util.concurrent.atomic.AtomicInteger(0)
+                var sandboxFailed = false
                 fun dispatchTool(requestId: String, operation: Job) {
                     pendingApprovals.incrementAndGet()
                     operation.invokeOnCompletion {
@@ -1417,6 +1421,7 @@ class AgentRunManager @Inject constructor(
                         is CodexEvent.Progress -> event.threadId
                         is CodexEvent.BrowserCall -> event.threadId
                         is CodexEvent.RootCall -> event.threadId
+                        is CodexEvent.WorkspaceRead -> event.threadId
                         is CodexEvent.PluginCall -> event.threadId
                         is CodexEvent.McpCall -> event.threadId
                         else -> null
@@ -1433,6 +1438,7 @@ class AgentRunManager @Inject constructor(
                         is CodexEvent.TurnFailed -> event.turnId
                         is CodexEvent.BrowserCall -> event.turnId
                         is CodexEvent.RootCall -> event.turnId
+                        is CodexEvent.WorkspaceRead -> event.turnId
                         is CodexEvent.PluginCall -> event.turnId
                         is CodexEvent.McpCall -> event.turnId
                         is CodexEvent.Progress -> (event.params["turnId"] as? JsonPrimitive)?.contentOrNull
@@ -1444,6 +1450,7 @@ class AgentRunManager @Inject constructor(
                         val eventTurnId = eventTurnId(ev)
                         if (eventThreadId == codex.threadId && !eventTurnId.isNullOrBlank() && eventTurnId != expectedTurn.await()) {
                             when (ev) {
+                                is CodexEvent.WorkspaceRead -> codex.respondToolFailure(ev.requestId, "Turn ended")
                                 is CodexEvent.BrowserCall -> codex.respondBrowser(ev.requestId, false, "回合已结束", null)
                                 is CodexEvent.RootCall -> codex.respondRoot(ev.requestId, false, "调用所属回合已结束")
                                 is CodexEvent.PluginCall -> codex.respondPlugin(ev.requestId, false, "回合已结束", null)
@@ -1652,6 +1659,10 @@ class AgentRunManager @Inject constructor(
                                         val content = output.ifBlank {
                                             exitCode?.let { "exit code: $it" }.orEmpty()
                                         }
+                                        val failed = itemFailed(item) || (exitCode != null && exitCode != 0)
+                                        if (failed && output.contains("cannot establish app-server socket mount isolation")) {
+                                            sandboxFailed = true
+                                        }
                                         if (itemSucceeded(item) && (exitCode == null || exitCode == 0)) commandSucceeded = true
                                         messagePersistenceUseCase.persist(
                                             sessionId,
@@ -1661,7 +1672,7 @@ class AgentRunManager @Inject constructor(
                                             toolCallId = itemId,
                                             toolName = "codex.exec",
                                             toolArgs = commandArgs(command, ev.threadId, item, state?.toolArgs),
-                                            isError = itemFailed(item) || (exitCode != null && exitCode != 0)
+                                            isError = failed
                                         )
                                         removeRunningTool(sessionId, msgId)
                                         persistedToolMessage = true
@@ -1732,6 +1743,38 @@ class AgentRunManager @Inject constructor(
                             }
                             is CodexEvent.Notice -> {
                                 FileLogger.w(TAG, "Codex notice: ${ev.message}")
+                            }
+                            is CodexEvent.WorkspaceRead -> {
+                                val operation = launch(start = CoroutineStart.LAZY) readWorkspace@ {
+                                    try {
+                                        val rules = permissionRulesRepository.loadEffectiveForProject(permissionProject)
+                                        val allowed = CodexWorkspaceRead.allowed(rules) &&
+                                            (agentEngineSettings.autoApprove() || codexApprovalManager.awaitApproval(PendingCodexApproval(
+                                                id = JsonPrimitive(-System.nanoTime()), sessionId = sessionId,
+                                                method = CodexWorkspaceRead.NAME, title = CodexWorkspaceRead.NAME,
+                                                detail = "~/workspace/${ev.path}", decisions = setOf(CodexApprovalDecision.ACCEPT,
+                                                    CodexApprovalDecision.DECLINE, CodexApprovalDecision.CANCEL)
+                                            )) == CodexApprovalDecision.ACCEPT)
+                                        if (!allowed || !codex.ownsTurn(ev.threadId, ev.turnId)) {
+                                            codex.respondToolFailure(ev.requestId, "Workspace read denied")
+                                            return@readWorkspace
+                                        }
+                                        val text = withContext(Dispatchers.IO) {
+                                            check(workspaceRepository.resolveWorkspace(runContext.workspace.ref)?.let {
+                                                it.available && it.path == cwd
+                                            } == true)
+                                            val root = checkedWorkspaceRoot(java.nio.file.Paths.get(cwd))
+                                            CodexWorkspaceRead.read(root.toFile(), ev.path)
+                                        }
+                                        if (codex.ownsTurn(ev.threadId, ev.turnId)) codex.respondWorkspaceRead(ev.requestId, text)
+                                        else codex.respondToolFailure(ev.requestId, "Turn ended")
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        codex.respondToolFailure(ev.requestId, "Workspace path unavailable or not readable")
+                                    }
+                                }
+                                dispatchTool(ev.requestId, operation)
                             }
                             is CodexEvent.McpCall -> if (codex.ownsTurn(ev.threadId, ev.turnId)) {
                                 val routedId = routedItemId(ev.threadId, "${assistantId}_${ev.requestId}")
@@ -1901,17 +1944,16 @@ class AgentRunManager @Inject constructor(
                                     return@eventHandler
                                 }
                                 pendingApprovals.incrementAndGet()
+                                val needsManualApproval = sandboxFailed
                                 launch {
                                     var response = req.declined()
                                     try {
-                                        val rules = permissionProject?.let { permissionRulesRepository.loadEffectiveForProject(it) }
-                                            ?: permissionRulesRepository.getGlobalRulesOnce()
+                                        val rules = permissionRulesRepository.loadEffectiveForProject(permissionProject)
                                         val ruleDecision = CodexPermissionRules.decision(req, rules)
-                                        val answer = when (ruleDecision) {
-                                            PermissionDecision.DENY -> req.declined()
-                                            PermissionDecision.ALLOW -> codexApprovalManager.reply(sessionId, req, auto = true)
-                                            null -> codexApprovalManager.reply(sessionId, req, agentEngineSettings.autoApprove())
-                                        }
+                                        val answer = if (ruleDecision == PermissionDecision.DENY) req.declined()
+                                        else codexApprovalManager.reply(sessionId, req,
+                                            auto = ruleDecision == PermissionDecision.ALLOW || agentEngineSettings.autoApprove(),
+                                            sandboxFailed = needsManualApproval)
                                         if (codex.ownsTurn(reqThread, reqTurn)) response = answer
                                     } finally {
                                         codex.respond(req, response)
@@ -1928,13 +1970,7 @@ class AgentRunManager @Inject constructor(
                 val startedAt = System.currentTimeMillis()
                 var usageStatus = "error"
                 try {
-                    val includesFiles = attachments.isNotEmpty() || inputImages.isNotEmpty()
-                    if (includesFiles) {
-                        check(artifactWorkspace != null && workspaceRepository.activeWorkspace() == artifactWorkspace) {
-                            "附件所在的工作区已切换，请切回原工作区后重新发送。"
-                        }
-                        withContext(Dispatchers.IO) { validateCodexUploads(attachments, inputImages, cwd) }
-                    }
+                    checkAttachments()
                     val canSee = inputImages.isEmpty() || codexBackend.supportsImageInput(sessionId, codex) != false
                     val documents = if (attachments.isEmpty()) "" else withContext(Dispatchers.IO) {
                         codexDocumentInput(attachments, cwd)
@@ -1948,7 +1984,9 @@ class AgentRunManager @Inject constructor(
                         if (rootEnabled) R.string.root_session_instruction_enabled
                         else R.string.root_session_instruction_disabled
                     )
-                    val outboundText = modelRequest + "\n\n" + rootContext + documents + imageNotice
+                    val outboundText = if (!includesFiles && modelRequest.takeWhile { !it.isWhitespace() } == "/goal") {
+                        modelRequest
+                    } else modelRequest + "\n\n" + rootContext + documents + imageNotice
                     aiLogSequence = AILogger.logRequest(
                         sessionId, "Codex CLI", selection?.model ?: "Codex", "turn/start", "stdio://app-server", outboundText
                     )
@@ -1959,7 +1997,52 @@ class AgentRunManager @Inject constructor(
                     if (turnId.isEmpty()) {
                         reply.append("goal", codex.goalResult)
                         done.complete(CodexEvent.TurnCompleted(codex.threadId.orEmpty(), turnId, "completed"))
-                    } else activeTurns[sessionId] = codex
+                    }
+                    val insertions = launch {
+                        for (req in inbox) {
+                            if (done.isCompleted || codex.activeTurnId != turnId) break
+                            if (_queuedRequests.value[sessionId].orEmpty().none { it === req }) continue
+                            var fallback = QueueDelivery.NextTurn
+                            try {
+                                deliverQueuedInterjection(
+                                    steer = {
+                                        check(req.projectRoot.isBlank() || req.projectRoot == cwd)
+                                        val images = req.inputImages
+                                        val files = req.inputAttachments
+                                        check(images.isEmpty() || codexBackend.supportsImageInput(sessionId, codex) != false)
+                                        checkAttachments(files, images)
+                                        val text = if (files.isEmpty()) req.modelRequest else withContext(Dispatchers.IO) {
+                                            req.modelRequest + codexDocumentInput(files, cwd)
+                                        }
+                                        currentCoroutineContext().ensureActive()
+                                        check(!done.isCompleted && codex.activeTurnId == turnId)
+                                        fallback = QueueDelivery.Unconfirmed
+                                        try {
+                                            check(withTimeoutOrNull(15_000L) {
+                                                codex.steer(text, turnId, req.id, images)
+                                            } != null)
+                                        } catch (e: CodexException) {
+                                            if (e.rpcCode != null) fallback = QueueDelivery.NextTurn
+                                            throw e
+                                        }
+                                    },
+                                    dequeue = { finishInterjection(sessionId, req, null) },
+                                    persist = {
+                                        if (req.persistUserMessage && !req.isAutoTrigger) withContext(NonCancellable) {
+                                            messagePersistenceUseCase.persist(sessionId, MessageRole.USER, req.request,
+                                                id = req.id, attachments = req.inputAttachments)
+                                            messagePersistenceUseCase.invalidateHistory(sessionId)
+                                            sessionUseCase.touch(sessionId, messagePersistenceUseCase.nextTimestamp())
+                                        }
+                                        lastProgress.set(System.nanoTime())
+                                    },
+                                    warn = { FileLogger.w(TAG, it) }
+                                )
+                            } finally {
+                                finishInterjection(sessionId, req, fallback)
+                            }
+                        }
+                    }
                     var expiredIdle = false
                     var lastProbe = lastProgress.get()
                     var missedProbeAt: Long? = null
@@ -1993,6 +2076,8 @@ class AgentRunManager @Inject constructor(
                         }
                         if (done.isCompleted) done.await() else null
                     }
+                    inbox.close()
+                    insertions.join()
                     collector.cancel()
                     if (end == null) withTimeoutOrNull(2_000L) { codex.interrupt() }
                     collector.join()
@@ -2067,7 +2152,7 @@ class AgentRunManager @Inject constructor(
                     throw e
                 } finally {
                     withContext(NonCancellable) {
-                        activeTurns.remove(sessionId, codex)
+                        inbox.cancel()
                         collector.cancel()
                         if (expectedTurn.isCompleted && expectedTurn.await().isNotEmpty() && !done.isCompleted &&
                             codex.activeTurnId == expectedTurn.await()) {
@@ -2102,9 +2187,20 @@ class AgentRunManager @Inject constructor(
                 return null
             }
             sessionJobs[sessionId] = job
+            interjections[sessionId] = inbox
             trackLocalJob(sessionId, job)
             job.invokeOnCompletion {
+                synchronized(sessionJobs) {
+                    inbox.cancel()
+                    interjections.remove(sessionId, inbox)
+                }
                 finishCodexRun(sessionJobs, _cancellingSessions, sessionId, job) {
+                    _queuedRequests.update { all ->
+                        val queue = all[sessionId] ?: return@update all
+                        all + (sessionId to queue.map {
+                            if (it.delivery == QueueDelivery.Inserting) it.copy(delivery = QueueDelivery.NextTurn) else it
+                        })
+                    }
                     if (job.isCancelled) setAgentState(sessionId, AgentUIState.Idle)
                     clearStreamingAssistant(sessionId, keepSettled = true)
                     _runningTools.update { it - sessionId }
@@ -2199,6 +2295,28 @@ internal suspend fun collectCodexEvents(
         queue.cancel()
         consumer.cancel()
     }
+}
+
+internal fun requestInterjection(
+    queues: MutableStateFlow<Map<String, List<QueuedRequest>>>, sessionId: String, id: String,
+    inbox: Channel<QueuedRequest>?
+): Boolean {
+    val request = queues.value[sessionId]?.firstOrNull { it.id == id } ?: return false
+    if (request.delivery == QueueDelivery.Inserting) return false
+    if (inbox != null && !request.requiresNewTurn && request.delivery != QueueDelivery.NextTurn) {
+        val pending = request.copy(delivery = QueueDelivery.Inserting)
+        queues.update { all ->
+            val queue = all[sessionId] ?: return@update all
+            all + (sessionId to queue.map { if (it === request) pending else it })
+        }
+        if (inbox.trySend(pending).isSuccess) return false
+    }
+    queues.update { all ->
+        val queue = all[sessionId] ?: return@update all
+        if (queue.none { it.id == id }) return@update all
+        all + (sessionId to (listOf(request.copy(delivery = QueueDelivery.NextTurn)) + queue.filterNot { it.id == id }))
+    }
+    return true
 }
 
 internal suspend fun deliverQueuedInterjection(

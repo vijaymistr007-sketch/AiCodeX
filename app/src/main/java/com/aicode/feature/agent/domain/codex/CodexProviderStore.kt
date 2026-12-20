@@ -279,7 +279,8 @@ class CodexProviderStore internal constructor(
     }
 
     suspend fun launchConfig(
-        providerOverride: Pair<Boolean, String?> = false to null
+        providerOverride: Pair<Boolean, String?> = false to null,
+        modelOverride: String? = null
     ): CodexLaunchConfig? = withContext(Dispatchers.IO) {
         val (explicit, requested) = providerOverride
         if (explicit && requested == null) return@withContext null
@@ -303,7 +304,8 @@ class CodexProviderStore internal constructor(
             val headerArgs = if (mappings.isEmpty()) emptyList() else listOf(
                 "-c", "$prefix.env_http_headers={${mappings.joinToString(", ")}}"
             )
-            val contextArgs = provider.profiles?.get(provider.model)?.contextWindow?.let { window ->
+            val selectedModel = modelOverride?.takeIf { it.isNotBlank() } ?: provider.model
+            val contextArgs = provider.profiles?.get(selectedModel)?.contextWindow?.let { window ->
                 listOf("-c", "model_context_window=$window")
             }.orEmpty()
             CodexLaunchConfig(

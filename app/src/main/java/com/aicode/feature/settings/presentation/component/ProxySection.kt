@@ -91,10 +91,11 @@ internal fun ProxySection(
             SettingsRow(
                 icon = null,
                 title = stringResource(R.string.proxy_enable),
-                subtitle = stringResource(R.string.proxy_enable_subtitle),
+                subtitle = stringResource(if (config.valid) R.string.proxy_enable_subtitle else R.string.proxy_test_invalid_config),
                 trailing = {
                     AppSwitch(
                         checked = config.enabled,
+                        enabled = config.enabled || config.valid,
                         onCheckedChange = onSetEnabled
                     )
                 }

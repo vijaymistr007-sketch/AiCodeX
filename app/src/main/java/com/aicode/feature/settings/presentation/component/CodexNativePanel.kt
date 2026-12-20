@@ -7,27 +7,35 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import com.aicode.R
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
+import com.aicode.R
 import com.aicode.core.theme.Spacing
+import com.aicode.core.ui.AppTextField
+import com.aicode.core.ui.dialogTextFieldColors
 import com.aicode.feature.agent.domain.codex.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 @HiltViewModel
 class NativeExtensionsViewModel @Inject constructor(val backend: CodexBackend) : ViewModel()
 
 @Composable
-internal fun NativeExtensions(mcp: Boolean, model: NativeExtensionsViewModel = hiltViewModel()) {
-    var page by remember(mcp) { mutableStateOf(if (mcp) ExtensionPage.Mcp else ExtensionPage.Skills) }
+internal fun NativeExtensions(
+    page: ExtensionPage,
+    onSelect: (ExtensionPage?) -> Unit,
+    model: NativeExtensionsViewModel = hiltViewModel()
+) {
+    val mcp = page == ExtensionPage.Mcp
+    val context = LocalContext.current
     val thread = if (mcp) model.backend.compactTarget.collectAsState().value?.threadId else null
     val listFailure = stringResource(R.string.codex_list_retry)
     key(page, thread) {
@@ -60,17 +68,17 @@ internal fun NativeExtensions(mcp: Boolean, model: NativeExtensionsViewModel = h
                     authorizing?.let { target ->
                         val current = entries.singleOrNull { it.name == target.name && it.server?.environment == target.server?.environment }
                         if (current?.server?.auth == "oAuth") {
-                            notice = "${target.name} 已通过 OAuth 授权。"
+                            notice = context.getString(R.string.cx_mcp_authorized, target.name)
                             authorizing = null
-                        } else notice = "尚未确认 ${target.name} 的授权，请完成浏览器操作后刷新。"
+                        } else notice = context.getString(R.string.cx_mcp_auth_pending, target.name)
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     if (action == null) entries = emptyList()
                     error = when {
-                        mcp && action != null -> "无法启动 OAuth，请检查服务配置、HTTPS 授权地址和浏览器。"
-                        action != null && notice == null -> "操作未确认，请刷新状态后重试。"
+                        mcp && action != null -> context.getString(R.string.cx_mcp_auth_error)
+                        action != null && notice == null -> context.getString(R.string.cx_native_unconfirmed)
                         else -> listFailure
                     }
                 } finally {
@@ -78,58 +86,61 @@ internal fun NativeExtensions(mcp: Boolean, model: NativeExtensionsViewModel = h
                 }
             }
         }
-        LaunchedEffect(Unit) { load(false) }
+        LaunchedEffect(Unit) { load(refresh = page == ExtensionPage.Skills) }
         if (mcp) LifecycleResumeEffect(Unit) {
             if (authorizing != null) load(true)
             onPauseOrDispose { }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (mcp) page.label else "Codex 原生扩展", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(enabled = !busy, onClick = { load(true) }) { Text("刷新") }
-        }
-        if (!mcp) Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            listOf(ExtensionPage.Skills, ExtensionPage.Hooks, ExtensionPage.Plugins).forEach { tab ->
-                FilterChip(selected = page == tab, enabled = !busy, onClick = { page = tab }, label = { Text(tab.label) })
-            }
-        }
-        if (mcp && thread == null) Text("请先在聊天中启动 Codex 线程，再测试工具。")
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        notice?.let { Text(it) }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (!busy && error == null && entries.isEmpty()) Text("暂无${page.label}记录")
-        if (entries.isNotEmpty()) SettingsGroup {
-            entries.take(limit).forEachIndexed { index, item ->
-                if (index > 0) HorizontalDivider()
-                Row(Modifier.fillMaxWidth().padding(Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(item.name, style = MaterialTheme.typography.titleSmall)
-                        Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.fillMaxSize()) {
+            ExtensionTabs(mcp, page, onSelect, busy, onRefresh = { load(true) })
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                if (mcp && thread == null) Text(stringResource(R.string.cx_mcp_thread_hint))
+                notice?.let { Text(it) }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (!busy && error == null && entries.isEmpty()) {
+                    Text(stringResource(R.string.cx_native_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (entries.isNotEmpty()) SettingsGroup {
+                    entries.take(limit).forEachIndexed { index, item ->
+                        if (index > 0) SettingsDivider()
+                        Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm)) {
+                            Text(item.name, style = MaterialTheme.typography.titleSmall)
+                            Text(item.detail, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (!item.server?.tools.isNullOrEmpty()) {
+                                TextButton(modifier = Modifier.align(Alignment.End), enabled = !busy && thread != null,
+                                    onClick = { testing = item }) { Text(stringResource(R.string.cx_mcp_test)) }
+                            }
+                            item.action?.let { action ->
+                                TextButton(modifier = Modifier.align(Alignment.End), enabled = !busy,
+                                    onClick = { pending = item }) { Text(action.label) }
+                            }
+                        }
                     }
-                    if (!item.server?.tools.isNullOrEmpty()) {
-                        TextButton(enabled = !busy && thread != null, onClick = { testing = item }) { Text("测试工具") }
-                    }
-                    item.action?.let { action ->
-                        TextButton(enabled = !busy, onClick = { pending = item }) { Text(action.label) }
-                    }
+                }
+                if (limit < entries.size) TextButton(onClick = { limit += 10 }) {
+                    Text(stringResource(R.string.cx_native_more, limit, entries.size))
                 }
             }
         }
-        if (limit < entries.size) TextButton(onClick = { limit += 10 }) { Text("显示更多（$limit / ${entries.size}）") }
         testing?.let { item ->
             NativeToolDialog(model.backend, requireNotNull(thread), item) { testing = null }
         }
         pending?.let { item ->
             val action = requireNotNull(item.action)
-            AlertDialog(onDismissRequest = { pending = null }, title = { Text("${action.label} ${item.name}？") },
+            AlertDialog(onDismissRequest = { pending = null },
+                title = { Text(stringResource(R.string.cx_native_confirm, action.label, item.name)) },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text(item.detail)
-                        if (mcp) Text("将打开浏览器，请核对授权网站与权限。")
-                        if (action.method == "plugin/install") Text("插件可能运行命令或连接外部服务，请确认来源可信。")
+                        if (mcp) Text(stringResource(R.string.cx_mcp_auth_warning))
+                        if (action.method == "plugin/install") Text(stringResource(R.string.cx_native_plugin_warning))
                     }
                 }, confirmButton = {
                     TextButton(onClick = { pending = null; load(true, action, item) }) { Text(action.label) }
-                }, dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } })
+                }, dismissButton = { TextButton(onClick = { pending = null }) { Text(stringResource(R.string.common_cancel)) } })
         }
     }
 }
@@ -149,13 +160,13 @@ private fun NativeToolDialog(backend: CodexBackend, thread: String, item: Native
     val parsed = remember(input) { runCatching { Json.parseToJsonElement(input) as? JsonObject }.getOrNull() }
     AlertDialog(
         onDismissRequest = { if (!running) close() },
-        title = { Text(when {
-            running -> "正在调用"
-            result != null -> "测试结果"
-            args != null -> "确认调用工具？"
-            tool != null -> "填写工具参数"
-            else -> "选择工具"
-        }) },
+        title = { Text(stringResource(when {
+            running -> R.string.cx_mcp_calling
+            result != null -> R.string.cx_mcp_result
+            args != null -> R.string.cx_mcp_confirm_call
+            tool != null -> R.string.cx_mcp_enter_args
+            else -> R.string.cx_mcp_select_tool
+        })) },
         text = {
             key(tool, args, result) {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -169,16 +180,16 @@ private fun NativeToolDialog(backend: CodexBackend, thread: String, item: Native
                             TextButton(onClick = { selected = candidate }) { Text(candidate.name) }
                         }
                         args != null -> {
-                            Text("线程 $thread")
-                            Text("将发送以下参数，工具可能修改数据或访问外部服务。", color = MaterialTheme.colorScheme.error)
+                            Text(stringResource(R.string.cx_mcp_thread, thread))
+                            Text(stringResource(R.string.cx_mcp_call_warning), color = MaterialTheme.colorScheme.error)
                             Text(args.toString())
                         }
                         else -> {
                             if (tool.description.isNotBlank()) Text(tool.description)
-                            Text("输入结构\n${tool.schema}")
-                            OutlinedTextField(value = input, onValueChange = { input = it }, label = { Text("参数（JSON 对象）") },
-                                isError = parsed == null, minLines = 3, modifier = Modifier.fillMaxWidth())
-                            if (parsed == null) Text("请输入有效的 JSON 对象。", color = MaterialTheme.colorScheme.error)
+                            Text(stringResource(R.string.cx_mcp_schema, tool.schema))
+                            AppTextField(input, { input = it }, label = stringResource(R.string.cx_mcp_json),
+                                isError = parsed == null, singleLine = false, minLines = 3, colors = dialogTextFieldColors())
+                            if (parsed == null) Text(stringResource(R.string.cx_mcp_invalid_json), color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -187,7 +198,7 @@ private fun NativeToolDialog(backend: CodexBackend, thread: String, item: Native
         confirmButton = {
             when {
                 running -> Unit
-                result != null -> TextButton(onClick = close) { Text("关闭") }
+                result != null -> TextButton(onClick = close) { Text(stringResource(R.string.common_close)) }
                 tool != null && args != null -> TextButton(onClick = {
                     if (!running && confirmedArgs != null) {
                         running = true
@@ -204,8 +215,10 @@ private fun NativeToolDialog(backend: CodexBackend, thread: String, item: Native
                             }
                         }
                     }
-                }) { Text("确认调用") }
-                tool != null -> TextButton(enabled = parsed != null, onClick = { confirmedArgs = parsed }) { Text("核对参数") }
+                }) { Text(stringResource(R.string.cx_mcp_call)) }
+                tool != null -> TextButton(enabled = parsed != null, onClick = { confirmedArgs = parsed }) {
+                    Text(stringResource(R.string.cx_mcp_review))
+                }
                 else -> Unit
             }
         },
@@ -216,7 +229,7 @@ private fun NativeToolDialog(backend: CodexBackend, thread: String, item: Native
                     tool != null -> { selected = null; input = "{}" }
                     else -> close()
                 }
-            }) { Text(if (tool == null) "取消" else "返回") }
+            }) { Text(stringResource(if (tool == null) R.string.common_cancel else R.string.common_back)) }
         }
     )
 }

@@ -146,9 +146,10 @@ fun CodexAccountSection(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .padding(horizontal = Spacing.lg)
             .padding(bottom = Spacing.xl)
     ) {
-        SettingsGroupHeader(text = stringResource(R.string.codex_login_title))
+        SettingsGroupHeader(text = stringResource(R.string.settings_agent_engine_codex))
         SettingsGroup {
             SettingsRow(
                 icon = FeatherIcons.Terminal,
@@ -225,6 +226,7 @@ fun CodexAccountSection(
                     )
                 }
             )
+            SettingsDivider(insetForIcon = true)
             CliNotes("内置 0.179.0 · 中文更新摘要", bundledNotes)
             if (detection?.installed == true) {
                 update.release?.let { release ->
@@ -255,19 +257,14 @@ fun CodexAccountSection(
                 }
             )
             if (account != null) {
-                SettingsDivider()
-                SettingsRow(
-                    icon = FeatherIcons.User,
-                    title = stringResource(R.string.codex_login_account),
-                    subtitle = account?.email ?: account?.type
-                        ?: stringResource(R.string.codex_login_unknown)
-                )
-                SettingsDivider()
-                SettingsRow(
-                    icon = FeatherIcons.Shield,
-                    title = stringResource(R.string.codex_login_plan),
-                    subtitle = account?.planType ?: stringResource(R.string.codex_login_unknown)
-                )
+                account?.email?.takeIf { it.isNotBlank() }?.let { email ->
+                    SettingsDivider(insetForIcon = true)
+                    SettingsRow(FeatherIcons.User, stringResource(R.string.codex_login_account), subtitle = email)
+                }
+                (rateLimits?.planType?.takeIf { it.isNotBlank() } ?: account?.planType)?.takeIf { it.isNotBlank() }?.let { plan ->
+                    SettingsDivider(insetForIcon = true)
+                    SettingsRow(FeatherIcons.Shield, stringResource(R.string.codex_login_plan), subtitle = plan)
+                }
                 SettingsDivider()
                 SettingsRow(
                     icon = FeatherIcons.Key,
@@ -362,14 +359,6 @@ fun CodexAccountSection(
                 enabled = !busy
             )
             rateLimits?.let { limits ->
-                limits.planType?.let { plan ->
-                    SettingsDivider()
-                    SettingsRow(
-                        icon = FeatherIcons.Shield,
-                        title = stringResource(R.string.codex_login_plan),
-                        subtitle = plan
-                    )
-                }
                 limits.windows.forEach { window ->
                     SettingsDivider()
                     SettingsRow(

@@ -71,7 +71,7 @@ import com.aicode.feature.agent.presentation.AgentUIMessage
 import com.aicode.feature.agent.presentation.MessageRole
 import com.aicode.feature.agent.presentation.run.codexArtifacts
 import com.aicode.feature.agent.presentation.run.revalidateCodexArtifact
-import com.aicode.feature.agent.presentation.run.validCodexUpload
+import com.aicode.feature.agent.presentation.run.validatedCodexUploadPath
 import com.aicode.feature.workspace.domain.FileAccessProvider
 import com.aicode.feature.workspace.domain.WorkspacePathMapper
 import com.aicode.feature.workspace.presentation.WorkspaceViewModel
@@ -161,14 +161,15 @@ private val sensitiveUpload = Regex(
 )
 
 internal fun validatedArtifact(root: String, item: AgentAttachment, timestamp: Long, upload: Boolean = false): File? = runCatching {
-    if (upload) {
-        require(item.isWorkspaceUpload() && validCodexUpload(item, root))
+    val file = if (upload) {
         require(item.fileName == item.fileName.trim() && !sensitiveUpload.containsMatchIn(item.fileName))
         require(item.mimeType.length <= 256 && item.mimeType.none { it.isISOControl() })
+        checkNotNull(validatedCodexUploadPath(item, root)).toFile()
     } else {
         require(revalidateCodexArtifact(root, item))
+        File(item.localPath)
     }
-    File(item.localPath).also { require(it.lastModified() <= timestamp) }
+    file.also { require(it.lastModified() <= timestamp) }
 }.getOrNull()
 
 private data class ArtifactStamp(val device: Long, val inode: Long, val changed: Long, val modified: java.nio.file.attribute.FileTime)

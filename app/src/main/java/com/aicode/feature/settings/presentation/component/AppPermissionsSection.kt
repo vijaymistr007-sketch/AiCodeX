@@ -111,18 +111,12 @@ internal fun AppPermissionsSection(
                 icon = FeatherIcons.Download,
                 title = stringResource(R.string.settings_permission_apk_install),
                 subtitle = stringResource(R.string.settings_permission_apk_install_desc),
-                onClick = {
-                    if (!apkInstallAllowed) {
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                    Uri.parse("package:${context.packageName}")
-                                )
-                            )
-                        }
+                onClick = if (apkInstallAllowed) null else ({
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${context.packageName}")))
                     }
-                },
+                }),
                 trailing = { PermissionStatusText(allowed = apkInstallAllowed) }
             )
             SettingsDivider()
@@ -130,16 +124,12 @@ internal fun AppPermissionsSection(
                 icon = FeatherIcons.Folder,
                 title = stringResource(R.string.settings_permission_storage),
                 subtitle = stringResource(R.string.settings_permission_storage_desc),
-                onClick = {
-                    if (!storageGranted) {
-                        storageLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.READ_EXTERNAL_STORAGE,
-                                Manifest.permission.WRITE_EXTERNAL_STORAGE
-                            )
-                        )
-                    }
-                },
+                onClick = if (storageGranted) null else ({
+                    storageLauncher.launch(arrayOf(
+                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    ))
+                }),
                 trailing = { PermissionStatusText(allowed = storageGranted) }
             )
             SettingsDivider()
@@ -147,18 +137,12 @@ internal fun AppPermissionsSection(
                 icon = FeatherIcons.Zap,
                 title = stringResource(R.string.settings_permission_battery),
                 subtitle = stringResource(R.string.settings_permission_battery_desc),
-                onClick = {
-                    if (!batteryExempt) {
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                    Uri.parse("package:${context.packageName}")
-                                )
-                            )
-                        }
+                onClick = if (batteryExempt) null else ({
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:${context.packageName}")))
                     }
-                },
+                }),
                 trailing = { PermissionStatusText(allowed = batteryExempt) }
             )
             SettingsDivider()
@@ -166,18 +150,12 @@ internal fun AppPermissionsSection(
                 icon = FeatherIcons.Monitor,
                 title = stringResource(R.string.settings_permission_overlay),
                 subtitle = stringResource(R.string.settings_permission_overlay_desc),
-                onClick = {
-                    if (!overlayAllowed) {
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}")
-                                )
-                            )
-                        }
+                onClick = if (overlayAllowed) null else ({
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")))
                     }
-                },
+                }),
                 trailing = { PermissionStatusText(allowed = overlayAllowed) }
             )
             SettingsDivider()

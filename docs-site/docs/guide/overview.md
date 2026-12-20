@@ -6,7 +6,7 @@
 
 ::: details 按版本查常用功能
 - **1.11.0**：[文件树和编辑器](/guide/files)、[Git 页面](/guide/git)、[大屏布局](/guide/tablet)、[终端字体设置](/guide/terminal#外观设置)、[多 Key](/guide/providers#多-key-模式)、[子代理](/guide/subagent)与[网络代理](/guide/proxy)。
-- **1.12.0**：[新手引导](/guide/quick-start)、[内置浏览器](/guide/browser)、[Git 克隆与储藏](/guide/git)、[Shizuku 工具](/guide/shizuku)、[存储管理](/guide/storage)，以及[新增提示词片段](/guide/custom-prompts)和调整 [AI 发文件大小上限](/guide/general)。
+- **1.12.0**：[新手引导](/guide/quick-start)、[内置浏览器](/guide/browser)、[Git 克隆与储藏](/guide/git)、[Shizuku 工具](/guide/shizuku)、[存储管理](/guide/storage)，以及[新增提示词片段](/guide/custom-prompts)。
 - **1.13.0**：[会话目标](/guide/goal)、[GitHub 快速登录](/guide/git#凭据与署名)、[聊天中的任务折叠](/guide/chat#查看执行过程与改动)。
 - **1.14.0**：[插件](/guide/plugins)（预览）和[聊天右侧消息导航条](/guide/chat#右侧消息导航条)。
 :::
@@ -39,7 +39,7 @@
 
 ## 调整设置与权限
 
-- [调整对话偏好](/guide/general)，包括从 1.12.0 起提供的 AI 发送文件大小上限。也可以更换[外观与语言](/guide/appearance)或[终端外观](/guide/terminal#外观设置)。
+- [调整对话偏好和 Codex 运行策略](/guide/general)，包括子代理并发、回合结束压缩、目标预算与重试次数。也可以更换[外观与语言](/guide/appearance)或[终端外观](/guide/terminal#外观设置)。
 - [管理 AI 工具授权](/guide/permissions)和[应用的 Android 权限](/guide/app-permissions)。
 - [设置后台运行和通知](/guide/background-run)，便于离开聊天后继续长任务。
 

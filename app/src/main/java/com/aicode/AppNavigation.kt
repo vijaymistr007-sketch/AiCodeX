@@ -1199,30 +1199,7 @@ fun AppNavigation(
                     onSessionsMutated = {
                         agentViewModel.ensureCurrentSessionStillInWorkspace()
                     },
-                    onRerunOnboarding = {
-                        // 从设置页「重新运行引导」：清状态回 in_progress、激活引导并回聊天页。
-                        scope.launch {
-                            onboardingRepository.resetToInProgress()
-                            onboardingCoordinator.resetAndStart()
-                            revealChatOnPhone()
-                            navController.navigate("chat") {
-                                popUpTo("chat") { inclusive = false }
-                            }
-                        }
-                    },
-                    onShowStarPrompt = { starPromptCoordinator.showManual() },
-                    onboardingStep = onboardingUiState.step.takeIf { onboardingUiState.active },
-                    onOnboardingModelAdded = {
-                        if (onboardingUiState.active && onboardingUiState.step == OnboardingStep.SIMULATE_FETCH_DIALOG) {
-                            navController.popBackStack()
-                            onboardingCoordinator.nextStep()
-                        }
-                    },
-                    onOnboardingDismissFetchDialog = {
-                        if (onboardingUiState.active && onboardingUiState.step == OnboardingStep.SIMULATE_FETCH_DIALOG) {
-                            onboardingCoordinator.goToStep(OnboardingStep.PROVIDER_FETCH_MODELS)
-                        }
-                    }
+                    onShowStarPrompt = { starPromptCoordinator.showManual() }
                 )
             }
             composable("terminal") { entry ->

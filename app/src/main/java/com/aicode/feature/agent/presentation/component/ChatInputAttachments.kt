@@ -63,6 +63,7 @@ import com.aicode.core.theme.semanticColors
 import com.aicode.core.ui.LocalImageViewer
 import com.aicode.core.ui.THUMBNAIL_MAX_EDGE
 import com.aicode.core.ui.decodeSampledBitmap
+import com.aicode.feature.agent.presentation.QueueDelivery
 import com.aicode.feature.agent.presentation.QueuedRequest
 import com.aicode.core.ui.ExpandableChevronIcon
 import compose.icons.FeatherIcons
@@ -72,6 +73,8 @@ import compose.icons.feathericons.Edit2
 import compose.icons.feathericons.FileText
 import compose.icons.feathericons.Image
 import compose.icons.feathericons.Menu
+import compose.icons.feathericons.RefreshCw
+import compose.icons.feathericons.ArrowUp
 import compose.icons.feathericons.X
 import compose.icons.feathericons.Zap
 import java.util.Base64
@@ -94,7 +97,6 @@ internal fun QueuedRequestPanel(
     onEditQueued: (QueuedRequest) -> Unit,
     onInterjectQueued: (String) -> Unit
 ) {
-    // 按会话记忆展开状态，默认展开；弹窗/键盘叠加时联动强制收起（同待办面板）。
     var isExpanded by rememberSaveable(sessionId) { mutableStateOf(true) }
     val effectiveExpanded = isExpanded && !forceCollapse
     // 拖拽中读取最新队列与回调：pointerInput 只在 key 变化时重启，用 rememberUpdatedState 避免捕获陈旧值。
@@ -121,7 +123,7 @@ internal fun QueuedRequestPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(Radius.sm))
-                    .clickable { isExpanded = !isExpanded }
+                    .clickable(enabled = !forceCollapse) { isExpanded = !isExpanded }
                     .padding(horizontal = Spacing.md, vertical = Spacing.xs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -157,6 +159,9 @@ internal fun QueuedRequestPanel(
                 ) {
                     itemsIndexed(queuedRequests, key = { _, req -> req.id }) { index, req ->
                         val isDragging = draggingId == req.id
+                        val inserting = req.delivery == QueueDelivery.Inserting
+                        val unknown = req.delivery == QueueDelivery.Unconfirmed
+                        val nextTurn = isStopping || req.requiresNewTurn || req.delivery == QueueDelivery.NextTurn
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -215,44 +220,66 @@ internal fun QueuedRequestPanel(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Spacer(Modifier.width(Spacing.sm))
-                            Text(
-                                text = req.request,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            IconButton(
-                                onClick = { onInterjectQueued(req.id) },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    FeatherIcons.Zap,
-                                    contentDescription = stringResource(R.string.chat_queue_interject),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = req.request.ifBlank { req.inputAttachments.joinToString { it.fileName } },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                val status = when {
+                                    inserting -> R.string.chat_queue_inserting
+                                    unknown -> R.string.chat_queue_uncertain
+                                    nextTurn -> R.string.chat_queue_next_turn
+                                    else -> null
+                                }
+                                if (status != null) Text(stringResource(status), style = MaterialTheme.typography.labelSmall,
+                                    color = if (unknown) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                            }
+                            if (inserting) {
+                                Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                }
+                            } else if (unknown || !nextTurn || index > 0) {
+                                IconButton(onClick = { onInterjectQueued(req.id) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(
+                                        when {
+                                            unknown -> FeatherIcons.RefreshCw
+                                            nextTurn -> FeatherIcons.ArrowUp
+                                            else -> FeatherIcons.Zap
+                                        },
+                                        contentDescription = stringResource(when {
+                                            unknown -> R.string.chat_queue_resend
+                                            nextTurn -> R.string.chat_queue_prioritize
+                                            else -> R.string.chat_queue_interject
+                                        }),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { onEditQueued(req) },
+                                enabled = !inserting,
                                 modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
                                     FeatherIcons.Edit2,
                                     contentDescription = stringResource(R.string.chat_queue_edit),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (inserting) 0.38f else 1f),
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
                             IconButton(
                                 onClick = { onRemoveQueued(req.id) },
+                                enabled = !inserting,
                                 modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
                                     FeatherIcons.X,
                                     contentDescription = stringResource(R.string.chat_queue_remove),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (inserting) 0.38f else 1f),
                                     modifier = Modifier.size(14.dp)
                                 )
                             }

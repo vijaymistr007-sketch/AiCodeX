@@ -91,7 +91,7 @@ class CodexAppServerClient(
 
     /** 服务端请求（审批）的应答：id → 待完成的响应体。 */
     private val serverRequests = ConcurrentHashMap<JsonPrimitive, CompletableDeferred<JsonObject>>()
-    internal val dynamicTools = CodexDynamicTools(pluginTools, rootEnabled)
+    internal val dynamicTools = CodexDynamicTools(pluginTools, rootEnabled, workspaceBound = !projectPath.isNullOrBlank())
     suspend fun loadMcpDynamicTools() {
         val seen = mutableSetOf<String>()
         var cursor: String? = null

@@ -42,6 +42,22 @@ class CodexThreadBindingTest {
         }
     }
 
+    @Test fun workspaceToolUpgradeKeepsVerifiedHistoryAndProtectsRolloutsWithoutHistory() {
+        val regular = "$manual:073b853eee84c420989df0a38d60856c5a66a251daf89d59968c58ffec44f9bb"
+        val root = "$manual:root-enabled:22955355d633527783e0b512695e0d1661afc1b4a094a6808e015055ea2d084b"
+        for (old in listOf(regular, root)) {
+            fun upgrade(history: String?) = backend.threadBinding(
+                environment, old to "previous", "m", "p", "", history, rootEnabled = old == root
+            )
+            val next = upgrade("recent")
+            assertNotEquals(old, next.scope)
+            assertEquals("recent", next.history)
+            assertNull(next.resumeId)
+            assertEquals("previous", upgrade(null).resumeId)
+            assertEquals(old, upgrade(null).scope)
+        }
+    }
+
     @Test fun everyEnvironmentFieldIsRequired() {
         for (index in environment.indices) {
             val changed = environment.copyOf().also { it[index] += "-other" }

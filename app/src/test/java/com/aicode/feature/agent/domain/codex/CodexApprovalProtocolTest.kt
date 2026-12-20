@@ -18,6 +18,31 @@ class CodexApprovalProtocolTest {
         assertEquals("decline", response["decision"]?.toString()?.trim('"'))
     }
 
+    @Test fun sandboxFailureRequiresAnExplicitOneTimeCommandDecision() = runBlocking {
+        val manager = CodexApprovalManager(1_000)
+        val request = CodexServerRequest(JsonPrimitive(1), CodexMethods.COMMAND_EXEC_APPROVAL, buildJsonObject {
+            put("command", "pwd")
+        })
+        val task = async(start = CoroutineStart.UNDISPATCHED) {
+            manager.reply("s", request, auto = true, sandboxFailed = true)
+        }
+        val pending = manager.pendingRequest.value!!
+        assertTrue(CodexApprovalDecision.ACCEPT_FOR_SESSION !in pending.decisions)
+        manager.resolve(pending.id, CodexApprovalDecision.DECLINE)
+        assertEquals(request.declined(), task.await())
+        assertEquals(JsonPrimitive("accept"), manager.reply("s", request, auto = true)["decision"])
+        val permissions = request.copy(method = CodexMethods.PERMISSIONS_APPROVAL, params = buildJsonObject {
+            putJsonObject("permissions") { putJsonObject("network") { put("enabled", true) } }
+        })
+        val extra = async(start = CoroutineStart.UNDISPATCHED) {
+            manager.reply("s", permissions, auto = true, sandboxFailed = true)
+        }
+        val prompt = manager.pendingRequest.value!!
+        assertTrue(CodexApprovalDecision.ACCEPT_FOR_SESSION !in prompt.decisions)
+        manager.resolve(prompt.id, CodexApprovalDecision.DECLINE)
+        assertEquals(permissions.declined(), extra.await())
+    }
+
     @Test fun answersAreReturnedByQuestionId() = runBlocking {
         val request = CodexServerRequest(JsonPrimitive(7), CodexMethods.USER_INPUT_REQUEST, buildJsonObject {
             putJsonArray("questions") { add(buildJsonObject {

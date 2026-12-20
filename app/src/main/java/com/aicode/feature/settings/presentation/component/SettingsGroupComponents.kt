@@ -203,7 +203,10 @@ internal fun SettingsRow(
                 )
             }
         }
-        trailing?.invoke(this)
+        if (trailing != null) {
+            Spacer(Modifier.width(Spacing.sm))
+            trailing.invoke(this)
+        }
         if (onClick != null && enabled) {
             Spacer(Modifier.width(Spacing.xs))
             Icon(

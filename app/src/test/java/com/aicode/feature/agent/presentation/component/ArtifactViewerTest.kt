@@ -1,16 +1,19 @@
 package com.aicode.feature.agent.presentation.component
 
+import com.aicode.feature.agent.domain.model.AgentImage
 import com.aicode.feature.agent.presentation.AgentAttachment
 import com.aicode.feature.agent.presentation.AgentUIMessage
 import com.aicode.feature.agent.presentation.MessageRole
 import com.aicode.feature.agent.presentation.StreamingAssistantMessage
 import org.junit.Assert.assertTrue
 import com.aicode.feature.agent.presentation.run.codexArtifacts
+import com.aicode.feature.agent.presentation.run.validateCodexUploads
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -78,6 +81,32 @@ class ArtifactViewerTest {
             val item = codexArtifacts("[file](<${file.name}>)", root.path).single()
             assertEquals(file, validatedArtifact(root.path, item, file.lastModified()))
         }
+    }
+
+    @Test fun jpegUsesOriginalWorkspaceFileForSendingAndPreview() {
+        val root = temp.newFolder("project").canonicalFile
+        val file = File(root, ".aicode/attachments/690687.jpg")
+        file.parentFile.mkdirs()
+        file.writeBytes(ByteArray(661 * 1024))
+        val path = "~/workspace/.aicode/attachments/${file.name}"
+        val image = AgentImage("image/jpeg", "AQID", path)
+        val uploaded = UploadedWorkspaceFile(file.name, path, file.path, image.mimeType, file.length(), image)
+        val pending = listOf(uploaded.toPendingAttachment())
+        val items = pending.toAgentAttachments()
+        val images = pending.toAgentImages()
+        val recorded = file.lastModified()
+        validateCodexUploads(items, images, root.path)
+        assertEquals(file, validatedArtifact(root.path, items.single(), recorded, upload = true))
+        assertNull(validatedArtifact(root.path, items.single(), recorded - 1, upload = true))
+        val alias = Files.createSymbolicLink(root.toPath().resolveSibling("alias"), root.toPath())
+        val linked = items.single().copy(localPath = alias.resolve(".aicode/attachments/${file.name}").toString())
+        assertNull(validatedArtifact(alias.toString(), linked, recorded, upload = true))
+        assertThrows(IllegalArgumentException::class.java) {
+            validateCodexUploads(items, listOf(image.copy(path = "~/workspace/other.jpg")), root.path)
+        }
+        Files.move(file.toPath(), file.toPath().resolveSibling("moved.jpg"))
+        assertThrows(IllegalArgumentException::class.java) { validateCodexUploads(items, images, root.path) }
+        assertNull(validatedArtifact(root.path, items.single(), recorded, upload = true))
     }
 
     @Test fun localUploadsRequireUserRoleAndExactWorkspaceMetadata() {

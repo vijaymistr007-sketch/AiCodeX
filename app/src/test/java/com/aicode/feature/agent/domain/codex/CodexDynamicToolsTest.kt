@@ -1,5 +1,8 @@
 package com.aicode.feature.agent.domain.codex
 
+import com.aicode.feature.agent.domain.permission.PermissionDecision
+import com.aicode.feature.agent.domain.permission.PermissionRule
+import java.nio.file.Files
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -7,9 +10,13 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class CodexDynamicToolsTest {
+    @get:Rule val temp = TemporaryFolder()
     private fun json(value: String) = Json.parseToJsonElement(value).jsonObject
     private val name = "plugin__demo__run"
     private val spec = json("""{"name":"$name","description":"Run","inputSchema":{"type":"object"}}""")
@@ -107,6 +114,34 @@ class CodexDynamicToolsTest {
         val filtered = CodexDynamicTools(listOf(invalid, shell))
         assertEquals(listOf(CodexBrowserTool.spec), filtered.specs.toList())
         assertNull(filtered.parse("1", json(request)))
+    }
+
+    @Test fun workspaceReadIsBoundToTheTurnAndCannotEscapeTheProject() {
+        val tools = CodexDynamicTools(emptyList(), workspaceBound = true)
+        assertTrue(CodexWorkspaceRead.spec in tools.specs)
+        fun call(path: String) = json("""{"threadId":"child","turnId":"t","tool":"workspace_read","arguments":{"path":"$path"}}""")
+        assertNull(CodexDynamicTools(emptyList()).parse("1", call(".")))
+        assertNull(tools.parse("1", JsonObject(call(".") - "turnId")))
+        assertNull(tools.parse("1", JsonObject(call(".") + ("namespace" to JsonPrimitive("x")))))
+        for (path in listOf(".", "src/main.kt")) {
+            assertEquals(CodexEvent.WorkspaceRead("child", "1", path, "t"), tools.parse("1", call(path)))
+        }
+        for (path in listOf("", "../file", "a/../b", "/root/file", "a//b", ".git/config", ".env.local", "a/.ssh/key",
+            "id_ecdsa", "id_dsa", "token.txt", "service-account.json", "google-services.json", ".pypirc")) {
+            assertNull(tools.parse("1", call(path)))
+        }
+        assertEquals(false, CodexWorkspaceRead.allowed(listOf(PermissionRule("readFile", "*", PermissionDecision.DENY))))
+    }
+
+    @Test fun workspaceReadRejectsLinksToOtherProjects() {
+        val root = temp.newFolder("project").canonicalFile
+        val other = temp.newFolder("other").canonicalFile
+        root.resolve("file.txt").writeText("project")
+        other.resolve("file.txt").writeText("other")
+        Files.createSymbolicLink(root.toPath().resolve("link"), other.toPath())
+        assertEquals(root, CodexWorkspaceRead.target(root, "."))
+        assertEquals(root.resolve("file.txt"), CodexWorkspaceRead.target(root, "file.txt"))
+        assertThrows(IllegalArgumentException::class.java) { CodexWorkspaceRead.target(root, "link/file.txt") }
     }
 
     @Test fun browserStillUsesItsOwnArgumentChecks() {

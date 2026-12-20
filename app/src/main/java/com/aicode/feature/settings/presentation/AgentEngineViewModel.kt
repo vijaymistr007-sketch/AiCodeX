@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aicode.feature.agent.domain.codex.CodexProviderStore
 import com.aicode.feature.settings.data.repository.AgentEngineSettingsRepository
+import com.aicode.feature.settings.data.repository.GeneralSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -14,10 +15,26 @@ import javax.inject.Inject
 @HiltViewModel
 class AgentEngineViewModel @Inject constructor(
     private val repository: AgentEngineSettingsRepository,
+    private val preferences: GeneralSettingsRepository,
     providers: CodexProviderStore
 ) : ViewModel() {
     val providerList = providers.providers
     val activeProviderId = providers.activeId
+    val compactPercent = preferences.compactionThresholdPercentFlow
+    val goalTokens = preferences.goalMaxTokensFlow
+    val networkRetries = preferences.maxNetworkRetriesFlow
+
+    fun setCompactPercent(value: Int) {
+        viewModelScope.launch { preferences.setCompactionThresholdPercent(value) }
+    }
+
+    fun setGoalTokens(value: Int) {
+        viewModelScope.launch { preferences.setGoalMaxTokens(value) }
+    }
+
+    fun setNetworkRetries(value: Int) {
+        viewModelScope.launch { preferences.setMaxNetworkRetries(value) }
+    }
 
     val autoApprove: StateFlow<Boolean> = repository.autoApproveFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)

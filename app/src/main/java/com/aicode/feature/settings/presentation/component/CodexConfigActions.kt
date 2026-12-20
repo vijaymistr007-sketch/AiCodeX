@@ -12,20 +12,31 @@ import androidx.compose.ui.res.stringResource
 import com.aicode.R
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.aicode.core.theme.Spacing
+import com.aicode.core.ui.AppSwitch
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.Download
+import compose.icons.feathericons.Clock
+import compose.icons.feathericons.Zap
 import com.aicode.feature.agent.domain.codex.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
-private enum class ConfigPage(val title: String) { Features("实验功能"), Import("导入配置"), History("导入记录") }
+private enum class ConfigPage(@param:androidx.annotation.StringRes val title: Int) {
+    Features(R.string.cx_config_features), Import(R.string.cx_config_import), History(R.string.cx_config_history)
+}
 
 @Composable
 internal fun CodexConfigActions(model: NativeExtensionsViewModel = hiltViewModel()) {
     var page by remember { mutableStateOf<ConfigPage?>(null) }
-    Row {
-        ConfigPage.values().forEach { target ->
-            TextButton(onClick = { page = target }) { Text(target.title) }
+    ConfigPage.entries.forEach { target ->
+        val icon = when (target) {
+            ConfigPage.Features -> FeatherIcons.Zap
+            ConfigPage.Import -> FeatherIcons.Download
+            ConfigPage.History -> FeatherIcons.Clock
         }
+        SettingsDivider(insetForIcon = true)
+        SettingsRow(icon, stringResource(target.title), onClick = { page = target })
     }
     page?.let { target -> key(target) {
         ConfigDialog(target, model.backend, onClose = { page = null })
@@ -73,7 +84,7 @@ private fun ConfigDialog(page: ConfigPage, backend: CodexBackend, onClose: () ->
         }
     }
     LaunchedEffect(Unit) { refresh() }
-    AlertDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text(page.title) }, text = {
+    AlertDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text(stringResource(page.title)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             if (page == ConfigPage.Features) Text("影响当前 CLI 进程中的所有会话，重启后按配置加载。")
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -85,7 +96,7 @@ private fun ConfigDialog(page: ConfigPage, backend: CodexBackend, onClose: () ->
                             Text(feature.title)
                             if (feature.description.isNotBlank()) Text(feature.description, style = MaterialTheme.typography.bodySmall)
                         }
-                        Switch(checked = feature.enabled, enabled = !busy, onCheckedChange = { pending = feature })
+                        AppSwitch(checked = feature.enabled, enabled = !busy, onCheckedChange = { pending = feature })
                     }
                 }
                 itemsIndexed(entries) { index, item ->

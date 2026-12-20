@@ -7,7 +7,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-internal class CodexDynamicTools(pluginTools: List<JsonObject>, private val rootEnabled: Boolean = false) {
+internal class CodexDynamicTools(
+    pluginTools: List<JsonObject>, private val rootEnabled: Boolean = false, private val workspaceBound: Boolean = false
+) {
     private val mcp = LinkedHashMap<String, McpDescriptor>()
     @Volatile var mcpLoaded = false
         private set
@@ -25,6 +27,7 @@ internal class CodexDynamicTools(pluginTools: List<JsonObject>, private val root
     val browserSpecs get() = JsonArray(listOf(CodexBrowserTool.spec))
     val specs get() = JsonArray(
         listOf(CodexBrowserTool.spec) +
+            (if (workspaceBound) listOf(CodexWorkspaceRead.spec) else emptyList()) +
             (if (rootEnabled) listOf(CodexRootTool.spec) else emptyList()) +
             plugins.values + mcp.values.map { it.spec }
     )
@@ -71,6 +74,11 @@ internal class CodexDynamicTools(pluginTools: List<JsonObject>, private val root
         val arguments = params["arguments"] as? JsonObject ?: return null
         val turnId = params.string("turnId")
         if (!params.hasNamespace()) {
+            if (name == CodexWorkspaceRead.NAME && workspaceBound && !turnId.isNullOrBlank()) {
+                val path = arguments.string("path") ?: return null
+                if (arguments.size != 1 || !CodexWorkspaceRead.validPath(path)) return null
+                return CodexEvent.WorkspaceRead(threadId, requestId, path, turnId)
+            }
             val descriptor = mcp[name]
             if (descriptor != null) return CodexEvent.McpCall(threadId, turnId, requestId,
                 descriptor.server, descriptor.environment, descriptor.tool, arguments)

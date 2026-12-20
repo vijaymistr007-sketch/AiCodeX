@@ -310,6 +310,8 @@ fun CharSequence.hasVisibleContent(): Boolean {
 @Immutable
 data class RunningToolOutput(val messageId: String, val text: String, val toolName: String = "", val toolArgs: String = "")
 
+enum class QueueDelivery { Queued, Inserting, NextTurn, Unconfirmed }
+
 data class QueuedRequest(
     val id: String,
     val request: String,
@@ -321,8 +323,12 @@ data class QueuedRequest(
     val inputAttachments: List<AgentAttachment> = emptyList(),
     val isAutoTrigger: Boolean = false,
     /** 是否把本轮用户消息落库；goal 续跑等内部轮次置 false，避免污染会话历史。 */
-    val persistUserMessage: Boolean = true
-)
+    val persistUserMessage: Boolean = true,
+    val delivery: QueueDelivery = QueueDelivery.Queued
+) {
+    val requiresNewTurn: Boolean get() = inputAttachments.isEmpty() && inputImages.isEmpty() &&
+        request.trimStart().takeWhile { !it.isWhitespace() } in setOf("/goal", "/plan", "/review")
+}
 
 /** 会话级持续目标（goal）的 UI 快照：文本、状态与已续跑轮数。 */
 @Immutable

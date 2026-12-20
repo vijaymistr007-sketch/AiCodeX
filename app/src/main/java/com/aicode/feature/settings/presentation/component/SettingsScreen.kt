@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -92,6 +95,7 @@ import com.aicode.feature.plugin.presentation.PluginDevDetailSection
 import com.aicode.feature.plugin.presentation.PluginDevProject
 import com.aicode.feature.plugin.presentation.PluginSettingsSheet
 import com.aicode.feature.plugin.presentation.PluginImportHost
+import com.aicode.feature.plugin.presentation.PluginImportState
 import com.aicode.feature.plugin.presentation.PluginStoreDetailSection
 import com.aicode.feature.plugin.presentation.PluginStoreItem
 import com.aicode.feature.plugin.presentation.PluginThemeTokens
@@ -122,8 +126,6 @@ import compose.icons.feathericons.RotateCcw
 import compose.icons.feathericons.Settings
 import compose.icons.feathericons.Share2
 import compose.icons.feathericons.Trash2
-import com.aicode.feature.onboarding.domain.OnboardingStep
-import com.aicode.feature.onboarding.presentation.onboardingTarget
 import com.aicode.feature.settings.data.local.ProviderPreset
 import com.aicode.feature.terminal.presentation.component.TerminalSettingsSheet
 
@@ -155,7 +157,7 @@ internal enum class SettingsSection(@param:StringRes val titleRes: Int) {
     CodexSessions(R.string.settings_codex_sessions),
     CodexProvider(R.string.codex_provider_title),
     CodexAccount(R.string.codex_login_title),
-    Plugins(R.string.settings_plugins),
+    Plugins(R.string.cx_app_plugins),
     PluginDetail(R.string.settings_plugins),
     PluginStoreDetail(R.string.settings_plugins),
     PluginDevDetail(R.string.settings_plugins),
@@ -199,7 +201,7 @@ private fun SettingsSection.depth(): Int = when (this) {
     else -> 1
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsScreen(
     viewModel: SettingsViewModel,
@@ -209,13 +211,9 @@ internal fun SettingsScreen(
     onOpenSessionInWorkspace: (com.aicode.feature.workspace.domain.model.Workspace, String) -> Unit = { _, _ -> },
     onFollowMovedSession: (com.aicode.feature.workspace.domain.model.Workspace, String) -> Unit = { _, _ -> },
     onSessionsMutated: () -> Unit = {},
-    onRerunOnboarding: () -> Unit = {},
     onLoginRemoteConnection: (String, (Boolean, String) -> Unit) -> Unit = { _, result -> result(false, "") },
     onOpenRemoteTerminal: () -> Unit = onNavigateBack,
-    onShowStarPrompt: () -> Unit = {},
-    onboardingStep: OnboardingStep? = null,
-    onOnboardingModelAdded: (() -> Unit)? = null,
-    onOnboardingDismissFetchDialog: (() -> Unit)? = null
+    onShowStarPrompt: () -> Unit = {}
 ) {
     val logLevel by viewModel.logLevel.collectAsStateWithLifecycle()
     val logViewer = viewModel.logViewer
@@ -228,19 +226,11 @@ internal fun SettingsScreen(
     val agentSoundEnabled by viewModel.agentSoundEnabled.collectAsStateWithLifecycle()
     val liveNotificationEnabled by viewModel.liveNotificationEnabled.collectAsStateWithLifecycle()
     val approvalNotificationEnabled by viewModel.approvalNotificationEnabled.collectAsStateWithLifecycle()
-    val autoRemoveStaleModels by viewModel.autoRemoveStaleModels.collectAsStateWithLifecycle()
     val startupSessionMode by viewModel.startupSessionMode.collectAsStateWithLifecycle()
-    val firstByteTimeoutSec by viewModel.firstByteTimeoutSec.collectAsStateWithLifecycle()
-    val streamIdleTimeoutSec by viewModel.streamIdleTimeoutSec.collectAsStateWithLifecycle()
-    val maxNetworkRetries by viewModel.maxNetworkRetries.collectAsStateWithLifecycle()
     val sftpChannelLimit by viewModel.sftpChannelLimit.collectAsStateWithLifecycle()
     val subagentMaxRunning by viewModel.subagentMaxRunning.collectAsStateWithLifecycle()
     val enterToSend by viewModel.enterToSend.collectAsStateWithLifecycle()
     val autoExpandReasoning by viewModel.autoExpandReasoning.collectAsStateWithLifecycle()
-    val compactionThresholdPercent by viewModel.compactionThresholdPercent.collectAsStateWithLifecycle()
-    val sendFileMaxSizeMb by viewModel.sendFileMaxSizeMb.collectAsStateWithLifecycle()
-    val goalMaxTurns by viewModel.goalMaxTurns.collectAsStateWithLifecycle()
-    val goalMaxTokens by viewModel.goalMaxTokens.collectAsStateWithLifecycle()
     val deleteExternalWorkspaceSessions by viewModel.deleteExternalWorkspaceSessions.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val themePresetId by viewModel.themePresetId.collectAsStateWithLifecycle()
@@ -344,7 +334,7 @@ internal fun SettingsScreen(
                 plugin.content.uiEntries.mapNotNull { entry ->
                     entry.page?.copy(pluginVersion = plugin.record.version)
                 }
-            }
+            }.distinctBy { it.key }
     }
     // 备份页「选择导出数据」组末尾的插件数据选项。
     val backupDataEntries: List<PluginUiEntry> = remember(plugins, pluginLanguageTag) {
@@ -448,7 +438,7 @@ internal fun SettingsScreen(
         SettingsSection.SessionDetail -> SettingsSection.SessionManagement
         SettingsSection.PluginPage -> if (expanded) null else SettingsSection.Menu
         SettingsSection.ContainerDownloads -> SettingsSection.Container
-            SettingsSection.CodexSessions,
+        SettingsSection.CodexSessions,
         SettingsSection.CodexProvider,
         SettingsSection.CodexAccount -> if (section == initialSection) null else SettingsSection.AgentEngine
         else -> if (expanded) null else SettingsSection.Menu
@@ -514,7 +504,7 @@ internal fun SettingsScreen(
             scrollState = menuScrollState,
             onBack = if (expanded) null else ({ if (!appearanceBusy) onNavigateBack() }),
             containerName = containerProfiles.firstOrNull { it.id == activeProfileId }?.name,
-            proxyLabel = if (proxyConfig.enabled) proxyTypeLabel(proxyConfig.type) else stringResource(R.string.common_disabled),
+            proxyLabel = if (proxyConfig.enabled && proxyConfig.valid) proxyTypeLabel(proxyConfig.type) else stringResource(R.string.common_disabled),
             themeMode = themeMode,
             themePresetId = themePresetId,
             appThemePackName = appThemePackName,
@@ -533,7 +523,6 @@ internal fun SettingsScreen(
                     section = SettingsSection.Document
                 }
             },
-            onRerunOnboarding = { if (!appearanceBusy) onRerunOnboarding() },
             pluginPages = pluginPages,
             onOpenPluginPage = { page ->
                 if (!appearanceBusy) {
@@ -662,10 +651,22 @@ internal fun SettingsScreen(
             TopAppBar(
                 modifier = Modifier.padding(horizontal = Spacing.sm),
                 title = {
-                    Text(
-                        text = if (current == SettingsSection.PluginDetail) {
-                            selectedPlugin?.displayName(pluginLanguageTag) ?: stringResource(current.titleRes)
-                        } else if (current == SettingsSection.PluginStoreDetail) {
+                    if (current == SettingsSection.Plugins) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            Text(stringResource(current.titleRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            PluginRuntimeStatusAction(
+                                status = pluginRuntimeStatus,
+                                onRefresh = pluginsViewModel::refreshRuntimeStatus
+                            )
+                        }
+                    } else if (current == SettingsSection.PluginDetail) {
+                        Text(
+                            text = selectedPlugin?.displayName(pluginLanguageTag) ?: stringResource(current.titleRes),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else Text(
+                        text = if (current == SettingsSection.PluginStoreDetail) {
                             selectedStoreItem?.plugin?.name?.resolve(pluginLanguageTag)
                                 ?: stringResource(current.titleRes)
                         } else if (current == SettingsSection.PluginDevDetail) {
@@ -705,6 +706,22 @@ internal fun SettingsScreen(
                 },
                 actions = {
                     when (current) {
+                        SettingsSection.Plugins -> {
+                            IconButton(onClick = { showPluginSettingsSheet = true }) {
+                                Icon(FeatherIcons.Settings, stringResource(R.string.plugins_settings_title), Modifier.size(22.dp))
+                            }
+                            IconButton(
+                                onClick = { pluginZipLauncher.launch(PluginPackageMimeTypes) },
+                                enabled = pluginImportState == PluginImportState.Idle
+                            ) {
+                                Icon(FeatherIcons.Plus, stringResource(R.string.plugins_import))
+                            }
+                        }
+                        SettingsSection.PluginDetail -> if (selectedPlugin != null) {
+                            IconButton(onClick = { showPluginUninstallConfirm = true }) {
+                                Icon(FeatherIcons.Trash2, stringResource(R.string.plugins_uninstall), Modifier.size(22.dp))
+                            }
+                        }
                         SettingsSection.Container -> {
                             IconButton(onClick = { showContainerAnnouncement = true }) {
                                 Icon(FeatherIcons.Info, stringResource(R.string.container_announcement_title), Modifier.size(22.dp))
@@ -799,40 +816,23 @@ internal fun SettingsScreen(
                     )
                 }
                 SettingsSection.General -> GeneralSettingsSection(
-                    autoRemoveStaleModels = autoRemoveStaleModels,
-                    onToggleAutoRemoveStaleModels = { viewModel.setAutoRemoveStaleModels(it) },
                     startupSessionMode = startupSessionMode,
                     onSelectStartupSessionMode = { viewModel.setStartupSessionMode(it) },
-                    firstByteTimeoutSec = firstByteTimeoutSec,
-                    onSetFirstByteTimeoutSec = { viewModel.setFirstByteTimeoutSec(it) },
-                    streamIdleTimeoutSec = streamIdleTimeoutSec,
-                    onSetStreamIdleTimeoutSec = { viewModel.setStreamIdleTimeoutSec(it) },
-                    maxNetworkRetries = maxNetworkRetries,
-                    onSetMaxNetworkRetries = { viewModel.setMaxNetworkRetries(it) },
                     sftpChannelLimit = sftpChannelLimit,
                     onSetSftpChannelLimit = { viewModel.setSftpChannelLimit(it) },
                     subagentMaxRunning = subagentMaxRunning,
                     onSetSubagentMaxRunning = { viewModel.setSubagentMaxRunning(it) },
                     enterToSend = enterToSend,
                     onToggleEnterToSend = { viewModel.setEnterToSend(it) },
-                    autoExpandReasoning = autoExpandReasoning,
-                    onToggleAutoExpandReasoning = { viewModel.setAutoExpandReasoning(it) },
-                    compactionThresholdPercent = compactionThresholdPercent,
-                    onSetCompactionThresholdPercent = { viewModel.setCompactionThresholdPercent(it) },
-                    sendFileMaxSizeMb = sendFileMaxSizeMb,
-                    onSetSendFileMaxSizeMb = { viewModel.setSendFileMaxSizeMb(it) },
-                    goalMaxTurns = goalMaxTurns,
-                    onSetGoalMaxTurns = { viewModel.setGoalMaxTurns(it) },
-                    goalMaxTokens = goalMaxTokens,
-                    onSetGoalMaxTokens = { viewModel.setGoalMaxTokens(it) },
                     deleteExternalWorkspaceSessions = deleteExternalWorkspaceSessions,
                     onToggleDeleteExternalWorkspaceSessions = { viewModel.setDeleteExternalWorkspaceSessions(it) }
                 )
                 SettingsSection.AgentEngine -> AgentEngineSection(
+                    autoExpandReasoning = autoExpandReasoning,
+                    onToggleAutoExpandReasoning = viewModel::setAutoExpandReasoning,
                     onOpenAccount = { section = SettingsSection.CodexAccount },
                     onOpenProviders = { section = SettingsSection.CodexProvider },
-                    onOpenSessions = { section = SettingsSection.CodexSessions },
-                    onOpenPermissions = { section = SettingsSection.Permissions }
+                    onOpenSessions = { section = SettingsSection.CodexSessions }
                 )
                 SettingsSection.Mcp, SettingsSection.Skills, SettingsSection.Subagents -> CodexExtensionsSection(current)
                 SettingsSection.CodexPrompt -> CodexPromptSection()
@@ -1091,6 +1091,48 @@ internal fun SettingsScreen(
         } // AnimatedContent 结束
         } // 右栏结束
     } // Row 结束
+
+    PluginImportHost(viewModel = pluginsViewModel)
+
+    if (showPluginSettingsSheet && section == SettingsSection.Plugins) {
+        PluginSettingsSheet(
+            devMode = pluginDevMode,
+            devRootPath = pluginsViewModel.devRootPath,
+            indexSourceText = pluginIndexSourceText,
+            downloadMirror = pluginDownloadMirror,
+            onSetIndexSourceText = pluginsViewModel::setIndexSourceText,
+            onSetDownloadMirror = pluginsViewModel::setDownloadMirror,
+            onSetDevMode = pluginsViewModel::setDevMode,
+            onDismiss = {
+                showPluginSettingsSheet = false
+                pluginsViewModel.savePluginSettings()
+            }
+        )
+    }
+
+    if (showPluginUninstallConfirm && section == SettingsSection.PluginDetail && selectedPlugin != null) {
+        AlertDialog(
+            onDismissRequest = { showPluginUninstallConfirm = false },
+            title = { Text(stringResource(R.string.plugins_uninstall_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(R.string.plugins_uninstall_confirm_message, selectedPlugin.displayName(pluginLanguageTag)),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPluginUninstallConfirm = false
+                    pluginsViewModel.uninstall(selectedPlugin.id)
+                }) {
+                    Text(stringResource(R.string.plugins_uninstall), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPluginUninstallConfirm = false }) { Text(stringResource(R.string.common_cancel)) }
+            }
+        )
+    }
 
     if (showTerminalSettingsSheet) {
         TerminalSettingsSheet(

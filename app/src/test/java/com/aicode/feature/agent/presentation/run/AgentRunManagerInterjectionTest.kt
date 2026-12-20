@@ -1,12 +1,45 @@
 package com.aicode.feature.agent.presentation.run
 
+import com.aicode.feature.agent.presentation.QueueDelivery
+import com.aicode.feature.agent.presentation.QueuedRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 
 class AgentRunManagerInterjectionTest {
+    private fun queued(id: String, text: String = id) = QueuedRequest(
+        id, text, currentFile = null, selectedCode = null, projectRoot = "project"
+    )
+
+    @Test fun startupBuffersSeparateClicksInOrderAndIgnoresDoubleTaps() {
+        val inbox = Channel<QueuedRequest>(Channel.UNLIMITED)
+        val other = listOf(queued("other"))
+        val queues = MutableStateFlow(mapOf("chat" to listOf(queued("a"), queued("b")), "second" to other))
+        for (id in listOf("b", "b", "a", "other")) requestInterjection(queues, "chat", id, inbox)
+        assertEquals(listOf("b", "a"), listOf(inbox.tryReceive().getOrThrow().id, inbox.tryReceive().getOrThrow().id))
+        assertEquals(true, inbox.tryReceive().isFailure)
+        assertEquals(true, queues.value.getValue("chat").all { it.delivery == QueueDelivery.Inserting })
+        assertEquals(other, queues.value["second"])
+        inbox.close()
+    }
+
+    @Test fun commandsAndClosedTurnsMoveToFrontWithoutSteering() {
+        val inbox = Channel<QueuedRequest>(Channel.UNLIMITED)
+        val queues = MutableStateFlow(mapOf("chat" to listOf(queued("a"), queued("cmd", "/goal clear"))))
+        assertEquals(true, requestInterjection(queues, "chat", "cmd", inbox))
+        assertEquals("cmd", queues.value.getValue("chat").first().id)
+        assertEquals(true, inbox.tryReceive().isFailure)
+        inbox.close()
+        assertEquals(true, requestInterjection(queues, "chat", "a", inbox))
+        assertEquals("a", queues.value.getValue("chat").first().id)
+        assertEquals(true, queues.value.getValue("chat").all { it.delivery == QueueDelivery.NextTurn })
+        assertEquals(false, queued("file", "/root/workspace/readme.md").requiresNewTurn)
+    }
+
     @Test
     fun persistenceFailureAfterAckLeavesOnlyNextRequest() = runTest {
         val queue = mutableListOf("current", "next")

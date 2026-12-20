@@ -130,7 +130,7 @@ internal fun BackupScreen(
     var pendingAction by remember { mutableStateOf<PendingAction?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
     var pendingExportPassword by remember { mutableStateOf("") }
-    var pendingExportOptions by remember { mutableStateOf(BackupOptions()) }
+    var pendingExportOptions by remember { mutableStateOf(exportOptions) }
 
     var editingTarget by remember { mutableStateOf<BackupTarget?>(null) }
     var showTargetSheet by remember { mutableStateOf(false) }
@@ -333,11 +333,10 @@ internal fun BackupScreen(
         )
     }
 
-    // 上传口令（云端上传必须加密：备份默认含解密后的 API Key / SSH 凭据，明文放到远端风险不可控）
     uploadTarget?.let { target ->
         PasswordDialog(
             title = stringResource(R.string.backup_set_password),
-            subtitle = stringResource(R.string.backup_net_upload_password_hint),
+            subtitle = stringResource(R.string.backup_net_upload_password_required),
             confirmText = stringResource(R.string.backup_net_upload),
             password = uploadPassword,
             onPasswordChange = { uploadPassword = it },
@@ -490,16 +489,6 @@ private fun LocalBackupTab(
         SettingsGroupHeader(text = stringResource(R.string.backup_select_data))
         SettingsGroup {
             SettingsRow(
-                title = stringResource(R.string.common_ai_providers),
-                trailing = {
-                    AppSwitch(
-                        checked = exportOptions.providers,
-                        onCheckedChange = { onUpdateOptions(exportOptions.copy(providers = it)) }
-                    )
-                }
-            )
-            SettingsDivider()
-            SettingsRow(
                 title = stringResource(R.string.backup_data_remote),
                 trailing = {
                     AppSwitch(
@@ -515,16 +504,6 @@ private fun LocalBackupTab(
                     AppSwitch(
                         checked = exportOptions.chatHistory,
                         onCheckedChange = { onUpdateOptions(exportOptions.copy(chatHistory = it)) }
-                    )
-                }
-            )
-            SettingsDivider()
-            SettingsRow(
-                title = stringResource(R.string.backup_data_mcp),
-                trailing = {
-                    AppSwitch(
-                        checked = exportOptions.mcpServers,
-                        onCheckedChange = { onUpdateOptions(exportOptions.copy(mcpServers = it)) }
                     )
                 }
             )
@@ -888,7 +867,7 @@ private fun PasswordDialog(
                 AppTextField(
                     value = password,
                     onValueChange = onPasswordChange,
-                    label = stringResource(R.string.backup_password_label),
+                    label = stringResource(R.string.backup_password_input),
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
@@ -964,7 +943,6 @@ private fun buildImportSummary(context: android.content.Context, stats: RestoreS
     if (stats.chatSessions > 0) appendLine(context.getString(R.string.backup_stat_chat_sessions, stats.chatSessions))
     if (stats.agentMessages > 0) appendLine(context.getString(R.string.backup_stat_chat_messages, stats.agentMessages))
     if (stats.todoItems > 0) appendLine(context.getString(R.string.backup_stat_todo_items, stats.todoItems))
-    if (stats.mcpServers > 0) appendLine(context.getString(R.string.backup_stat_mcp_servers, stats.mcpServers))
     if (stats.globalPermissionRules > 0) appendLine(context.getString(R.string.backup_stat_permission_rules, stats.globalPermissionRules))
     if (stats.workspaceFiles > 0) appendLine(context.getString(R.string.backup_stat_workspace_files, stats.workspaceFiles))
     append(context.getString(R.string.backup_settings_covered))

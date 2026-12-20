@@ -81,6 +81,26 @@ internal fun nativeSubagentConfigArgs(maxSubagents: Int): List<String> {
     )
 }
 
+internal fun codexRuntimeArgs(
+    compactPercent: Int?, goalTokens: Int?, customProvider: String?, retries: Int?
+): List<String> = buildList {
+    if (compactPercent != null) {
+        add("-c")
+        add("model_post_turn_compact_threshold_percent=$compactPercent")
+    }
+    if (goalTokens != null) {
+        add("-c")
+        add("goals.max_goal_token_budget=$goalTokens")
+    }
+    if (customProvider != null && retries != null) {
+        val prefix = "model_providers.$customProvider"
+        add("-c")
+        add("$prefix.request_max_retries=$retries")
+        add("-c")
+        add("$prefix.stream_max_retries=$retries")
+    }
+}
+
 internal class CodexCursors {
     private val seen = mutableSetOf<String>()
     var next: String? = null
@@ -112,6 +132,8 @@ class CodexBackend(
 
     private companion object {
         const val TAG = "CodexBackend"
+        const val ROOT_MARKER = "root-enabled"
+        val threadScope = Regex("[0-9a-f]{64}(?::(?:$ROOT_MARKER:)?[0-9a-f]{64})?")
     }
 
     /** 检测结果。 */
@@ -134,7 +156,7 @@ class CodexBackend(
         val project: String?, val cwd: String?, val model: String?, val effort: String?,
         val approval: String, val sandbox: String, val revision: String?, val sessionId: String?,
         val pluginTools: List<JsonObject>, val providerOverride: Pair<Boolean, String?>,
-        val instructions: String?, val rootEnabled: Boolean, val subagentMaxRunning: Int?
+        val instructions: String?, val rootEnabled: Boolean, val runtimeArgs: List<String>
     )
 
     data class CompactTarget(val sessionId: String, val threadId: String) {
@@ -195,13 +217,16 @@ class CodexBackend(
         baseInstructions: String? = null,
         historyFallback: String? = null,
         rootEnabled: Boolean = false,
-        subagentMaxRunning: Int? = null
+        subagentMaxRunning: Int? = null,
+        compactPercent: Int? = null,
+        goalTokens: Int? = null,
+        networkRetries: Int? = null
     ): CodexSession {
         return clientMutex.withLock {
             val profile = runtimeProfile ?: engine.selectedProfile()
             val selection = if (providerOverride.first) providerOverride else false to null
             require(selection.second == null || providerStore != null) { "供应商不存在" }
-            val launch = providerStore?.launchConfig(selection)
+            val launch = providerStore?.launchConfig(selection, model)
             val args = if (selection.first && launch == null) {
                 listOf("-c", "model_provider=\"openai\"")
             } else launch?.args.orEmpty()
@@ -212,13 +237,15 @@ class CodexBackend(
             val nativeSubagentArgs = if (subagentMaxRunning != null) {
                 nativeSubagentConfigArgs(subagentMaxRunning)
             } else emptyList()
+            val customProvider = launch?.args?.single { it.startsWith("model_provider=") }
+                ?.substringAfter('=')?.removeSurrounding("\"")
+            val runtimeArgs = nativeSubagentArgs + codexRuntimeArgs(compactPercent, goalTokens, customProvider, networkRetries)
             val config = SessionConfig(projectPath, cwd, modelId, cliEffort,
                 approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection,
-                baseInstructions, rootEnabled, subagentMaxRunning)
-            val configuredArgs = args + nativeSubagentArgs
+                baseInstructions, rootEnabled, runtimeArgs)
+            val configuredArgs = args + runtimeArgs
             val owner = sessionId?.takeIf { it.isNotBlank() }
-            val provider = launch?.args?.single { it.startsWith("model_provider=") }
-                ?.substringAfter('=')?.removeSurrounding("\"") ?: "openai"
+            val provider = customProvider ?: "openai"
             val toolScope = config.pluginTools.map { it.toString() }.sorted().joinToString("\u0000")
             val environment = arrayOf(owner, profile.id, projectPath, cwd, provider, launch?.revision)
             val saved = owner?.let { readThread(it) }
@@ -316,7 +343,7 @@ class CodexBackend(
     ): ThreadBinding {
         val base = fingerprint(*environment)
         val previous = saved?.first
-        val rootScope = "$base:root-enabled:"
+        val rootScope = "$base:$ROOT_MARKER:"
         // 六字段记录也用于手工恢复和分叉，不能用当前工具清单推断原 rollout 的工具。
         if (saved != null && previous == base && !rootEnabled) return ThreadBinding(base, saved.second, null)
         if (mcp == null && saved != null) {
@@ -326,10 +353,11 @@ class CodexBackend(
             }
             error("MCP 工具清单暂不可用，请重试，原线程绑定已保留")
         }
+        val toolVersion = if (environment.getOrNull(2).isNullOrBlank()) "dynamic-tools-v5" else "dynamic-tools-v6"
         val toolFingerprint = if (rootEnabled) {
-            fingerprint(tools, mcp.orEmpty(), "dynamic-tools-v5", "android-root-v1")
+            fingerprint(tools, mcp.orEmpty(), toolVersion, "android-root-v1")
         } else {
-            fingerprint(tools, mcp.orEmpty(), "dynamic-tools-v5")
+            fingerprint(tools, mcp.orEmpty(), toolVersion)
         }
         val scope = if (rootEnabled) "$rootScope$toolFingerprint" else "$base:$toolFingerprint"
         if (saved != null && previous == base && rootEnabled) {
@@ -362,8 +390,8 @@ class CodexBackend(
             val file = File(threadDirectory, fingerprint(owner))
             if (Files.notExists(file.toPath())) return@withContext null
             val lines = file.readLines()
-            check(lines.size == 2 && lines[1].isNotBlank() &&
-                lines[0].matches(Regex("[0-9a-f]{64}(:[0-9a-f]{64})?"))) { "Codex 会话记录损坏" }
+            check(lines.size == 2 && lines[1].isNotBlank() && lines[1].none(Char::isWhitespace) &&
+                threadScope.matches(lines[0])) { "Codex 会话记录损坏" }
             lines[0] to lines[1]
         } ?: return@withContext null
         entry

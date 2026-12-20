@@ -1,4 +1,19 @@
 <resources>
     <string name="cx_home_search">Search settings</string>
-    <string name="cx_home_hint">Configure your environment and preferences</string>
+    <string name="cx_runtime">Runtime</string>
+    <string name="cx_compaction">Post-turn compaction</string>
+    <string name="cx_compaction_desc">Compact after a reply when context usage reaches this percentage</string>
+    <string name="cx_goal_budget">Goal token budget</string>
+    <string name="cx_goal_budget_desc">Default and maximum budget for new /goal objectives</string>
+    <string name="cx_retry_desc">Custom providers only. Limits request retries and stream reconnections separately.</string>
+    <string name="cx_retry_hint">Enter 0–100. Set to 0 to disable retries.</string>
+    <string name="cx_execution_limits">Concurrency and connections</string>
+    <string name="cx_session_tools">Sessions and configuration</string>
+    <string name="cx_configured_servers">Configured servers</string>
+    <string name="cx_skill_files">Custom skills</string>
+    <string name="cx_skill_template">Insert skill template</string>
+    <string name="cx_app_plugins">App plugins</string>
+    <string name="cx_config_features">Experiments</string>
+    <string name="cx_config_import">Import config</string>
+    <string name="cx_config_history">Import history</string>
 </resources>

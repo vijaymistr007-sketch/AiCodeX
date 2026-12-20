@@ -51,7 +51,9 @@ private fun CodexServerRequest.encode(response: CodexResponse): JsonObject = bui
 
 fun CodexServerRequest.declined(): JsonObject = encode(CodexResponse(CodexApprovalDecision.DECLINE))
 
-suspend fun CodexApprovalManager.reply(sessionId: String, req: CodexServerRequest, auto: Boolean): JsonObject {
+suspend fun CodexApprovalManager.reply(
+    sessionId: String, req: CodexServerRequest, auto: Boolean, sandboxFailed: Boolean = false
+): JsonObject {
     if (!req.id.isRequestId()) return req.declined()
     val params = req.params
     val title = when (req.method) {
@@ -69,8 +71,12 @@ suspend fun CodexApprovalManager.reply(sessionId: String, req: CodexServerReques
     val decisions = CodexApprovalDecision.entries.filterTo(mutableSetOf()) {
         offered == null || offered == JsonNull || (offered is JsonArray && JsonPrimitive(it.wire) in offered)
     }
+    val manualRetry = sandboxFailed && req.method in setOf(
+        CodexMethods.COMMAND_EXEC_APPROVAL, "execCommandApproval", CodexMethods.PERMISSIONS_APPROVAL
+    )
+    if (manualRetry) decisions.remove(CodexApprovalDecision.ACCEPT_FOR_SESSION)
     if (decisions.isEmpty()) return req.declined()
-    if (auto && questions.isEmpty()) {
+    if (auto && !manualRetry && questions.isEmpty()) {
         return if (CodexApprovalDecision.ACCEPT in decisions) req.encode(CodexResponse(CodexApprovalDecision.ACCEPT))
         else req.declined()
     }

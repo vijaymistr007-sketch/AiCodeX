@@ -88,7 +88,6 @@ fun CodexSessionsSection(viewModel: CodexSessionsViewModel = hiltViewModel()) {
     var editing by remember(archived) { mutableStateOf<CodexThread?>(null) }
     val inset = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)
     Column(Modifier.fillMaxSize()) {
-        SettingsGroupHeader(text = stringResource(R.string.settings_codex_sessions))
         Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             FilterChip(selected = !archived, onClick = { viewModel.selectArchive(false) }, enabled = !busy, label = { Text("当前会话") })
             FilterChip(selected = archived, onClick = { viewModel.selectArchive(true) }, enabled = !busy, label = { Text("已归档") })

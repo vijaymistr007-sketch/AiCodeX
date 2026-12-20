@@ -674,7 +674,7 @@
     <string name="codex_cmd_goal">会话目标 · 输入目标或 clear 清除</string>
     <string name="chat_quick_diff_title">看看最近的改动</string>
     <string name="chat_quick_diff_desc">提交和本地修改</string>
-    <string name="chat_quick_tip">生成中长按发送键，可以插话、排队或打断</string>
+    <string name="chat_quick_tip">生成中发送的消息会排队，点队列中的闪电可插入本轮</string>
     <string name="chat_quick_prompt_project">讲讲这个项目：结构、入口和运行方式</string>
     <string name="chat_quick_prompt_bug">帮我找个 bug 并修掉：先复现，修好后再验证</string>
     <string name="chat_quick_prompt_test">给这个项目补几个测试：挑最缺测试的地方</string>
@@ -1120,6 +1120,11 @@
     <string name="chat_queue_remove">移除排队消息</string>
     <string name="chat_queue_edit">编辑排队消息</string>
     <string name="chat_queue_interject">立即插入给 AI</string>
+    <string name="chat_queue_inserting">正在插入</string>
+    <string name="chat_queue_next_turn">下一轮发送</string>
+    <string name="chat_queue_prioritize">移到队首</string>
+    <string name="chat_queue_uncertain">送达未确认，核对后可重发</string>
+    <string name="chat_queue_resend">重新发送</string>
     <string name="chat_queue_drag">拖拽排序</string>
     <string name="chat_upload_file">上传文件</string>
     <string name="chat_upload_image">上传图片</string>

@@ -2,6 +2,7 @@ package com.aicode.feature.agent.domain.codex
 
 import com.aicode.feature.agent.domain.model.AgentImage
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -61,6 +62,29 @@ class CodexImageInputTest {
             val params = turn(true) { startTurn(text, images = emptyList(), fast = false, hasAttachments = true) }
             assertEquals(text, Json.parseToJsonElement("""[{"type":"text","text":"$text"}]"""), params["input"])
         }
+    }
+
+    @Test fun steerTargetsOriginalTurnAndSendsMessageIdWithImages() = runBlocking {
+        val params = slot<JsonObject>()
+        val client = mockk<CodexAppServerClient> {
+            coEvery { initialize() } returns Unit
+            coEvery { request(CodexMethods.THREAD_RESUME, any()) } returns
+                Json.parseToJsonElement("""{"thread":{"id":"main"}}""").jsonObject
+            coEvery { request(CodexMethods.TURN_START, any()) } returns
+                Json.parseToJsonElement("""{"turn":{"id":"first"}}""").jsonObject
+            coEvery { request(CodexMethods.TURN_STEER, capture(params), false) } returns
+                Json.parseToJsonElement("""{"turnId":"first"}""").jsonObject
+        }
+        val session = CodexSession(client, null, resumeId = "main", imageInput = true)
+        session.startTurn("begin")
+        session.steer("also check", "first", "local-1", listOf(png))
+        assertEquals(Json.parseToJsonElement("""{
+            "threadId":"main","expectedTurnId":"first","clientUserMessageId":"local-1",
+            "input":[{"type":"text","text":"also check"},{"type":"image","url":"data:image/png;base64,AQI="}]
+        }"""), params.captured)
+        session.retireTurn("first")
+        assertEquals(true, runCatching { session.steer("late", "first") }.isFailure)
+        coVerify(exactly = 1) { client.request(CodexMethods.TURN_STEER, any(), false) }
     }
 
     @Test fun modelModalitiesDistinguishImageSupportFromUnknown() = runBlocking {

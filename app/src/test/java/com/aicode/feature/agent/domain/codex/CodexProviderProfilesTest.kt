@@ -45,6 +45,8 @@ class CodexProviderProfilesTest {
         store().save(null, "Test", url, "a", "fixture", profiles = profiles)
         assertWindow(32000)
         val restored = store()
+        assertTrue("model_context_window=64000" in restored.launchConfig(modelOverride = "b")!!.args)
+        assertTrue(restored.launchConfig(modelOverride = "c")!!.args.none { it.startsWith("model_context_window=") })
         val id = restored.providers.value.single().id
         restored.save(id, "Test", url, "b", "")
         assertWindow(64000)
@@ -52,6 +54,14 @@ class CodexProviderProfilesTest {
         assertWindow(null)
         restored.save(id, "Test", url, "d", "")
         assertWindow(null)
+    }
+
+    @Test fun runtimePreferencesUseNativeKeysAndDoNotOverrideBuiltinProviders() {
+        val options = listOf("-c", "model_post_turn_compact_threshold_percent=76", "-c", "goals.max_goal_token_budget=12000")
+        assertEquals(options, codexRuntimeArgs(76, 12000, null, 3))
+        assertEquals(options + listOf("-c", "model_providers.custom_a.request_max_retries=0",
+            "-c", "model_providers.custom_a.stream_max_retries=0"), codexRuntimeArgs(76, 12000, "custom_a", 0))
+        assertTrue(codexRuntimeArgs(null, null, null, null).isEmpty())
     }
 
     @Test fun modelIdsPersistSeparatelyFromModelProfiles() = runBlocking {

@@ -1,4 +1,19 @@
 <resources>
     <string name="cx_home_search">搜索设置</string>
-    <string name="cx_home_hint">配置你的开发环境与偏好</string>
+    <string name="cx_runtime">运行策略</string>
+    <string name="cx_compaction">回合结束自动压缩</string>
+    <string name="cx_compaction_desc">回复结束时，上下文占用达到此比例就压缩</string>
+    <string name="cx_goal_budget">目标 Token 预算</string>
+    <string name="cx_goal_budget_desc">新建 /goal 目标的默认预算和上限</string>
+    <string name="cx_retry_desc">仅限自定义供应商，分别限制请求重试和断流重连次数</string>
+    <string name="cx_retry_hint">范围 0–100，填 0 表示不重试</string>
+    <string name="cx_execution_limits">并发与连接</string>
+    <string name="cx_session_tools">会话与配置</string>
+    <string name="cx_configured_servers">已配置的服务器</string>
+    <string name="cx_skill_files">自定义技能</string>
+    <string name="cx_skill_template">填入技能模板</string>
+    <string name="cx_app_plugins">应用插件</string>
+    <string name="cx_config_features">实验功能</string>
+    <string name="cx_config_import">导入配置</string>
+    <string name="cx_config_history">导入记录</string>
 </resources>

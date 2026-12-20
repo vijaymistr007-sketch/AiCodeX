@@ -23,28 +23,44 @@ internal fun SettingsMenuResults(
     terminal: () -> Unit,
     background: () -> Unit,
     languageSheet: () -> Unit,
-    manual: () -> Unit,
-    onboarding: () -> Unit
+    manual: () -> Unit
 ) {
     val rows = mutableListOf<Pair<String, () -> Unit>>()
     fun add(title: String, keywords: String = "", action: () -> Unit) {
         if (title.contains(query, true) || keywords.contains(query, true)) rows.add(title to action)
     }
-    val engineTerms = listOf(stringResource(R.string.cx_models), stringResource(R.string.cx_connection),
-        stringResource(R.string.cx_behavior)).joinToString()
     for (section in SettingsSection.entries) {
-        when (section) {
+        val keywords = when (section) {
             SettingsSection.Menu, SettingsSection.PluginDetail, SettingsSection.PluginStoreDetail,
             SettingsSection.PluginDevDetail, SettingsSection.PluginPage, SettingsSection.SessionDetail,
             SettingsSection.Document -> continue
-            else -> add(stringResource(section.titleRes), if (section == SettingsSection.AgentEngine) engineTerms else "") { open(section) }
+            SettingsSection.AgentEngine -> listOf(R.string.cx_models, R.string.settings_codex_effort,
+                R.string.cx_show_summary, R.string.settings_auto_expand_reasoning, R.string.cx_runtime,
+                R.string.cx_compaction, R.string.cx_goal_budget, R.string.settings_max_network_retries,
+                R.string.cx_config_features, R.string.cx_config_import, R.string.cx_config_history)
+            SettingsSection.General -> listOf(R.string.settings_startup_session, R.string.settings_enter_to_send,
+                R.string.settings_delete_external_workspace_sessions, R.string.settings_subagent_max_running,
+                R.string.settings_sftp_channel_limit)
+            SettingsSection.CodexProvider -> listOf(R.string.cxprovider_idle, R.string.cxmodel_context_window)
+            SettingsSection.CodexAccount -> listOf(R.string.codex_builtin_title, R.string.codex_login_quota_title)
+            SettingsSection.Permissions -> listOf(R.string.settings_agent_engine_auto_approve, R.string.root_access_title)
+            SettingsSection.AppPermissions -> listOf(R.string.settings_shizuku, R.string.settings_permission_storage,
+                R.string.settings_permission_apk_install, R.string.settings_permission_overlay, R.string.settings_permission_battery)
+            SettingsSection.Skills -> listOf(R.string.cx_native_skills, R.string.cx_native_plugins, R.string.cx_skill_files)
+            SettingsSection.Plugins -> listOf(R.string.plugins_settings_title, R.string.plugins_import)
+            else -> emptyList()
         }
+        val terms = keywords.map { stringResource(it) }.joinToString() + when (section) {
+            SettingsSection.Skills -> " Hooks"
+            SettingsSection.AgentEngine -> " /goal"
+            else -> ""
+        }
+        add(stringResource(section.titleRes), terms) { open(section) }
     }
     add(stringResource(R.string.terminal_settings_title), action = terminal)
     add(stringResource(R.string.settings_background_image), action = background)
     add(stringResource(R.string.settings_language), action = languageSheet)
     add(stringResource(R.string.settings_user_guide), action = manual)
-    add(stringResource(R.string.settings_rerun_onboarding), action = onboarding)
     val slots = setOf(PluginUiSlots.SETTINGS_GENERAL, PluginUiSlots.SETTINGS_AI,
         PluginUiSlots.SETTINGS_ENVIRONMENT, PluginUiSlots.SETTINGS_PERMISSIONS,
         PluginUiSlots.SETTINGS_DATA, PluginUiSlots.SETTINGS_HELP)

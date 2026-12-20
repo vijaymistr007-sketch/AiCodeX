@@ -318,20 +318,8 @@ class SettingsViewModel @Inject constructor(
     private val _approvalNotificationEnabled = MutableStateFlow(false)
     val approvalNotificationEnabled: StateFlow<Boolean> = _approvalNotificationEnabled.asStateFlow()
 
-    private val _autoRemoveStaleModels = MutableStateFlow(true)
-    val autoRemoveStaleModels: StateFlow<Boolean> = _autoRemoveStaleModels.asStateFlow()
-
     private val _startupSessionMode = MutableStateFlow(StartupSessionMode.NEW_SESSION)
     val startupSessionMode: StateFlow<StartupSessionMode> = _startupSessionMode.asStateFlow()
-
-    private val _firstByteTimeoutSec = MutableStateFlow(300)
-    val firstByteTimeoutSec: StateFlow<Int> = _firstByteTimeoutSec.asStateFlow()
-
-    private val _streamIdleTimeoutSec = MutableStateFlow(300)
-    val streamIdleTimeoutSec: StateFlow<Int> = _streamIdleTimeoutSec.asStateFlow()
-
-    private val _maxNetworkRetries = MutableStateFlow(6)
-    val maxNetworkRetries: StateFlow<Int> = _maxNetworkRetries.asStateFlow()
 
     private val _sftpChannelLimit = MutableStateFlow(DEFAULT_SFTP_CHANNEL_LIMIT)
     val sftpChannelLimit: StateFlow<Int> = _sftpChannelLimit.asStateFlow()
@@ -344,18 +332,6 @@ class SettingsViewModel @Inject constructor(
 
     private val _autoExpandReasoning = MutableStateFlow(false)
     val autoExpandReasoning: StateFlow<Boolean> = _autoExpandReasoning.asStateFlow()
-
-    private val _compactionThresholdPercent = MutableStateFlow(85)
-    val compactionThresholdPercent: StateFlow<Int> = _compactionThresholdPercent.asStateFlow()
-
-    private val _sendFileMaxSizeMb = MutableStateFlow(100)
-    val sendFileMaxSizeMb: StateFlow<Int> = _sendFileMaxSizeMb.asStateFlow()
-
-    private val _goalMaxTurns = MutableStateFlow(50)
-    val goalMaxTurns: StateFlow<Int> = _goalMaxTurns.asStateFlow()
-
-    private val _goalMaxTokens = MutableStateFlow(500_000)
-    val goalMaxTokens: StateFlow<Int> = _goalMaxTokens.asStateFlow()
 
     private val _deleteExternalWorkspaceSessions = MutableStateFlow(false)
     val deleteExternalWorkspaceSessions: StateFlow<Boolean> = _deleteExternalWorkspaceSessions.asStateFlow()
@@ -604,32 +580,8 @@ class SettingsViewModel @Inject constructor(
             }
 
             launch {
-                generalSettingsRepository.autoRemoveStaleModelsFlow.collectLatest {
-                    _autoRemoveStaleModels.value = it
-                }
-            }
-
-            launch {
                 generalSettingsRepository.startupSessionModeFlow.collectLatest {
                     _startupSessionMode.value = it
-                }
-            }
-
-            launch {
-                generalSettingsRepository.firstByteTimeoutSecFlow.collectLatest {
-                    _firstByteTimeoutSec.value = it
-                }
-            }
-
-            launch {
-                generalSettingsRepository.streamIdleTimeoutSecFlow.collectLatest {
-                    _streamIdleTimeoutSec.value = it
-                }
-            }
-
-            launch {
-                generalSettingsRepository.maxNetworkRetriesFlow.collectLatest {
-                    _maxNetworkRetries.value = it
                 }
             }
 
@@ -654,30 +606,6 @@ class SettingsViewModel @Inject constructor(
             launch {
                 generalSettingsRepository.autoExpandReasoningFlow.collectLatest {
                     _autoExpandReasoning.value = it
-                }
-            }
-
-            launch {
-                generalSettingsRepository.compactionThresholdPercentFlow.collectLatest {
-                    _compactionThresholdPercent.value = it
-                }
-            }
-
-            launch {
-                generalSettingsRepository.sendFileMaxSizeMbFlow.collectLatest {
-                    _sendFileMaxSizeMb.value = it
-                }
-            }
-
-            launch {
-                generalSettingsRepository.goalMaxTurnsFlow.collectLatest {
-                    _goalMaxTurns.value = it
-                }
-            }
-
-            launch {
-                generalSettingsRepository.goalMaxTokensFlow.collectLatest {
-                    _goalMaxTokens.value = it
                 }
             }
 
@@ -1006,38 +934,10 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** 拉取模型成功后是否自动移除远端已不存在的本地模型。 */
-    fun setAutoRemoveStaleModels(enabled: Boolean) {
-        viewModelScope.launch {
-            generalSettingsRepository.setAutoRemoveStaleModels(enabled)
-        }
-    }
-
     /** 启动（含切换工作区）时进入新会话还是最近会话。 */
     fun setStartupSessionMode(mode: StartupSessionMode) {
         viewModelScope.launch {
             generalSettingsRepository.setStartupSessionMode(mode)
-        }
-    }
-
-    /** 流式请求首字超时（秒）；0 表示不限制。 */
-    fun setFirstByteTimeoutSec(sec: Int) {
-        viewModelScope.launch {
-            generalSettingsRepository.setFirstByteTimeoutSec(sec)
-        }
-    }
-
-    /** 流式响应相邻数据块间隔超时（秒）；0 表示不限制。 */
-    fun setStreamIdleTimeoutSec(sec: Int) {
-        viewModelScope.launch {
-            generalSettingsRepository.setStreamIdleTimeoutSec(sec)
-        }
-    }
-
-    /** 网络请求最大重试次数；0 表示不重试。 */
-    fun setMaxNetworkRetries(count: Int) {
-        viewModelScope.launch {
-            generalSettingsRepository.setMaxNetworkRetries(count)
         }
     }
 
@@ -1066,34 +966,6 @@ class SettingsViewModel @Inject constructor(
     fun setAutoExpandReasoning(enabled: Boolean) {
         viewModelScope.launch {
             generalSettingsRepository.setAutoExpandReasoning(enabled)
-        }
-    }
-
-    /** 自动压缩触发阈值（上下文窗口百分比，1..100）。 */
-    fun setCompactionThresholdPercent(percent: Int) {
-        viewModelScope.launch {
-            generalSettingsRepository.setCompactionThresholdPercent(percent)
-        }
-    }
-
-    /** sendFile 单个文件大小上限（MB，不小于 1）。 */
-    fun setSendFileMaxSizeMb(mb: Int) {
-        viewModelScope.launch {
-            generalSettingsRepository.setSendFileMaxSizeMb(mb)
-        }
-    }
-
-    /** goal 自主循环最大续跑轮数（不小于 1）。 */
-    fun setGoalMaxTurns(turns: Int) {
-        viewModelScope.launch {
-            generalSettingsRepository.setGoalMaxTurns(turns)
-        }
-    }
-
-    /** goal 自主循环 token 预算（不小于 1000）。 */
-    fun setGoalMaxTokens(tokens: Int) {
-        viewModelScope.launch {
-            generalSettingsRepository.setGoalMaxTokens(tokens)
         }
     }
 

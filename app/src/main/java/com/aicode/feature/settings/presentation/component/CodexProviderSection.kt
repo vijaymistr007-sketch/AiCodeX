@@ -115,9 +115,8 @@ fun CodexProviderSection(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = Spacing.xl)
+            .padding(horizontal = Spacing.lg).padding(bottom = Spacing.xl)
     ) {
-        SettingsGroupHeader(text = stringResource(R.string.codex_provider_title))
         SettingsGroup {
             SettingsRow(
                 icon = FeatherIcons.Terminal,
@@ -134,7 +133,7 @@ fun CodexProviderSection(
                     }
                 }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.Plus,
                 title = stringResource(R.string.codex_provider_add_custom),
