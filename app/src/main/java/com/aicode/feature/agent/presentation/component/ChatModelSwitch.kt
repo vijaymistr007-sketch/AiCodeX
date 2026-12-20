@@ -121,7 +121,7 @@ internal fun ChatModelSwitch(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+        Box(contentAlignment = Alignment.CenterStart) {
             if (strength.isNotBlank()) Text(
                 if (fast) "Fast · $strength" else "✦ $strength",
                 Modifier.semantics { contentDescription = "$title $strength" }

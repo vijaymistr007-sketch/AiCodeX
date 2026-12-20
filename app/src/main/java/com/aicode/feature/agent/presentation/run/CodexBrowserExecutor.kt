@@ -136,6 +136,7 @@ internal fun browserLinks(result: String): String = Json.parseToJsonElement(resu
     }.take(30).joinToString("\n")
 
 private class BrowserPageCheckException : IllegalStateException()
+private class BrowserInteractionException(val userMessage: String) : IllegalStateException()
 
 private data class BrowserOutput(val text: String, val image: AgentImage? = null)
 
@@ -274,13 +275,14 @@ class CodexBrowserExecutor @Inject constructor(
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             if (replied) throw e
-            status = context.getString(when {
-                e is StaleBrowserWorkspaceException || !workspace.isCurrent(token) -> R.string.codex_web_workspace
-                e is TimeoutCancellationException -> R.string.codex_web_timeout
-                e is BrowserHostUnavailableException -> R.string.codex_web_host
-                e is BrowserPageCheckException -> R.string.codex_web_page
-                else -> failure
-            })
+            status = when {
+                e is StaleBrowserWorkspaceException || !workspace.isCurrent(token) -> context.getString(R.string.codex_web_workspace)
+                e is TimeoutCancellationException -> context.getString(R.string.codex_web_timeout)
+                e is BrowserHostUnavailableException -> context.getString(R.string.codex_web_host)
+                e is BrowserPageCheckException -> context.getString(R.string.codex_web_page)
+                e is BrowserInteractionException -> e.userMessage
+                else -> context.getString(failure)
+            }
         }
         if (!replied) codex.respondBrowser(event.requestId, false, status, null)
         record(status, error = !replied)
@@ -366,7 +368,8 @@ class CodexBrowserExecutor @Inject constructor(
                 // Resolve and check the element in the same DOM task as the mutation.
                 val selector = JsonPrimitive(requireNotNull(request.selector))
                 val value = JsonPrimitive(request.value)
-                check(browser.evaluateJavaScript("if (location.href !== ${JsonPrimitive(url)}) return false; return ($INTERACT)($selector, $value, ${request.action == "select"});", tab) == "true")
+                val interacted = browser.evaluateJavaScript("if (location.href !== ${JsonPrimitive(url)}) return false; return ($INTERACT)($selector, $value, ${request.action == "select"});", tab)
+                if (interacted != "true") throw BrowserInteractionException(context.getString(R.string.codex_web_interaction_failed))
                 done
             }
             "scroll" -> {

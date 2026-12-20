@@ -185,11 +185,11 @@ class CodexSessionProviderTest {
         assertEquals(global.revision, store.launchConfig()!!.revision)
     }
 
-    @Test fun deepSeekDisablesEachNamespaceInThreadConfig() {
+    @Test fun deepSeekEnablesNativeSubagentsAndDisablesOtherNamespaces() {
         assertEquals(Json.parseToJsonElement("""{
             "web_search":"disabled",
-            "agents":{"enabled":false},
-            "features":{"apps":false,"plugins":false,"tool_search":false,"multi_agent_v2":false}
+            "agents":{"enabled":true},
+            "features":{"apps":false,"plugins":false,"tool_search":false,"multi_agent_v2":true}
         }"""), deepSeekConfig())
     }
 

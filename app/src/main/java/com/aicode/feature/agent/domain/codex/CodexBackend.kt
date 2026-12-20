@@ -203,7 +203,7 @@ class CodexBackend(
             val options = launch?.profiles?.get(modelId.orEmpty()).cliEfforts()
             val cliEffort = effort?.takeIf { it.isNotEmpty() && it in options }
             val deepSeek = modelId?.contains("deepseek", ignoreCase = true) == true
-            val nativeSubagentArgs = if (subagentMaxRunning != null && !deepSeek) {
+            val nativeSubagentArgs = if (subagentMaxRunning != null) {
                 nativeSubagentConfigArgs(subagentMaxRunning)
             } else emptyList()
             val config = SessionConfig(projectPath, cwd, modelId, cliEffort,

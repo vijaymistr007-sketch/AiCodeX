@@ -11,6 +11,7 @@
     <string name="codex_web_sent">%1$s · 结果已发送给 Codex</string>
     <string name="codex_web_denied">用户拒绝，未发送网页数据。</string>
     <string name="codex_web_failed">浏览器未能完成操作。请用 listTabs 和 status 检查当前标签页。</string>
+    <string name="codex_web_interaction_failed">未执行页面交互：目标可能不存在、不可见、已禁用、属于敏感字段或不是受支持的文本控件。请用 getBackbone 检查目标；不要尝试操作凭据字段。</string>
     <string name="codex_web_workspace">浏览器未绑定当前工作区或工作区已切换。请在当前工作区重新发起请求。</string>
     <string name="codex_web_arguments">浏览器参数或地址未通过校验。请省略未使用的字段，本地 HTML 请用 ~/workspace/index.html 形式的路径。</string>
     <string name="codex_web_changed">回合、标签页或接管状态已变化。请重新确认当前回合与标签页。</string>

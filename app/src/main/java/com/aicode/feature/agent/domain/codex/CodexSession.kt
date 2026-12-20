@@ -46,12 +46,12 @@ internal fun codexImageInput(image: AgentImage): JsonObject {
 
 internal fun deepSeekConfig() = buildJsonObject {
     put("web_search", "disabled")
-    put("agents", buildJsonObject { put("enabled", false) })
+    put("agents", buildJsonObject { put("enabled", true) })
     put("features", buildJsonObject {
         put("apps", false)
         put("plugins", false)
         put("tool_search", false)
-        put("multi_agent_v2", false)
+        put("multi_agent_v2", true)
     })
 }
 

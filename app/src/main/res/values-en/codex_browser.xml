@@ -11,6 +11,7 @@
     <string name="codex_web_sent">%1$s · Result sent to Codex</string>
     <string name="codex_web_denied">Declined. No page data sent.</string>
     <string name="codex_web_failed">Browser action failed. Check the active tab with listTabs and status.</string>
+    <string name="codex_web_interaction_failed">Page interaction was not performed: the target may be missing, hidden, disabled, sensitive, or not a supported text control. Inspect it with getBackbone; do not interact with credential fields.</string>
     <string name="codex_web_workspace">Browser workspace missing or changed. Start a new request in the current workspace.</string>
     <string name="codex_web_arguments">Invalid or restricted browser arguments or address. Omit unused fields. Use paths like ~/workspace/index.html for local HTML.</string>
     <string name="codex_web_changed">Turn, tab or handoff state changed. Check the current turn and tab.</string>

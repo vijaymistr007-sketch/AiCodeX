@@ -32,10 +32,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,7 +88,6 @@ import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.ThemeIcon
 import com.aicode.core.theme.ThemeIconRole
 import com.aicode.core.theme.semanticColors
-import com.aicode.core.ui.AppSwitch
 import com.aicode.core.ui.rememberImeBottomInset
 import com.aicode.feature.onboarding.domain.OnboardingStep
 import com.aicode.feature.onboarding.presentation.onboardingTarget
@@ -421,8 +422,9 @@ private fun ComposerToolsPanel(
     tokenEstimated: Boolean,
     onShowTokenUsage: () -> Unit
 ) {
+    var autoApproveExpanded by remember { mutableStateOf(false) }
     Surface(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth(0.66f).heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(Radius.xl),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -464,31 +466,63 @@ private fun ComposerToolsPanel(
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.xs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    FeatherIcons.Shield,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Column(Modifier.weight(1f).padding(horizontal = Spacing.sm)) {
-                    Text(stringResource(R.string.settings_agent_engine_auto_approve),
-                        style = MaterialTheme.typography.bodyMedium)
+            Box {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(Radius.md))
+                        .clickable { autoApproveExpanded = true }
+                        .semantics { contentDescription = autoApproveDescription }
+                        .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        FeatherIcons.Shield,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                     Text(
-                        stringResource(R.string.chat_composer_auto_approve_hint,
-                            if (autoApprove) stringResource(R.string.common_enabled) else stringResource(R.string.common_disabled)),
+                        stringResource(R.string.settings_agent_engine_auto_approve),
+                        Modifier.weight(1f).padding(horizontal = Spacing.sm),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        stringResource(if (autoApprove) R.string.common_enabled else R.string.common_disabled),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Icon(
+                        FeatherIcons.ChevronDown,
+                        contentDescription = null,
+                        modifier = Modifier.padding(start = Spacing.xs).size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                AppSwitch(
-                    checked = autoApprove,
-                    onCheckedChange = onAutoApproveChange,
-                    modifier = Modifier.semantics { contentDescription = autoApproveDescription }
-                )
+                DropdownMenu(
+                    expanded = autoApproveExpanded,
+                    onDismissRequest = { autoApproveExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.common_enabled)) },
+                        trailingIcon = if (autoApprove) ({
+                            Icon(FeatherIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }) else null,
+                        onClick = {
+                            autoApproveExpanded = false
+                            onAutoApproveChange(true)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.common_disabled)) },
+                        trailingIcon = if (!autoApprove) ({
+                            Icon(FeatherIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }) else null,
+                        onClick = {
+                            autoApproveExpanded = false
+                            onAutoApproveChange(false)
+                        }
+                    )
+                }
             }
             Text(stringResource(R.string.chat_composer_model_title),
                 Modifier.padding(start = Spacing.xs), style = MaterialTheme.typography.labelMedium,
