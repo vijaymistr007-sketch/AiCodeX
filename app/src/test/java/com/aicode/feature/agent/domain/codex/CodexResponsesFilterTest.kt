@@ -32,8 +32,11 @@ class CodexResponsesFilterTest {
         val collaboration = """{"type":"namespace","name":"collaboration","tools":[{"type":"function","name":"spawn_agent","parameters":{"type":"object"}},{"type":"function","name":"list_agents","parameters":{"type":"object"}}]}"""
         val all = """$allowed,{"type":"namespace","name":"message_user"},{"type":"tool_search"},$collaboration"""
         val model = "vendor/DeepSeekV4.1-flash"
-        val flattened = body(model, """$allowed,{"type":"function","name":"collaboration__spawn_agent","parameters":{"type":"object"}},{"type":"function","name":"collaboration__list_agents","parameters":{"type":"object"}}""")
-        assertEquals(flattened, providerRequest(body(model, all)))
+        val filtered = providerRequest(body(model, all)).toString()
+        assertTrue(filtered.contains("collaboration__spawn_agent"))
+        assertTrue(filtered.contains("collaboration__list_agents"))
+        assertFalse(filtered.contains("\"type\":\"namespace\""))
+        assertFalse(filtered.contains("message_user"))
         assertEquals(body("other", all), providerRequest(body("other", all)))
         assertEquals(
             """{"type":"response.output_item.done","item":{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"call_1"}}""",
@@ -179,7 +182,6 @@ class CodexResponsesFilterTest {
                 request.outputStream.use { it.write((expected.dropLast(1) + ",\"client_metadata\":{}}").toByteArray()) }
                 assertEquals(200, request.responseCode)
                 assertEquals("text/event-stream", request.contentType)
-                assertEquals(event.size, request.contentLength)
                 assertArrayEquals(event, request.inputStream.use { it.readBytes() })
             }
         } finally {

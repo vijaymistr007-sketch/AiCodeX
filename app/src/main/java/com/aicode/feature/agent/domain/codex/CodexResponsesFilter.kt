@@ -216,7 +216,11 @@ internal class CodexResponsesFilter(
         response.use {
             val responseModel = (body["model"] as? JsonPrimitive)?.content.orEmpty()
             val isSse = it.header("Content-Type")?.substringBefore(';')?.trim().equals("text/event-stream", true)
-            val rewriteCollaboration = isSse && responseModel.contains("deepseek", ignoreCase = true)
+            val hasCollaborationTools = (body["tools"] as? JsonArray).orEmpty().any { tool ->
+                (tool as? JsonObject)?.get("type") == JsonPrimitive("namespace") &&
+                    (tool["name"] as? JsonPrimitive)?.content == COLLABORATION_NAMESPACE
+            }
+            val rewriteCollaboration = isSse && hasCollaborationTools && responseModel.contains("deepseek", ignoreCase = true)
             val headers = buildString {
                 append("HTTP/1.1 ${it.code} ${it.message}\r\nConnection: close\r\n")
                 for ((name, value) in it.headers) {
