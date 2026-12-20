@@ -3,7 +3,6 @@ package com.aicode.feature.agent.presentation.component
 import android.content.ClipData
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -42,11 +42,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.aicode.R
-import com.aicode.core.theme.AppThemePreset
-import com.aicode.core.theme.LocalAppSemanticColors
-import androidx.compose.runtime.CompositionLocalProvider
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
+import com.aicode.core.theme.semanticColors
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.Check
 import compose.icons.feathericons.Copy
@@ -56,18 +54,8 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * 消息区（DSH 扁平文档流风格）的共用尺寸与色板。
- *
- * 设计基线：整块对话区不再用「每段文字各套一个描边卡片」的堆叠，而是**一页文档**——
- * 助手正文直接铺在页面底色上，用户消息是一枚浅色药丸，工具调用是带 1px 细线的扁平行，
- * 只有代码/差异这类「内容块」才升起来变成带描边的白底卡。
- *
- * 颜色全部取自当前主题的语义槽位（不写死 hex），因此四套预设 + 深色模式 + 莫奈取色
- * 都能自动适配；深色下的色阶关系由 `copy(alpha)` 叠在主题表面上得到，与浅色同构。
- */
 internal object ChatStyle {
-    /** 细线/描边宽度：扁平风格里唯一的分隔手段。 */
+    val cardElevation = 1.dp
     val hairline = 1.dp
 
     /** 用户药丸圆角。 */
@@ -92,22 +80,30 @@ internal object ChatStyle {
 @Composable
 internal fun chatUserBubbleColor(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
 
-/** 用户消息文字：压在浅药丸上的深色文字，不再用白字反白。 */
 @Composable
 internal fun chatUserBubbleTextColor(): Color = MaterialTheme.colorScheme.onSurface
 
-/** 1px 细线：扁平风格里唯一的分组手段。 */
 @Composable
-internal fun chatHairlineColor(): Color = MaterialTheme.colorScheme.outlineVariant
+internal fun chatHairlineColor(): Color = MaterialTheme.semanticColors.subtleBorder
 
-/** 弱面板底色（工具结果、代码区底）：浅色下接近 `#F9FAFB`。 */
 @Composable
-internal fun chatMutedSurfaceColor(): Color =
-    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+internal fun chatMutedSurfaceColor(): Color = MaterialTheme.semanticColors.mutedSurface
 
-/** 内容卡底色（差异/代码卡）：浅色下是白底 + 细线，深色下降一档成为「纸面」。 */
 @Composable
-internal fun chatCardSurfaceColor(): Color = MaterialTheme.colorScheme.surface
+internal fun Modifier.chatCard(corner: Dp = Radius.lg, first: Boolean = true, last: Boolean = true): Modifier {
+    val top = if (first) corner else 0.dp
+    val bottom = if (last) corner else 0.dp
+    val shape = RoundedCornerShape(top, top, bottom, bottom)
+    // 同组懒列表项逐块投影会在接缝处形成暗线。
+    val surface = if (first && last) shadow(ChatStyle.cardElevation, shape) else clip(shape)
+    return surface.background(MaterialTheme.semanticColors.cardSurface)
+}
+
+@Composable
+internal fun Modifier.assistantBubble(first: Boolean = true, last: Boolean = true): Modifier =
+    chatCard(ChatStyle.bubbleCorner, first, last)
+        .padding(horizontal = Spacing.md)
+        .padding(top = if (first) Spacing.md else 0.dp, bottom = if (last) Spacing.md else 0.dp)
 
 /** 横向 1px 细线，占满可用宽度。 */
 @Composable
@@ -161,12 +157,6 @@ internal fun ThinkingGlyph(
     )
 }
 
-/**
- * 内容卡：白底 + 1px 细线 + 可选头部（标题 + 复制）与页脚统计。
- *
- * 参考图里「写入 .dsh-write-test.txt」下面那块就是它：头部一行放文件路径与「复制」，
- * 正文是等宽代码/差异，页脚给 `+3 −0 · 1 个文件` 这类汇总。
- */
 @Composable
 internal fun ChatCodeCard(
     title: String?,
@@ -175,31 +165,18 @@ internal fun ChatCodeCard(
     footer: String? = null,
     content: @Composable () -> Unit
 ) {
-    val palette = AppThemePreset.CODEX.dark
-    CompositionLocalProvider(LocalAppSemanticColors provides palette.semanticColors) {
-        MaterialTheme(colorScheme = palette.colorScheme) {
-            StudioCodeCard(title, copyText, modifier, footer, content)
-        }
-    }
-}
-
-@Composable
-private fun StudioCodeCard(
-    title: String?, copyText: String?, modifier: Modifier, footer: String?, content: @Composable () -> Unit
-) {
     val shape = RoundedCornerShape(ChatStyle.cardCorner)
     Column(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(chatCardSurfaceColor())
-            .border(ChatStyle.hairline, chatHairlineColor(), shape)
+            .background(chatMutedSurfaceColor())
     ) {
         if (!title.isNullOrBlank() || !copyText.isNullOrBlank()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f))
                     .heightIn(min = ChatStyle.codeHeaderHeight)
                     .padding(start = Spacing.sm, end = Spacing.xs),
                 verticalAlignment = Alignment.CenterVertically
@@ -328,7 +305,7 @@ internal fun ChatCopyAction(
         Icon(
             imageVector = if (copied) FeatherIcons.Check else FeatherIcons.Copy,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = MaterialTheme.colorScheme.secondary,
             modifier = Modifier.size(12.dp)
         )
         Text(

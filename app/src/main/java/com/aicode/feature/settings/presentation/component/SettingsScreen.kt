@@ -34,7 +34,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -577,7 +576,6 @@ internal fun SettingsScreen(
                         }
                     }
                 )
-                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 menuBody()
             }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -662,6 +660,7 @@ internal fun SettingsScreen(
         topBar = {
             if (current != SettingsSection.Menu || expanded) {
             TopAppBar(
+                modifier = Modifier.padding(horizontal = Spacing.sm),
                 title = {
                     Text(
                         text = if (current == SettingsSection.PluginDetail) {
@@ -754,7 +753,6 @@ internal fun SettingsScreen(
                     }
                 }
             )
-            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
     ) { padding ->
@@ -833,7 +831,8 @@ internal fun SettingsScreen(
                 SettingsSection.AgentEngine -> AgentEngineSection(
                     onOpenAccount = { section = SettingsSection.CodexAccount },
                     onOpenProviders = { section = SettingsSection.CodexProvider },
-                    onOpenSessions = { section = SettingsSection.CodexSessions }
+                    onOpenSessions = { section = SettingsSection.CodexSessions },
+                    onOpenPermissions = { section = SettingsSection.Permissions }
                 )
                 SettingsSection.Mcp, SettingsSection.Skills, SettingsSection.Subagents -> CodexExtensionsSection(current)
                 SettingsSection.CodexPrompt -> CodexPromptSection()

@@ -1,6 +1,5 @@
 package com.aicode.feature.settings.presentation.component
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -26,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -34,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.R
-import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import com.aicode.core.ui.AppSwitch
 import com.aicode.core.ui.AppTextField
@@ -46,7 +44,6 @@ import compose.icons.feathericons.FileText
 import compose.icons.feathericons.MessageSquare
 import compose.icons.feathericons.Server
 import compose.icons.feathericons.Sliders
-import compose.icons.feathericons.Terminal
 import compose.icons.feathericons.User
 
 internal val LocalShowReasoning = androidx.compose.runtime.compositionLocalOf { false }
@@ -62,26 +59,33 @@ internal fun CodexOverview(
     val active = providers.firstOrNull { it.id == selected }
     val source = active?.name ?: stringResource(R.string.cx_default_source)
     val model = override.ifBlank { active?.model.orEmpty() }
-    val colors = MaterialTheme.colorScheme
-    val home = LocalSettingsHome.current
     SettingsGroup {
         Row(
             Modifier.fillMaxWidth().then(if (onOpen == null) Modifier else Modifier.clickable(onClick = onOpen))
-                .padding(horizontal = if (home) Spacing.xs else Spacing.lg, vertical = Spacing.lg),
+                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(if (home) 52.dp else 44.dp).background(colors.onSurface, RoundedCornerShape(Radius.mdLarge)), Alignment.Center) {
-                Icon(FeatherIcons.Terminal, null, Modifier.size(if (home) 32.dp else 24.dp), tint = colors.surface)
-            }
-            Column(Modifier.weight(1f).padding(horizontal = Spacing.md)) {
-                Text(stringResource(if (onOpen == null) R.string.settings_agent_engine_codex else R.string.cx_engine),
-                    style = if (home) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
-                Text(if (home && active == null && model.isBlank()) stringResource(R.string.cx_home_hint)
+            Icon(
+                painter = painterResource(R.drawable.codex_engine),
+                contentDescription = null,
+                tint = androidx.compose.ui.graphics.Color.Unspecified,
+                modifier = Modifier.size(72.dp)
+            )
+            Column(Modifier.weight(1f).padding(start = Spacing.lg, end = Spacing.md)) {
+                Text(
+                    stringResource(if (onOpen == null) R.string.settings_agent_engine_codex else R.string.cx_engine),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    if (active == null && model.isBlank()) stringResource(R.string.settings_agent_engine_codex_desc)
                     else listOf(source, model).filter { it.isNotBlank() }.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            if (onOpen != null) Icon(FeatherIcons.ChevronRight, null, tint = colors.onSurfaceVariant)
+            if (onOpen != null) Icon(FeatherIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -91,9 +95,11 @@ fun AgentEngineSection(
     viewModel: AgentEngineViewModel = hiltViewModel(),
     onOpenAccount: () -> Unit = {},
     onOpenProviders: () -> Unit = {},
-    onOpenSessions: () -> Unit = {}
+    onOpenSessions: () -> Unit = {},
+    onOpenPermissions: () -> Unit = {}
 ) {
     val model by viewModel.model.collectAsStateWithLifecycle()
+    val autoApprove by viewModel.autoApprove.collectAsStateWithLifecycle()
     val effort by viewModel.effort.collectAsStateWithLifecycle()
     val providers by viewModel.providerList.collectAsStateWithLifecycle()
     val options = listOf("", "low", "medium", "high", "xhigh")
@@ -127,6 +133,13 @@ fun AgentEngineSection(
         SettingsGroupHeader(stringResource(R.string.cx_behavior))
         SettingsGroup {
             SettingsRow(FeatherIcons.MessageSquare, stringResource(R.string.settings_codex_sessions), onOpenSessions)
+            SettingsDivider(insetForIcon = true)
+            SettingsRow(
+                FeatherIcons.Shield,
+                stringResource(R.string.settings_agent_engine_auto_approve),
+                onOpenPermissions,
+                trailing = { SettingValue(if (autoApprove) stringResource(R.string.common_enabled) else stringResource(R.string.common_disabled)) }
+            )
         }
     }
     if (editingModel) {

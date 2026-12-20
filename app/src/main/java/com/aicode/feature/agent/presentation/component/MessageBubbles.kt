@@ -55,7 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.CornerSize
 import com.aicode.R
-import com.aicode.core.theme.Brand
 import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.semanticColors
 import com.aicode.core.ui.ChevronRotationStyle
@@ -323,7 +322,6 @@ internal fun AgentMessageItem(
             .padding(contentPadding)
             // LazyColumn 不再统一 spacedBy：末块（或非分块消息）自带与下一条 item 的间距，
             // 相邻分块之间零间距无缝衔接，整段长回复在外观上仍是连续的一整段。
-            // 扁平文档流下正文之间没有气泡边框兜底，紧凑排布分清「轮次」。
             .padding(bottom = if (!isChunkFooter || message.role == MessageRole.TOOL) 0.dp else Spacing.lg),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs)
     ) {
@@ -340,7 +338,9 @@ internal fun AgentMessageItem(
         }
         if (hasContent || hasAttachments || message.role != MessageRole.ASSISTANT) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = if (message.role == MessageRole.ASSISTANT) {
+                    Modifier.fillMaxWidth().assistantBubble(first = isChunkHeader, last = isChunkFooter)
+                } else Modifier.fillMaxWidth(),
                 // 助手消息左对齐，用户消息右对齐
                 horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
             ) {
@@ -349,7 +349,7 @@ internal fun AgentMessageItem(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (message.role == MessageRole.TOOL) {
-                            // 工具行自带 1px 细线与状态图标；这里只负责入场动画（只改 draw 层，不动布局）
+                            // 入场动画只改 draw 层，不动布局。
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -393,8 +393,6 @@ internal fun AgentMessageItem(
                                 }
                             }
                         } else {
-                            // 助手正文：不套容器，直接铺在页面底色上（文档流）。分块之间只留一个段落间距，
-                            // 整条消息看起来仍是连续的一段正文。
                             val transformed = displayText?.takeIf { contentSlice == null }
                             if (transformed != null) {
                                 // 插件还原的可能含敏感明文：不复用可长按选区的 Markdown 容器，
@@ -452,7 +450,7 @@ internal fun AgentMessageItem(
                     (actionsVisible || hasMeta)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
+                        val iconTint = MaterialTheme.colorScheme.secondary
                         // 排过内容才补间隔，否则本行首个元素会被凭空缩进一格
                         var emitted = false
                         // 用户消息：时间戳排在复制按钮之前（对齐参考图里气泡下方的「17:55 ⧉」）
@@ -572,8 +570,10 @@ internal fun TurnCollapseHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(vertical = Spacing.xs)
+            .chatCard()
             .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(ChatStyle.panelCorner))
+            .padding(horizontal = Spacing.md)
             .clickable(
                 onClickLabel = stringResource(
                     if (expanded) R.string.common_collapse_action else R.string.common_expand
@@ -586,7 +586,7 @@ internal fun TurnCollapseHeader(
             Icon(FeatherIcons.AlertCircle, null, Modifier.size(Spacing.lg), tint = MaterialTheme.colorScheme.error)
         } else {
             Box(Modifier.size(Spacing.lg).background(
-                if (running) MaterialTheme.semanticColors.success else MaterialTheme.colorScheme.onSurface,
+                if (running) MaterialTheme.semanticColors.success else MaterialTheme.colorScheme.secondary,
                 CircleShape
             ), contentAlignment = Alignment.Center) {
                 if (!running) Icon(FeatherIcons.Check, null, Modifier.size(Spacing.md), tint = MaterialTheme.colorScheme.surface)
@@ -612,7 +612,7 @@ internal fun TurnCollapseHeader(
             expanded = expanded,
             style = ChevronRotationStyle.RIGHT_DOWN,
             contentDescription = if (expanded) stringResource(R.string.common_collapse_action) else stringResource(R.string.common_expand),
-            tint = Brand.IconGray,
+            tint = MaterialTheme.colorScheme.secondary,
             size = 18.dp
         )
     }
@@ -699,12 +699,10 @@ private fun BackgroundNotificationBar(message: AgentUIMessage) {
 private fun CompactionSummaryCard(message: AgentUIMessage, markdownCache: MarkdownRenderCache?) {
     var expanded by remember(message.id) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
-        ChatHairline()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(ChatStyle.panelCorner))
-                .background(chatMutedSurfaceColor())
+                .chatCard()
                 .clickable { expanded = !expanded }
                 .padding(horizontal = Spacing.sm, vertical = Spacing.sm)
         ) {
@@ -726,7 +724,7 @@ private fun CompactionSummaryCard(message: AgentUIMessage, markdownCache: Markdo
                 ExpandableChevronIcon(
                     expanded = expanded,
                     contentDescription = if (expanded) stringResource(R.string.common_collapse_action) else stringResource(R.string.common_expand),
-                    tint = Brand.IconGray,
+                    tint = MaterialTheme.colorScheme.secondary,
                     size = 16.dp
                 )
             }
@@ -752,12 +750,10 @@ private fun CompactionFailureCard(message: AgentUIMessage) {
     var expanded by remember(message.id) { mutableStateOf(false) }
     val reason = message.content.ifBlank { stringResource(R.string.chat_compaction_failed) }
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
-        ChatHairline()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(ChatStyle.panelCorner))
-                .background(chatMutedSurfaceColor())
+                .chatCard()
                 .clickable { expanded = !expanded }
                 .padding(horizontal = Spacing.sm, vertical = Spacing.sm)
         ) {
@@ -791,7 +787,7 @@ private fun CompactionFailureCard(message: AgentUIMessage) {
                 ExpandableChevronIcon(
                     expanded = expanded,
                     contentDescription = if (expanded) stringResource(R.string.common_collapse_action) else stringResource(R.string.common_expand),
-                    tint = Brand.IconGray,
+                    tint = MaterialTheme.colorScheme.secondary,
                     size = 16.dp
                 )
             }

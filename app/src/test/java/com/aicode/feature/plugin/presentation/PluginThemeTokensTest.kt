@@ -11,11 +11,19 @@ class PluginThemeTokensTest {
     private val darkTheme = AppThemePreset.BLUE.dark
 
     @Test
-    fun codexDefault_usesNeutralTextFieldBorders() {
+    fun codexDefault_sharesPageCardAndAccentColorsWithPlugins() {
         val light = AppThemePreset.DEFAULT.light
         val dark = AppThemePreset.DEFAULT.dark
-        assertEquals("#E5E5E8", PluginThemeTokens.variables(light.colorScheme, light.semanticColors, 1f)["--aicode-text-field-border"])
-        assertEquals("rgba(42,42,42,0.600)", PluginThemeTokens.variables(dark.colorScheme, dark.semanticColors, 1f)["--aicode-text-field-border"])
+        val day = PluginThemeTokens.variables(light.colorScheme, light.semanticColors, 1f)
+        val night = PluginThemeTokens.variables(dark.colorScheme, dark.semanticColors, 1f)
+        assertEquals("#F0F1F6", day["--aicode-page-bg"])
+        assertEquals("#FFFFFF", day["--aicode-card-surface"])
+        assertEquals("#405FC2", day["--aicode-primary"])
+        assertEquals("#E5E5E8", day["--aicode-text-field-border"])
+        assertEquals("#101420", night["--aicode-page-bg"])
+        assertEquals("#1C2232", night["--aicode-card-surface"])
+        assertEquals("#A8C2FF", night["--aicode-primary"])
+        assertEquals("rgba(51,60,81,0.600)", night["--aicode-text-field-border"])
     }
 
     @Test

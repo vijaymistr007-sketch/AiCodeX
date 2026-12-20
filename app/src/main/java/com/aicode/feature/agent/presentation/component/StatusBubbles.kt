@@ -68,7 +68,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.aicode.R
-import com.aicode.core.theme.Brand
 import com.aicode.core.theme.Spacing
 import com.aicode.feature.agent.domain.provider.RetryErrorInfo
 import com.aicode.feature.agent.domain.provider.RetryErrorKind
@@ -623,8 +622,7 @@ internal fun StreamingBubble(
     streamingCacheKey: String? = null
 ) {
     val renderText = text
-    // 与落库助手正文同构：不套容器，直接铺在页面底色上，底部挂「生成中」的点
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth().assistantBubble()) {
         MarkdownContent(
             text = renderText,
             color = MaterialTheme.colorScheme.onSurface,
@@ -791,7 +789,7 @@ internal fun ReasoningBubble(
             if (live) {
                 TypingDots(color = MaterialTheme.colorScheme.primary, dotSize = Spacing.xs, announce = false)
             } else {
-                ThinkingGlyph(tint = Brand.IconGray, iconSize = 16.dp)
+                ThinkingGlyph(tint = MaterialTheme.colorScheme.secondary, iconSize = 16.dp)
             }
             Spacer(Modifier.width(Spacing.sm))
             Text(
@@ -805,7 +803,7 @@ internal fun ReasoningBubble(
             ExpandableChevronIcon(
                 expanded = expanded,
                 contentDescription = if (expanded) stringResource(R.string.common_collapse) else stringResource(R.string.common_expand),
-                tint = Brand.IconGray,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 18.dp
             )
         }

@@ -141,7 +141,7 @@ private val ToolSectionFadeHeight = 24.dp
 
 @Composable
 private fun Modifier.executionRail(running: Boolean, failed: Boolean): Modifier {
-    val line = MaterialTheme.colorScheme.outlineVariant
+    val line = MaterialTheme.semanticColors.subtleBorder
     val node = when {
         failed -> MaterialTheme.colorScheme.error
         running -> MaterialTheme.semanticColors.success
@@ -252,7 +252,14 @@ internal fun ToolMessageBody(
         argumentMetadata?.path
     }
 
-    Column(modifier = Modifier.fillMaxWidth().executionRail(running, message.isError)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = Spacing.xs)
+            .chatCard(ChatStyle.cardCorner)
+            .padding(horizontal = Spacing.sm)
+            .executionRail(running, message.isError)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -356,7 +363,7 @@ internal fun ToolMessageBody(
                 ExpandableChevronIcon(
                     expanded = effectiveExpanded,
                     contentDescription = if (effectiveExpanded) stringResource(R.string.common_collapse_action) else stringResource(R.string.common_expand),
-                    tint = Brand.IconGray,
+                    tint = MaterialTheme.colorScheme.secondary,
                     size = 18.dp
                 )
             }
@@ -782,6 +789,9 @@ internal fun ToolCallGroupHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(vertical = Spacing.xs)
+            .chatCard(ChatStyle.cardCorner)
+            .padding(horizontal = Spacing.sm)
             .executionRail(running, failed)
             .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(ChatStyle.panelCorner))
@@ -797,7 +807,7 @@ internal fun ToolCallGroupHeader(
         Icon(
             imageVector = Icons.Outlined.Construction,
             contentDescription = null,
-            tint = Brand.IconGray,
+            tint = MaterialTheme.colorScheme.secondary,
             modifier = Modifier.size(ChatStyle.rowIconSize)
         )
         Spacer(Modifier.width(Spacing.sm))
@@ -812,7 +822,7 @@ internal fun ToolCallGroupHeader(
         ExpandableChevronIcon(
             expanded = expanded,
             contentDescription = if (expanded) stringResource(R.string.common_collapse_action) else stringResource(R.string.common_expand),
-            tint = Brand.IconGray,
+            tint = MaterialTheme.colorScheme.secondary,
             size = 18.dp
         )
     }
@@ -995,7 +1005,7 @@ internal fun DiffExpandToggle(expanded: Boolean, hiddenCount: Int, onToggle: () 
         ExpandableChevronIcon(
             expanded = expanded,
             contentDescription = if (expanded) stringResource(R.string.common_collapse_action) else stringResource(R.string.common_expand),
-            tint = Brand.IconGray,
+            tint = MaterialTheme.colorScheme.secondary,
             size = 16.dp
         )
         Spacer(Modifier.width(Spacing.xs))

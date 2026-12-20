@@ -9,9 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -227,8 +224,8 @@ internal fun ChatInputBar(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
+                                MaterialTheme.semanticColors.pageBackground.copy(alpha = 0f),
+                                MaterialTheme.semanticColors.pageBackground.copy(alpha = 0.98f)
                             ),
                             startY = 0f,
                             endY = maskGradientEndY
@@ -281,8 +278,8 @@ internal fun ChatInputBar(
             }
 
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm)
             ) {
                 AnimatedVisibility(
                     visible = showToolsPanel,
@@ -311,13 +308,7 @@ internal fun ChatInputBar(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(Spacing.sm, RoundedCornerShape(Radius.xl))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant,
-                            RoundedCornerShape(Radius.xl)
-                        )
+                        .chatCard(Radius.xl)
                         .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
                 ) {
                 PendingAttachmentPreviewList(
@@ -425,9 +416,9 @@ private fun ComposerToolsPanel(
     var autoApproveExpanded by remember { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(0.66f).heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.semanticColors.cardSurface,
         shape = RoundedCornerShape(Radius.xl),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shadowElevation = ChatStyle.cardElevation
     ) {
         Column(
             Modifier.padding(Spacing.sm),
@@ -442,8 +433,6 @@ private fun ComposerToolsPanel(
                     icon = FeatherIcons.Image,
                     title = stringResource(R.string.chat_upload_image),
                     enabled = canUploadImages,
-                    iconColor = MaterialTheme.colorScheme.primary,
-                    iconBackground = MaterialTheme.colorScheme.primaryContainer,
                     onClick = onUploadImage
                 )
                 ComposerToolTile(
@@ -451,8 +440,6 @@ private fun ComposerToolsPanel(
                     icon = FeatherIcons.Camera,
                     title = stringResource(R.string.chat_take_photo),
                     enabled = canUploadImages,
-                    iconColor = MaterialTheme.colorScheme.tertiary,
-                    iconBackground = MaterialTheme.colorScheme.tertiaryContainer,
                     onClick = onTakePhoto
                 )
                 ComposerToolTile(
@@ -460,8 +447,6 @@ private fun ComposerToolsPanel(
                     icon = FeatherIcons.FileText,
                     title = stringResource(R.string.chat_upload_file),
                     enabled = canUploadFiles,
-                    iconColor = MaterialTheme.colorScheme.secondary,
-                    iconBackground = MaterialTheme.colorScheme.secondaryContainer,
                     onClick = onUploadFile
                 )
             }
@@ -478,7 +463,7 @@ private fun ComposerToolsPanel(
                     Icon(
                         FeatherIcons.Shield,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -544,7 +529,7 @@ private fun ComposerToolsPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(FeatherIcons.BarChart2, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                     Text(stringResource(R.string.token_panel_open), Modifier.weight(1f).padding(start = Spacing.sm),
                         style = MaterialTheme.typography.bodySmall)
                     if (!tokenEstimatePending && tokenProgress > 0f) {
@@ -565,27 +550,25 @@ private fun ComposerToolTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     enabled: Boolean,
-    iconColor: Color,
-    iconBackground: Color,
     onClick: () -> Unit
 ) {
     Column(
         modifier = modifier
             .height(78.dp)
             .clip(RoundedCornerShape(Radius.md))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+            .background(MaterialTheme.semanticColors.mutedSurface)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = title },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
-            Modifier.size(34.dp).clip(RoundedCornerShape(Radius.sm)).background(iconBackground.copy(alpha = 0.7f)),
+            Modifier.size(34.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = null,
-                tint = if (enabled) iconColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-                modifier = Modifier.size(18.dp))
+                tint = if (enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                modifier = Modifier.size(22.dp))
         }
         Text(title, Modifier.padding(top = Spacing.xs), style = MaterialTheme.typography.labelMedium,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
@@ -603,7 +586,7 @@ internal fun UploadIconButton(
 ) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
         modifier = Modifier.size(36.dp)
     ) {
         IconButton(
@@ -611,7 +594,7 @@ internal fun UploadIconButton(
             enabled = enabled,
             modifier = Modifier.size(36.dp)
         ) {
-            val tint = MaterialTheme.colorScheme.onSurfaceVariant
+            val tint = MaterialTheme.colorScheme.secondary
             if (iconKey != null && enabled) {
                 ThemeIcon(
                     key = iconKey,
@@ -650,7 +633,7 @@ internal fun SendButton(
     val buttonColor = when {
         showStop -> colors.error
         isBusy -> Brand.Orange
-        canSend -> colors.onSurface
+        canSend -> colors.primary
         else -> colors.onSurface.copy(alpha = 0.08f)
     }
     // 相对亮度约 0.18 时黑白前景的对比度相等，不用 App 明暗模式判断按钮图标颜色。
@@ -756,9 +739,9 @@ private fun ErrorBubble(message: String) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(Radius.md),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        color = MaterialTheme.semanticColors.cardSurface,
+        shape = RoundedCornerShape(Radius.lg),
+        shadowElevation = ChatStyle.cardElevation
     ) {
         Column(modifier = Modifier.padding(Spacing.md)) {
             Row(
@@ -791,14 +774,14 @@ private fun ErrorBubble(message: String) {
                     Icon(
                         if (copied) FeatherIcons.Check else FeatherIcons.Copy,
                         contentDescription = if (copied) stringResource(R.string.chat_copied) else stringResource(R.string.chat_copy),
-                        tint = if (copied) MaterialTheme.colorScheme.primary else Brand.IconGray,
+                        tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
                 ExpandableChevronIcon(
                     expanded = expanded,
                     contentDescription = if (expanded) stringResource(R.string.common_collapse) else stringResource(R.string.common_expand),
-                    tint = Brand.IconGray,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 18.dp
                 )
             }
@@ -860,8 +843,8 @@ private fun GoalBannerRow(
             .fillMaxWidth()
             .padding(bottom = Spacing.sm),
         shape = RoundedCornerShape(Radius.lg),
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        color = MaterialTheme.semanticColors.cardSurface,
+        shadowElevation = ChatStyle.cardElevation
     ) {
         Row(
             modifier = Modifier

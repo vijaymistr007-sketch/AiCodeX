@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalFocusManager
@@ -101,46 +100,45 @@ internal fun SettingsMenu(
         focus.clearFocus()
     }
     BackHandler(enabled = onBack != null && query.isNotEmpty()) { resetSearch() }
-    CompositionLocalProvider(LocalSettingsHome provides true) {
-        Column(Modifier.fillMaxSize().imePadding()) {
-            Row(
-                Modifier.padding(start = if (onBack == null) Spacing.lg else Spacing.xs, end = Spacing.lg)
-                    .padding(vertical = Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (onBack != null) {
-                    IconButton(onClick = { if (query.isEmpty()) onBack() else resetSearch() }) {
-                        Icon(FeatherIcons.ArrowLeft, stringResource(R.string.common_back))
-                    }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Row(
+            Modifier.padding(start = if (onBack == null) Spacing.lg else Spacing.sm, end = Spacing.lg)
+                .padding(vertical = Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) {
+                IconButton(onClick = { if (query.isEmpty()) onBack() else resetSearch() }) {
+                    Icon(FeatherIcons.ArrowLeft, stringResource(R.string.common_back))
                 }
-                ModelSearchField(
-                    query = query,
-                    onQueryChange = { query = it },
-                    placeholder = stringResource(R.string.cx_home_search),
-                    trailing = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(FeatherIcons.X, stringResource(R.string.chat_search_clear))
-                            }
+            }
+            ModelSearchField(
+                query = query,
+                onQueryChange = { query = it },
+                placeholder = stringResource(R.string.cx_home_search),
+                containerColor = MaterialTheme.semanticColors.cardSurface,
+                trailing = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(FeatherIcons.X, stringResource(R.string.chat_search_clear))
                         }
                     }
-                )
-            }
-            if (query.isNotBlank()) {
-                key(query.trim()) {
-                    SettingsMenuResults(query.trim(), pluginPages, pluginLanguageTag,
-                        { focus.clearFocus(); onOpenPluginPage(it) }, { focus.clearFocus(); onOpen(it) },
-                        { focus.clearFocus(); onOpenTerminalSettingsSheet() },
-                        { focus.clearFocus(); onOpenBackgroundSheet() },
-                        { focus.clearFocus(); onOpenLanguageSheet() },
-                        { focus.clearFocus(); onOpenManual() }, { focus.clearFocus(); onRerunOnboarding() })
                 }
-            } else {
-                SettingsMenuBody(scrollState, containerName, proxyLabel, themeMode, themePresetId, appThemePackName,
-                    dynamicColorEnabled, terminalSettings, currentLanguageDisplayName, backgroundImagePath, backgroundAlpha,
-                    onOpenTerminalSettingsSheet, onOpenBackgroundSheet, onOpenLanguageSheet, onOpenManual,
-                    onRerunOnboarding, pluginPages, onOpenPluginPage, onOpen, pluginLanguageTag)
+            )
+        }
+        if (query.isNotBlank()) {
+            key(query.trim()) {
+                SettingsMenuResults(query.trim(), pluginPages, pluginLanguageTag,
+                    { focus.clearFocus(); onOpenPluginPage(it) }, { focus.clearFocus(); onOpen(it) },
+                    { focus.clearFocus(); onOpenTerminalSettingsSheet() },
+                    { focus.clearFocus(); onOpenBackgroundSheet() },
+                    { focus.clearFocus(); onOpenLanguageSheet() },
+                    { focus.clearFocus(); onOpenManual() }, { focus.clearFocus(); onRerunOnboarding() })
             }
+        } else {
+            SettingsMenuBody(scrollState, containerName, proxyLabel, themeMode, themePresetId, appThemePackName,
+                dynamicColorEnabled, terminalSettings, currentLanguageDisplayName, backgroundImagePath, backgroundAlpha,
+                onOpenTerminalSettingsSheet, onOpenBackgroundSheet, onOpenLanguageSheet, onOpenManual,
+                onRerunOnboarding, pluginPages, onOpenPluginPage, onOpen, pluginLanguageTag)
         }
     }
 }
@@ -193,10 +191,10 @@ private fun SettingsMenuBody(
                     HomeValue("${stringResource(themeMode.labelRes)} · $colorLabel")
                 }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(FeatherIcons.Globe, stringResource(R.string.settings_language), onOpenLanguageSheet,
                 trailing = { HomeValue(currentLanguageDisplayName) }, iconKey = "settings.language")
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.Image,
                 iconKey = "settings.background",
@@ -211,7 +209,7 @@ private fun SettingsMenuBody(
                     )
                 }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(FeatherIcons.Sliders, stringResource(SettingsSection.General.titleRes),
                 { onOpen(SettingsSection.General) }, iconKey = "settings.general")
             PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_GENERAL, pluginLanguageTag, onOpenPluginPage)
@@ -223,7 +221,7 @@ private fun SettingsMenuBody(
             SettingsRow(FeatherIcons.Terminal, stringResource(R.string.terminal_settings_title), onOpenTerminalSettingsSheet,
                 trailing = { HomeValue(terminalSettings.packThemeName ?: stringResource(terminalSettings.theme.nameRes)) },
                 iconKey = "settings.terminal")
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.Box,
                 trailing = { if (!containerName.isNullOrBlank()) HomeValue(containerName) },
@@ -231,7 +229,7 @@ private fun SettingsMenuBody(
                 title = stringResource(SettingsSection.Container.titleRes),
                 onClick = { onOpen(SettingsSection.Container) }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.Globe,
                 iconKey = "settings.proxy",
@@ -239,7 +237,7 @@ private fun SettingsMenuBody(
                 title = stringResource(SettingsSection.Proxy.titleRes),
                 onClick = { onOpen(SettingsSection.Proxy) }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.Server,
                 iconKey = "settings.remoteServers",
@@ -254,13 +252,13 @@ private fun SettingsMenuBody(
             SettingsRow(FeatherIcons.Package, stringResource(SettingsSection.Plugins.titleRes),
                 { onOpen(SettingsSection.Plugins) }, iconKey = "settings.plugins",
                 trailing = { HomeValue(stringResource(R.string.common_beta)) })
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(FeatherIcons.Globe, stringResource(R.string.settings_mcp), { onOpen(SettingsSection.Mcp) })
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(FeatherIcons.BookOpen, stringResource(R.string.settings_skills), { onOpen(SettingsSection.Skills) })
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(FeatherIcons.Cpu, stringResource(R.string.settings_subagents), { onOpen(SettingsSection.Subagents) })
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(FeatherIcons.FileText, stringResource(R.string.settings_codex_prompt), { onOpen(SettingsSection.CodexPrompt) })
             PluginSettingsRows(pluginPages, PluginUiSlots.SETTINGS_AI, pluginLanguageTag, onOpenPluginPage)
         }
@@ -274,14 +272,14 @@ private fun SettingsMenuBody(
                 title = stringResource(SettingsSection.Permissions.titleRes),
                 onClick = { onOpen(SettingsSection.Permissions) }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.Shield,
                 iconKey = "settings.appPermissions",
                 title = stringResource(SettingsSection.AppPermissions.titleRes),
                 onClick = { onOpen(SettingsSection.AppPermissions) }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.RefreshCw,
                 iconKey = "settings.backgroundRun",
@@ -300,21 +298,21 @@ private fun SettingsMenuBody(
                 title = stringResource(SettingsSection.SessionManagement.titleRes),
                 onClick = { onOpen(SettingsSection.SessionManagement) }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.PieChart,
                 iconKey = "settings.storage",
                 title = stringResource(SettingsSection.Storage.titleRes),
                 onClick = { onOpen(SettingsSection.Storage) }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.Save,
                 iconKey = "settings.backup",
                 title = stringResource(SettingsSection.Backup.titleRes),
                 onClick = { onOpen(SettingsSection.Backup) }
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.FileText,
                 iconKey = "settings.log",
@@ -333,14 +331,14 @@ private fun SettingsMenuBody(
                 title = stringResource(R.string.settings_user_guide),
                 onClick = onOpenManual
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.Zap,
                 iconKey = "settings.onboarding",
                 title = stringResource(R.string.settings_rerun_onboarding),
                 onClick = onRerunOnboarding
             )
-            SettingsDivider()
+            SettingsDivider(insetForIcon = true)
             SettingsRow(
                 icon = FeatherIcons.Info,
                 iconKey = "settings.about",
@@ -355,7 +353,7 @@ private fun SettingsMenuBody(
 
 @Composable
 private fun HomeValue(value: String) {
-    Text(value, modifier = Modifier.widthIn(max = 140.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+    Text(value, modifier = Modifier.widthIn(max = 108.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.semanticColors.subtleText)
 }
 
@@ -368,7 +366,7 @@ private fun PluginSettingsRows(
     onOpen: (PluginPage) -> Unit
 ) {
     pages.filter { it.slot == slot }.forEach { page ->
-        SettingsDivider()
+        SettingsDivider(insetForIcon = true)
         SettingsRow(
             icon = pluginPageIcon(page.icon),
             title = page.title.resolve(languageTag),

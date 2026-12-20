@@ -133,7 +133,7 @@ internal fun ChatHeader(
                                 key = "chat.menu",
                                 imageVector = FeatherIcons.Menu,
                                 contentDescription = stringResource(R.string.chat_open_sidebar),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -290,7 +290,7 @@ private fun WorkbenchMenuItem(
                 imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.secondary
             )
         },
         trailingIcon = if (active) {
@@ -590,7 +590,7 @@ private fun QuickCard(
         modifier = modifier,
         shape = RoundedCornerShape(Radius.mdLarge),
         color = MaterialTheme.semanticColors.cardSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shadowElevation = ChatStyle.cardElevation
     ) {
         Row(
             modifier = Modifier

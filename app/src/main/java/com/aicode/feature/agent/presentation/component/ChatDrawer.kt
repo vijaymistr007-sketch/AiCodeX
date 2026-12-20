@@ -73,7 +73,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -337,8 +336,9 @@ fun ChatDrawerContent(
                 Surface(
                     onClick = { onWorkspaceDialog(WorkspaceSidebarDialog.Add) },
                     shape = RoundedCornerShape(Radius.mdLarge),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.semanticColors.cardSurface,
+                    contentColor = MaterialTheme.colorScheme.secondary,
+                    shadowElevation = ChatStyle.cardElevation,
                     modifier = Modifier.size(40.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -886,7 +886,7 @@ private fun SessionListContent(
                     key = { _, extSession -> "ext-${extSession.id}" },
                     contentType = { _, _ -> "session" }
                 ) { index, extSession ->
-                    Column(modifier = Modifier.padding(start = Spacing.md)) {
+                    Column(Modifier.chatCard(first = index == 0, last = index == extGroup.sessions.lastIndex)) {
                         if (index > 0) SettingsDivider()
                         val extState = agentStates[extSession.id]
                         val isExecuting = extSession.running ||
@@ -975,7 +975,7 @@ private fun SessionListContent(
                     key = { _, session -> session.id },
                     contentType = { _, _ -> "session" }
                 ) { index, session ->
-                    Column(modifier = Modifier.padding(start = Spacing.md)) {
+                    Column(Modifier.chatCard(first = index == 0, last = index == group.sessions.lastIndex)) {
                         if (index > 0) SettingsDivider()
                         val state = agentStates[session.id]
                         val isExecuting = state is AgentUIState.Loading || state is AgentUIState.Streaming
@@ -1148,7 +1148,7 @@ private fun WorkspaceSessionGroupHeader(
             Icon(
                 FeatherIcons.Folder,
                 contentDescription = null,
-                tint = nameColor,
+                tint = if (group.available) MaterialTheme.colorScheme.secondary else nameColor,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(Modifier.width(Spacing.sm))
@@ -1165,6 +1165,7 @@ private fun WorkspaceSessionGroupHeader(
             Icon(
                 FeatherIcons.Plus,
                 contentDescription = stringResource(R.string.chat_new_session),
+                tint = if (group.available) MaterialTheme.colorScheme.secondary else nameColor,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -1214,7 +1215,7 @@ private fun ExternalSessionGroupHeader(
             Icon(
                 FeatherIcons.MessageSquare,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(Modifier.width(Spacing.sm))
@@ -1306,9 +1307,8 @@ private fun ChatSearchField(
         onQueryChange = onQueryChange,
         placeholder = stringResource(R.string.chat_search_hint),
         iconKey = "drawer.search",
-        modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
-            .compositeOver(MaterialTheme.semanticColors.cardSurface),
+        modifier = modifier.shadow(ChatStyle.cardElevation, RoundedCornerShape(Radius.pill)),
+        containerColor = MaterialTheme.semanticColors.cardSurface,
         placeholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
         trailing = if (query.isEmpty()) null else {
             {
@@ -1353,7 +1353,7 @@ private fun ChatSearchResults(
             }
         }
         else -> {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxWidth().chatCard()) {
                 items(state.hits, key = { it.messageId }) { hit ->
                     ChatSearchResultRow(
                         hit = hit,
@@ -1377,7 +1377,7 @@ private fun ChatSearchResultRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(Radius.md))
             .clickable(onClick = onClick)
             .padding(horizontal = Spacing.lg, vertical = Spacing.sm)
     ) {

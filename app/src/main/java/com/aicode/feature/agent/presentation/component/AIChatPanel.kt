@@ -17,7 +17,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
@@ -76,6 +75,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.R
 import com.aicode.core.theme.Spacing
+import com.aicode.core.theme.semanticColors
 import com.aicode.core.util.FileLogger
 import com.aicode.core.ui.ImageViewerHost
 import com.aicode.core.ui.LocalImageViewer
@@ -200,7 +200,7 @@ private const val MAX_REWIND_CONFLICT_LINES = 3
  * 看不出从属关系；给成员整行缩进一级，分组头是父、成员行是子，层级一眼可辨。
  * 固定取 16dp（不用 [Spacing.lg]：紧凑密度下它只有 14dp，缩进会随屏幕形态忽大忽小）。
  */
-private val ToolGroupMemberPadding = PaddingValues(start = 16.dp)
+private val ToolGroupMemberPadding = PaddingValues(start = Spacing.lg)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1616,9 +1616,8 @@ private fun ScrollToBottomButton(
 ) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 6.dp,
+        color = MaterialTheme.semanticColors.cardSurface,
+        shadowElevation = ChatStyle.cardElevation,
         modifier = modifier
             .size(SCROLL_TO_BOTTOM_BTN_SIZE.dp)
             .clickable(onClick = onClick)
@@ -1627,7 +1626,7 @@ private fun ScrollToBottomButton(
             Icon(
                 imageVector = FeatherIcons.ArrowDown,
                 contentDescription = stringResource(R.string.common_scroll_to_bottom),
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(20.dp)
             )
         }

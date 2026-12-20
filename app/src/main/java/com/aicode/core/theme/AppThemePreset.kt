@@ -49,33 +49,33 @@ data class AppThemePreset(
     }
 
     companion object {
-        /** Codex：OpenAI Codex 风格，近黑底 + 细边框 + 绿色强调，App 默认配色。 */
+        /** Codex：灰蓝底、独立卡片与蓝紫强调。 */
         val CODEX = fromSeeds(
             id = "codex",
             nameRes = R.string.theme_preset_codex,
             lightSeed = AppThemeSeed(
-                primary = Color(0xFF08775F),
-                secondary = Color(0xFF404442),
-                tertiary = Color(0xFFB45309),
-                background = Color.White,
-                surface = Color(0xFFFFFFFF),
-                surfaceVariant = Color(0xFFF0F1EE),
-                onSurface = Color(0xFF0D0D0D),
-                onSurfaceVariant = Color(0xFF6B6B6B),
-                outline = Color(0xFFC9C9CF),
+                primary = Color(0xFF405FC2),
+                secondary = Color(0xFF7195E5),
+                tertiary = Color(0xFF7254C4),
+                background = Color(0xFFF0F1F6),
+                surface = Color.White,
+                surfaceVariant = Color(0xFFE8EDF9),
+                onSurface = Color(0xFF191D2B),
+                onSurfaceVariant = Color(0xFF575E70),
+                outline = Color(0xFFADB5C9),
                 outlineVariant = Color(0xFFE5E5E8)
             ),
             darkSeed = AppThemeSeed(
-                primary = Color(0xFF10A37F),
-                secondary = Color(0xFF8E8E93),
-                tertiary = Color(0xFFF59E0B),
-                background = Color(0xFF101112),
-                surface = Color(0xFF191B1C),
-                surfaceVariant = Color(0xFF242627),
-                onSurface = Color(0xFFEDEDED),
-                onSurfaceVariant = Color(0xFF9B9B9B),
-                outline = Color(0xFF3A3A3A),
-                outlineVariant = Color(0xFF2A2A2A)
+                primary = Color(0xFFA8C2FF),
+                secondary = Color(0xFF95B4FA),
+                tertiary = Color(0xFFC3AEFF),
+                background = Color(0xFF101420),
+                surface = Color(0xFF1C2232),
+                surfaceVariant = Color(0xFF282F44),
+                onSurface = Color(0xFFF0F3FF),
+                onSurfaceVariant = Color(0xFFB3BDD4),
+                outline = Color(0xFF63718E),
+                outlineVariant = Color(0xFF333C51)
             )
         )
 

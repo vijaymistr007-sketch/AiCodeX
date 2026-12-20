@@ -6,7 +6,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.aicode.R
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
+import com.aicode.core.theme.semanticColors
 import com.aicode.feature.agent.domain.model.TodoItem
 import com.aicode.feature.agent.domain.model.TodoStatus
 import com.aicode.core.ui.ExpandableChevronIcon
@@ -79,16 +79,13 @@ fun TodoDashboardBar(
     val completedCount = items.count { it.status == TodoStatus.COMPLETED }
     val inProgressItem = items.firstOrNull { it.status == TodoStatus.IN_PROGRESS }
 
-    val cardBgColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
-    val borderColor = MaterialTheme.colorScheme.outlineVariant
-
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(bottom = Spacing.xs),
         shape = RoundedCornerShape(Radius.lg),
-        color = cardBgColor,
-        border = BorderStroke(1.dp, borderColor)
+        color = MaterialTheme.semanticColors.cardSurface,
+        shadowElevation = ChatStyle.cardElevation
     ) {
         Column(
             modifier = Modifier

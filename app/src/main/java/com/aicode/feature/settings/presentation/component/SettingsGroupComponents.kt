@@ -1,8 +1,5 @@
 package com.aicode.feature.settings.presentation.component
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import com.aicode.core.ui.ChevronRotationStyle
 import com.aicode.core.ui.ExpandableChevronIcon
 import androidx.compose.ui.graphics.Color
@@ -78,12 +74,12 @@ internal fun CollapsibleGroupHeader(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onToggle)
-            .padding(start = Spacing.md, end = Spacing.sm, top = Spacing.sm, bottom = Spacing.xs),
+            .padding(end = Spacing.sm, top = Spacing.lg, bottom = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+            style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
@@ -106,32 +102,24 @@ internal fun settingsPageBackground(): Color =
 internal fun SettingsGroupHeader(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.1.sp),
+        style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
         fontWeight = FontWeight.Medium,
-        color = MaterialTheme.semanticColors.subtleText,
-        modifier = Modifier.padding(start = Spacing.xs, top = Spacing.lg, bottom = Spacing.sm)
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = Spacing.lg, bottom = Spacing.sm)
     )
 }
 
 /** 白色/深色分组圆角卡片容器：内部按行排布，行间用 [SettingsDivider] 分隔。 */
-internal val LocalSettingsHome = androidx.compose.runtime.staticCompositionLocalOf { false }
-
 @Composable
 internal fun SettingsGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    if (LocalSettingsHome.current) {
-        Column(modifier.fillMaxWidth(), content = content)
-        return
-    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(Radius.lg),
         color = MaterialTheme.semanticColors.cardSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 1.dp,
-        shadowElevation = 0.dp
+        shadowElevation = 1.dp
     ) {
         Column(content = content)
     }
@@ -149,15 +137,7 @@ internal fun LazyGroupItem(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.lg))
-            .background(MaterialTheme.semanticColors.cardSurface)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(Radius.lg))
-    ) {
-        content()
-    }
+    SettingsGroup(modifier) { content() }
 }
 
 /**
@@ -178,21 +158,18 @@ internal fun SettingsRow(
     modifier: Modifier = Modifier,
     iconKey: String? = null
 ) {
-    val home = LocalSettingsHome.current
     val baseModifier = modifier
         .fillMaxWidth()
         .let { if (onClick != null && enabled) it.clickable { onClick() } else it }
-        .heightIn(min = 52.dp)
-        .padding(horizontal = if (home) Spacing.xs else Spacing.lg, vertical = Spacing.md)
+        .heightIn(min = 48.dp)
+        .padding(horizontal = Spacing.lg, vertical = Spacing.sm)
     Row(
         modifier = baseModifier.alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            val tint = MaterialTheme.colorScheme.onSurfaceVariant
-            val iconModifier = if (home) Modifier.size(36.dp)
-                .background(MaterialTheme.semanticColors.capsuleSurface, RoundedCornerShape(Radius.sm))
-                .padding(Spacing.sm) else Modifier.size(18.dp)
+            val tint = MaterialTheme.colorScheme.secondary
+            val iconModifier = Modifier.size(Spacing.xl)
             if (iconKey != null) {
                 ThemeIcon(
                     key = iconKey,
@@ -209,13 +186,12 @@ internal fun SettingsRow(
                     modifier = iconModifier
                 )
             }
-            Spacer(Modifier.width(Spacing.md))
+            Spacer(Modifier.width(Spacing.lg + Spacing.xs))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (home) FontWeight.Medium else FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (subtitle != null) {
@@ -233,18 +209,19 @@ internal fun SettingsRow(
             Icon(
                 imageVector = FeatherIcons.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.semanticColors.subtleText,
-                modifier = Modifier.size(16.dp)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(20.dp)
             )
         }
     }
 }
 
-/** 分组内行间分隔线：左右两端均缩进对齐行内容，末行不显示。 */
+/** 有前置图标的菜单，分隔线从标题起始位置开始。 */
 @Composable
-internal fun SettingsDivider() {
+internal fun SettingsDivider(insetForIcon: Boolean = false) {
+    val start = if (insetForIcon) Spacing.lg + Spacing.xl + Spacing.lg + Spacing.xs else Spacing.lg
     HorizontalDivider(
-        modifier = Modifier.padding(horizontal = if (LocalSettingsHome.current) Spacing.xs else Spacing.lg),
+        modifier = Modifier.padding(start = start, end = Spacing.lg),
         thickness = 0.5.dp,
         color = MaterialTheme.semanticColors.subtleBorder
     )
