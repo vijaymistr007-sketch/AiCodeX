@@ -25,6 +25,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
@@ -36,6 +38,7 @@ import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.semanticColors
 import com.aicode.core.ui.AppTextField
 import com.aicode.feature.settings.presentation.CodexPromptViewModel
+import com.aicode.feature.agent.domain.codex.CODEX_DEVELOPER_INSTRUCTIONS
 
 @Composable
 fun CodexPromptSection(
@@ -52,6 +55,7 @@ fun CodexPromptSection(
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     var feedback by rememberSaveable { mutableStateOf<String?>(null) }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
     val original by produceState<String?>(null) {
         value = withContext(Dispatchers.IO) {
             try {
@@ -65,7 +69,12 @@ fun CodexPromptSection(
             .padding(horizontal = Spacing.lg, vertical = Spacing.md),
         verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
-        SettingsGroup {
+        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = Spacing.xs) {
+            listOf("Codex 内置", "全局指令", "做事说明").forEachIndexed { index, title ->
+                Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(title) })
+            }
+        }
+        if (selectedTab == 0) SettingsGroup {
             Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 Text("Codex 内置提示词", style = type.titleSmall, color = colors.primary)
                 Text(if (basePrompt == null) "0.179.0 · 官方默认" else "0.179.0 · 自定义",
@@ -133,6 +142,7 @@ fun CodexPromptSection(
                 Text("实际会话还会使用模型专属指令和项目规则。", style = type.bodySmall, color = subtle)
             }
         }
+        if (selectedTab == 1) {
         Text("Agent 提示词", style = type.titleMedium)
         if (state.original == null) {
             SettingsGroup {
@@ -204,6 +214,20 @@ fun CodexPromptSection(
                 )
                 Button(onClick = viewModel::save, enabled = state.canSave, modifier = Modifier.fillMaxWidth()) {
                     Text(if (error != null) "重试保存" else "保存全局指令")
+                }
+            }
+        }
+        }
+        if (selectedTab == 2) {
+            SettingsGroup {
+                Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Text("Codex 做事说明", style = type.titleSmall, color = colors.primary)
+                    Text("每次 Codex 会话都会带上这段说明，用来约束执行流程、工具使用和最终回复格式。", style = type.bodySmall, color = subtle)
+                    SelectionContainer { Text(CODEX_DEVELOPER_INSTRUCTIONS, style = type.bodyMedium) }
+                    TextButton(onClick = {
+                        context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("Codex 做事说明", CODEX_DEVELOPER_INSTRUCTIONS))
+                    }) { Text("复制做事说明") }
                 }
             }
         }

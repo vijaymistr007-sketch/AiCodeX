@@ -1674,7 +1674,7 @@ class AIAgentViewModel @Inject constructor(
 
     /** 「思考自动展开」偏好：没有手动展开/收起记录的思考卡片默认是否展开正文。 */
     val autoExpandReasoning: StateFlow<Boolean> = generalSettingsRepository.autoExpandReasoningFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /**
      * 当前会话的消息状态：Room/AgentMessageDao 分页流。

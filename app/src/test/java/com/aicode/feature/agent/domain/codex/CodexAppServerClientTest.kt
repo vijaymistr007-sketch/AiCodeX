@@ -74,6 +74,21 @@ class CodexAppServerClientTest {
         }
     }
 
+    @Test fun cancellingBlockedHistoryQueryKeepsChatAlive() = runBlocking {
+        val client = client("exec sleep 15")
+        try {
+            client.start()
+            val query = async(start = CoroutineStart.UNDISPATCHED) {
+                client.request("thread/turns/list", buildJsonObject { put("data", "x".repeat(1048576)) }, false)
+            }
+            withTimeout(3_000) { query.cancelAndJoin() }
+            assertTrue(client.runningIn(profile))
+            assertFalse(client.disconnected.isCompleted)
+        } finally {
+            client.close()
+        }
+    }
+
     @Test fun cancellationBeforeTurnIdInvalidatesProcess() = runBlocking {
         val client = client("read -r request; read -r next")
         try {

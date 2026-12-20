@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.aicode.R
 import com.aicode.feature.agent.domain.codex.CodexBackend
 import com.aicode.feature.agent.domain.codex.CodexEvent
+import com.aicode.feature.agent.domain.codex.CodexProviderStore
 import com.aicode.feature.agent.domain.container.LinuxContainerEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -53,10 +54,16 @@ data class CodexRateLimits(
 /** 「Codex 登录」设置页的 ViewModel：账号状态、设备码登录、额度与 CLI 安装。 */
 @HiltViewModel
 class CodexAccountViewModel @Inject constructor(
-    private val codexBackend: CodexBackend,
+    providerStore: CodexProviderStore,
     private val engine: LinuxContainerEngine,
     @param:ApplicationContext private val context: Context
 ) : ViewModel() {
+
+    private val codexBackend = CodexBackend(engine, providerStore = providerStore)
+
+    override fun onCleared() {
+        codexBackend.close()
+    }
 
     private val _detection = MutableStateFlow<CodexBackend.Detection?>(null)
     val detection: StateFlow<CodexBackend.Detection?> = _detection.asStateFlow()

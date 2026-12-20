@@ -342,7 +342,7 @@ class SettingsViewModel @Inject constructor(
     private val _enterToSend = MutableStateFlow(false)
     val enterToSend: StateFlow<Boolean> = _enterToSend.asStateFlow()
 
-    private val _autoExpandReasoning = MutableStateFlow(true)
+    private val _autoExpandReasoning = MutableStateFlow(false)
     val autoExpandReasoning: StateFlow<Boolean> = _autoExpandReasoning.asStateFlow()
 
     private val _compactionThresholdPercent = MutableStateFlow(85)

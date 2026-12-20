@@ -47,6 +47,27 @@ class CodexBackendStartupTest {
         verify(exactly = 0) { anyConstructed<CodexAppServerClient>().close() }
     }
 
+    @Test fun openingAnotherChatKeepsFirstClientUntilItsRunFinishes() = runBlocking {
+        val first = backend.open(null, sessionId = "first")
+        val second = backend.open(null, sessionId = "second")
+        verify(exactly = 0) { anyConstructed<CodexAppServerClient>().close() }
+        backend.releaseRun("first", second)
+        verify(exactly = 0) { anyConstructed<CodexAppServerClient>().close() }
+        backend.releaseRun("first", first)
+        backend.releaseRun("second", second)
+        verify(exactly = 1) { anyConstructed<CodexAppServerClient>().close() }
+        assertEquals("second", backend.compactTarget.value?.sessionId)
+    }
+
+    @Test fun ambientClientCheckDoesNotReplaceRunningChat() = runBlocking {
+        every { anyConstructed<CodexAppServerClient>().runningIn(any()) } returns true
+        val session = backend.open(null, sessionId = "first", providerOverride = true to null)
+        assertEquals(true, backend.ensureClient())
+        verify(exactly = 0) { anyConstructed<CodexAppServerClient>().close() }
+        backend.releaseRun("first", session)
+        assertSame(session, backend.open(null, sessionId = "first", providerOverride = true to null))
+    }
+
     @Test fun disconnectedInitializationRetriesOnce() = runBlocking {
         var attempts = 0
         coEvery { anyConstructed<CodexAppServerClient>().initialize() } coAnswers {

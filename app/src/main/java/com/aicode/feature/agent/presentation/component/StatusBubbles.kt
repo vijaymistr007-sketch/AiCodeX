@@ -706,12 +706,10 @@ internal fun ReasoningBubble(
     scrollState: LazyListState = rememberLazyListState(),
     streamingCacheKey: String? = null,
 ) {
-    // 只在换会话/换轮时初始化展开态：live 变化（思考结束、多段思考切换）不能重置，
-    // 否则思考完成瞬间会折叠再展开，看起来一闪一闪。
-    var localExpanded by remember(sessionKey) { mutableStateOf(live || defaultExpanded) }
-    val expanded = if (live) localExpanded else expandedOverride ?: localExpanded
+    var localExpanded by remember(sessionKey) { mutableStateOf<Boolean?>(null) }
+    val expanded = expandedOverride ?: localExpanded ?: defaultExpanded
     val toggleExpanded: (Boolean) -> Unit = { next ->
-        if (!live && onExpandedChange != null) onExpandedChange(next) else localExpanded = next
+        if (onExpandedChange != null) onExpandedChange(next) else localExpanded = next
     }
     val latestToggleExpanded by rememberUpdatedState(toggleExpanded)
     // 存绝对起始时间戳而非累加

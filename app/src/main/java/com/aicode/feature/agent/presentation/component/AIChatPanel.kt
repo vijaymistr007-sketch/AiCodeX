@@ -333,7 +333,7 @@ fun AIChatPanel(
     // 思考卡片的展开态，同款快照。
     val reasoningExpansionOverrides = viewModel.reasoningExpansionOverrides
     val reasoningOverrideSnapshot = reasoningExpansionOverrides.toMap()
-    // 「思考自动展开」偏好：没有手动展开/收起记录的思考卡片默认展开。
+    val autoExpandReasoning by viewModel.autoExpandReasoning.collectAsStateWithLifecycle()
     val summariesEnabled = com.aicode.feature.settings.presentation.component.LocalShowReasoning.current
     // 正在执行的工具 id 集合：只让集合内容参与 remember key，避免实时输出逐字刷新导致整表重建。
     val runningToolIds by remember { derivedStateOf { runningTool.mapTo(HashSet()) { it.messageId } } }
@@ -680,7 +680,7 @@ fun AIChatPanel(
     // 避免思考还没打完、正文已开始导致两者叠着慢慢打。
     val reasoningTypewriter = rememberTypewriterStreamingText(
         text = displayStreamingReasoning ?: "",
-        active = showReasoning,
+        active = showReasoning && (lastStreamingAssistant?.let { reasoningOverrideSnapshot[it.messageId] } ?: autoExpandReasoning),
         sessionKey = lastStreamingAssistant?.messageId,
     )
 
@@ -1037,7 +1037,7 @@ fun AIChatPanel(
                     cache = markdownCache,
                     durationMs = reasoningDurations[item.message.id],
                     expandedOverride = reasoningOverrideSnapshot[item.message.id],
-                    defaultExpanded = false,
+                    defaultExpanded = autoExpandReasoning,
                     onExpandedChange = {
                         viewModel.setReasoningExpanded(item.message.id, it)
                         onToolItemToggled()
@@ -1111,7 +1111,7 @@ fun AIChatPanel(
                     onToolExpandedChange = { isExpanded -> viewModel.setToolExpanded(message.id, isExpanded) },
                     onToolToggle = onToolItemToggled,
                     reasoningExpandedOverride = reasoningOverrideSnapshot[message.id],
-                    reasoningDefaultExpanded = false,
+                    reasoningDefaultExpanded = autoExpandReasoning,
                     onReasoningExpandedChange = {
                         viewModel.setReasoningExpanded(message.id, it)
                         onToolItemToggled()
@@ -1278,7 +1278,7 @@ fun AIChatPanel(
                                         sessionKey = assistant.messageId,
                                         live = reasoningActive,
                                         expandedOverride = reasoningOverrideSnapshot[assistant.messageId],
-                                        defaultExpanded = false,
+                                        defaultExpanded = autoExpandReasoning,
                                         onExpandedChange = { expanded ->
                                             viewModel.setReasoningExpanded(assistant.messageId, expanded)
                                             onToolItemToggled()

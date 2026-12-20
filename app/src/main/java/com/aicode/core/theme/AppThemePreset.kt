@@ -57,7 +57,7 @@ data class AppThemePreset(
                 primary = Color(0xFF08775F),
                 secondary = Color(0xFF404442),
                 tertiary = Color(0xFFB45309),
-                background = Color(0xFFFAFAF8),
+                background = Color.White,
                 surface = Color(0xFFFFFFFF),
                 surfaceVariant = Color(0xFFF0F1EE),
                 onSurface = Color(0xFF0D0D0D),
@@ -87,7 +87,7 @@ data class AppThemePreset(
                 primary = Brand.Blue,
                 secondary = Color(0xFF0284C7),
                 tertiary = Color(0xFF16A34A),
-                background = Color(0xFFF4F5F7),
+                background = Color.White,
                 surface = Color(0xFFFFFFFF),
                 surfaceVariant = Color(0xFFEAF4FF),
                 onSurface = Color(0xFF0F172A),
@@ -112,7 +112,7 @@ data class AppThemePreset(
         /** App 默认配色。 */
         val DEFAULT = CODEX
 
-        /** 咖啡：暖赤陶 + 米白纸感，取自 Anthropic 品牌色。 */
+        /** 咖啡：暖赤陶，取自 Anthropic 品牌色。 */
         val COFFEE = fromSeeds(
             id = "coffee",
             nameRes = R.string.theme_preset_coffee,
@@ -120,8 +120,8 @@ data class AppThemePreset(
                 primary = Color(0xFFC15F3C),
                 secondary = Color(0xFF6A9BCC),
                 tertiary = Color(0xFF788C5D),
-                background = Color(0xFFF5F3EC),
-                surface = Color(0xFFFCFBF7),
+                background = Color.White,
+                surface = Color.White,
                 surfaceVariant = Color(0xFFEDEAE0),
                 onSurface = Color(0xFF141413),
                 onSurfaceVariant = Color(0xFF6B6761),
@@ -150,8 +150,8 @@ data class AppThemePreset(
                 primary = Color(0xFF3F4650),
                 secondary = Color(0xFF6B7280),
                 tertiary = Color(0xFF0E7490),
-                background = Color(0xFFF2F3F5),
-                surface = Color(0xFFFBFBFC),
+                background = Color.White,
+                surface = Color.White,
                 surfaceVariant = Color(0xFFE9EAED),
                 onSurface = Color(0xFF17191C),
                 onSurfaceVariant = Color(0xFF5C6169),
@@ -180,8 +180,8 @@ data class AppThemePreset(
                 primary = Color(0xFF15803D),
                 secondary = Color(0xFF0F766E),
                 tertiary = Color(0xFFB45309),
-                background = Color(0xFFF1F7F2),
-                surface = Color(0xFFFBFDFB),
+                background = Color.White,
+                surface = Color.White,
                 surfaceVariant = Color(0xFFE3EFE5),
                 onSurface = Color(0xFF12211A),
                 onSurfaceVariant = Color(0xFF4F6357),
@@ -254,8 +254,8 @@ fun deriveDynamicThemeColors(scheme: ColorScheme, dark: Boolean): AppThemeColors
         primary = scheme.primary,
         secondary = scheme.secondary,
         tertiary = scheme.tertiary,
-        background = scheme.background,
-        surface = scheme.surface,
+        background = if (dark) scheme.background else Color.White,
+        surface = if (dark) scheme.surface else Color.White,
         surfaceVariant = scheme.surfaceVariant,
         onSurface = scheme.onSurface,
         onSurfaceVariant = scheme.onSurfaceVariant,
@@ -264,7 +264,11 @@ fun deriveDynamicThemeColors(scheme: ColorScheme, dark: Boolean): AppThemeColors
     )
     return AppThemeColors(
         // surfaceTint 保持与自有主题一致，避免 M3 组件按高度叠加染色。
-        colorScheme = scheme.copy(surfaceTint = if (dark) Color.Transparent else scheme.surface),
+        colorScheme = scheme.copy(
+            background = seed.background,
+            surface = seed.surface,
+            surfaceTint = if (dark) Color.Transparent else seed.surface
+        ),
         semanticColors = deriveSemanticColors(seed, dark)
     )
 }

@@ -1129,6 +1129,7 @@ class AgentRunManager @Inject constructor(
             fileSnapshots.remove(sessionId)
             val userMsgId = UUID.randomUUID().toString()
             var aiLogSequence = 0
+            var openedSession: CodexSession? = null
             try {
                 sessionUseCase.beginRunRecovery(sessionId, userMsgId)
                 if (persistUserMessage && !isAutoTrigger) {
@@ -1178,6 +1179,7 @@ class AgentRunManager @Inject constructor(
                     rootEnabled = rootEnabled,
                     subagentMaxRunning = generalSettingsRepository.subagentMaxRunning()
                 )
+                openedSession = codex
                 val reply = CodexTurnReply()
                 val refresh = CodexStreamRefresh()
                 val reasoning = CodexSummary()
@@ -1732,7 +1734,7 @@ class AgentRunManager @Inject constructor(
                                 FileLogger.w(TAG, "Codex notice: ${ev.message}")
                             }
                             is CodexEvent.McpCall -> if (codex.ownsTurn(ev.threadId, ev.turnId)) {
-                                val routedId = routedItemId(ev.threadId, ev.requestId)
+                                val routedId = routedItemId(ev.threadId, "${assistantId}_${ev.requestId}")
                                 val item = buildJsonObject {
                                     put("id", ev.requestId)
                                     put("type", "mcpToolCall")
@@ -1803,7 +1805,7 @@ class AgentRunManager @Inject constructor(
                                 codex.respondMcp(ev.requestId, CodexMcpBridge.failure().response)
                             }
                             is CodexEvent.RootCall -> if (codex.ownsTurn(ev.threadId, ev.turnId) && !codex.isPlanMode) {
-                                val routedId = routedItemId(ev.threadId, ev.requestId)
+                                val routedId = routedItemId(ev.threadId, "${assistantId}_${ev.requestId}")
                                 val args = buildJsonObject { put("command", ev.command) }
                                 val display = args.toString()
                                 val state = CodexToolState(routedId, "tool_$routedId", CodexRootTool.NAME, display)
@@ -1933,7 +1935,7 @@ class AgentRunManager @Inject constructor(
                         }
                         withContext(Dispatchers.IO) { validateCodexUploads(attachments, inputImages, cwd) }
                     }
-                    val canSee = inputImages.isEmpty() || codexBackend.supportsImageInput(codex) != false
+                    val canSee = inputImages.isEmpty() || codexBackend.supportsImageInput(sessionId, codex) != false
                     val documents = if (attachments.isEmpty()) "" else withContext(Dispatchers.IO) {
                         codexDocumentInput(attachments, cwd)
                     }
@@ -2089,6 +2091,7 @@ class AgentRunManager @Inject constructor(
                 setAgentState(sessionId, AgentUIState.Error(e.message ?: "Codex 轮次失败"))
             } finally {
                 withContext(NonCancellable) {
+                    openedSession?.let { codexBackend.releaseRun(sessionId, it) }
                     sessionUseCase.finishRunRecovery(sessionId, userMsgId)
                 }
             }

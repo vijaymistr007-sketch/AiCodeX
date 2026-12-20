@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.feature.agent.domain.container.BackendExecutionContext
 import com.aicode.feature.agent.domain.container.ExecutionBackendRegistry
 import com.aicode.feature.workspace.data.repository.WorkspaceRepository
@@ -21,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 
 private const val MAX_BYTES = 512 * 1024L
 
@@ -74,9 +76,9 @@ internal fun ProjectInstructions(workspacePath: String, onDismiss: () -> Unit) {
     val vm: ProjectInstructionsViewModel = hiltViewModel()
     val root = remember { workspacePath }
     val path = "${root.trimEnd('/')}/AGENTS.md"
-    val project = remember { vm.projects.current.value }
+    val project by vm.projects.current.collectAsStateWithLifecycle()
     val backend = remember { vm.registry.currentBackend() }
-    val binding = remember { BackendExecutionContext.bind(backend, project) }
+    val binding = remember(backend, project) { BackendExecutionContext.bind(backend, project) }
     val scope = rememberCoroutineScope()
     var original by remember { mutableStateOf<InstructionsSnapshot?>(null) }
     var draft by remember { mutableStateOf("") }
@@ -97,14 +99,23 @@ internal fun ProjectInstructions(workspacePath: String, onDismiss: () -> Unit) {
                     "项目路径不匹配，请重新打开。"
                 }
                 var loaded: InstructionsSnapshot? = null
-                check(vm.projects.withCurrentWorkspace(project.ref) {
-                    val active = vm.projects.current.value
-                    check(active?.path == root && active.available && vm.projects.isInitializedForActiveBackend()) {
-                        "工作区已变化，请重新打开。"
+                var last: Throwable? = null
+                for (attempt in 0..2) {
+                    try {
+                        check(vm.projects.withCurrentWorkspace(project.ref) {
+                            val active = vm.projects.current.value
+                            check(active?.path == root && active.available) { "工作区已变化，请重新打开。" }
+                            loaded = vm.files.transferInstructions(root, backend.id, baseline, if (save) text else null)
+                            true
+                        }) { "项目已切换，请重新打开。" }
+                        break
+                    } catch (e: Throwable) {
+                        if (e is CancellationException) throw e
+                        last = e
+                        if (attempt < 2) delay(250L)
                     }
-                    loaded = vm.files.transferInstructions(root, backend.id, baseline, if (save) text else null)
-                    true
-                }) { "项目已切换，请重新打开。" }
+                }
+                if (loaded == null) throw requireNotNull(last)
                 checkNotNull(loaded)
             }
             if (save) onDismiss() else {
@@ -120,7 +131,9 @@ internal fun ProjectInstructions(workspacePath: String, onDismiss: () -> Unit) {
         }
     }
 
-    LaunchedEffect(Unit) { transfer(false) }
+    LaunchedEffect(project, backend, root) {
+        if (project != null) transfer(false)
+    }
     AlertDialog(
         onDismissRequest = close,
         title = { Text("项目指令") },

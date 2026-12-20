@@ -8,6 +8,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -126,6 +127,9 @@ class CodexBackend(
     private val clientMutex = Mutex()
     private var client: CodexAppServerClient? = null
     private var session: CodexSession? = null
+    private data class ChatRun(val session: CodexSession, val client: CodexAppServerClient)
+    // 从 open 返回到 turn/start 之间也必须保留客户端，此时还没有 turnId。
+    private val chatRuns = ConcurrentHashMap<String, ChatRun>()
     private data class SessionConfig(
         val project: String?, val cwd: String?, val model: String?, val effort: String?,
         val approval: String, val sandbox: String, val revision: String?, val sessionId: String?,
@@ -225,10 +229,14 @@ class CodexBackend(
                 val currentClient = client
                 if (sessionConfig == config && currentClient?.runningIn(profile) == true) {
                     if (deepSeek && !currentClient.dynamicTools.mcpLoaded) currentClient.loadMcpDynamicTools()
-                    if (owner == null || binding(currentClient).resumeId == existing.threadId) return@withLock existing
+                    if (owner == null || binding(currentClient).resumeId == existing.threadId) {
+                        if (owner != null) chatRuns[owner] = ChatRun(existing, currentClient)
+                        return@withLock existing
+                    }
                 }
             }
-            close()
+            check(owner == null || !chatRuns.containsKey(owner))
+            detachCurrent()
             var createdClient: CodexAppServerClient? = null
             var createdSession: CodexSession? = null
             var lastFailure: Throwable? = null
@@ -277,8 +285,16 @@ class CodexBackend(
                 _compactTarget.value = CompactTarget(sessionId, threadId)
             }
             clientRevision = launch?.revision
+            if (owner != null) chatRuns[owner] = ChatRun(s, created)
             s
         }
+    }
+
+    internal suspend fun releaseRun(owner: String, finished: CodexSession) = clientMutex.withLock {
+        val run = chatRuns[owner] ?: return@withLock
+        if (run.session !== finished) return@withLock
+        chatRuns.remove(owner)
+        if (finished !== session) run.client.close()
     }
 
     private val memoryThreads = mutableMapOf<String, Pair<String, String>>()
@@ -371,7 +387,8 @@ class CodexBackend(
     }
 
     suspend fun forgetSession(sessionId: String) = clientMutex.withLock {
-        if (sessionConfig?.sessionId == sessionId) close()
+        val run = chatRuns.remove(sessionId)
+        if (sessionConfig?.sessionId == sessionId) detachCurrent() else run?.client?.close()
         memoryThreads.remove(sessionId)
         if (threadDirectory != null) withContext(Dispatchers.IO) {
             Files.deleteIfExists(File(threadDirectory, fingerprint(sessionId)).toPath())
@@ -395,7 +412,8 @@ class CodexBackend(
         if (sessionConfig?.providerOverride?.first != true && clientRevision == launch?.revision &&
             client?.runningIn(profile) == true
         ) return@withLock true
-        close()
+        if (session != null && client?.runningIn(profile) == true) return@withLock true
+        detachCurrent()
         val c = CodexAppServerClient(
             engine = engine,
             projectPath = projectPath,
@@ -479,13 +497,13 @@ class CodexBackend(
         val imageInput: Boolean? = null
     )
 
-    internal suspend fun supportsImageInput(target: CodexSession): Boolean? {
+    internal suspend fun supportsImageInput(owner: String, target: CodexSession): Boolean? {
         target.imageInput?.let { return it }
         val id = target.resolvedModel ?: return null
-        val connection = client?.takeIf { session === target } ?: return null
+        val connection = chatRuns[owner]?.takeIf { it.session === target }?.client ?: return null
         return try {
             kotlinx.coroutines.withTimeoutOrNull(4000L) {
-                collectModels { connection.request(CodexMethods.MODEL_LIST, it) }
+                collectModels { connection.request(CodexMethods.MODEL_LIST, it, closeOnFailure = false) }
                     .firstOrNull { it.id == id }?.imageInput
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -620,7 +638,7 @@ class CodexBackend(
         return clientMutex.withLock {
             check(selected())
             saveThread(owner.id, scope, id)
-            if (sessionConfig?.sessionId == owner.id) close()
+            if (sessionConfig?.sessionId == owner.id) detachCurrent()
             id
         }
     }
@@ -754,16 +772,16 @@ class CodexBackend(
     internal suspend fun callMcpTool(
         target: CompactTarget, callerThreadId: String, server: String, environmentId: String?, tool: String,
         arguments: JsonObject, turnId: String?
-    ): McpToolOutput = clientMutex.withLock {
-        val c = client ?: return@withLock CodexMcpBridge.failure()
-        val s = session ?: return@withLock CodexMcpBridge.failure()
-        fun current() = client === c && session === s && target == compactTarget.value &&
-            target.sessionId == sessionConfig?.sessionId && s.threadId == target.threadId &&
+    ): McpToolOutput {
+        val run = chatRuns[target.sessionId] ?: return CodexMcpBridge.failure()
+        val c = run.client
+        val s = run.session
+        fun current() = chatRuns[target.sessionId] === run && s.threadId == target.threadId &&
             s.isRelatedThread(callerThreadId) && (turnId == null || s.ownsTurn(callerThreadId, turnId))
         if (!CodexMcpBridge.validNames(server, environmentId, tool) || !current()) {
-            return@withLock CodexMcpBridge.failure()
+            return CodexMcpBridge.failure()
         }
-        try {
+        return try {
             val result = c.request(CodexMethods.MCP_TOOL_CALL, buildJsonObject {
                 put("threadId", callerThreadId)
                 put("server", server)
@@ -845,13 +863,19 @@ class CodexBackend(
         return runCatching { s.steer(text); true }.getOrDefault(false)
     }
 
-    /** 关闭会话与子进程。 */
-    fun close() {
+    private fun detachCurrent() {
+        val retained = sessionConfig?.sessionId?.let { chatRuns[it] }
+        if (retained?.client !== client) client?.close()
         _compactTarget.value = null
         session = null
         sessionConfig = null
         clientRevision = null
-        client?.close()
         client = null
+    }
+
+    fun close() {
+        detachCurrent()
+        chatRuns.values.forEach { it.client.close() }
+        chatRuns.clear()
     }
 }

@@ -215,12 +215,14 @@ class CodexAppServerClient(
             pending[id] = deferred
         }
         try {
+            val query = method == CodexMethods.MODEL_LIST || method == CodexMethods.MCP_STATUS_LIST ||
+                method == "thread/turns/list" || method == "thread/backgroundTerminals/list" || method == "fuzzyFileSearch"
             val response = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
-                writeLine(json.encodeToString(CodexRpcRequest.serializer(), payload))
+                writeLine(json.encodeToString(CodexRpcRequest.serializer(), payload), query)
                 deferred.await()
             } ?: run {
                 val reason = "请求 $method 超时（${REQUEST_TIMEOUT_MS}ms）"
-                if (closeOnFailure) terminate(reason)
+                if (closeOnFailure && !query) terminate(reason)
                 throw CodexException(message = reason)
             }
             response.error?.let {
@@ -293,7 +295,7 @@ class CodexAppServerClient(
         }
     }
 
-    private suspend fun writeLine(line: String) {
+    private suspend fun writeLine(line: String, query: Boolean = false) {
         val sent = CompletableDeferred<Unit>()
         val writing = scope.launch {
             try {
@@ -304,6 +306,8 @@ class CodexAppServerClient(
                     w.flush()
                 }
                 sent.complete(Unit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 sent.completeExceptionally(CodexException(message = "写入 stdin 失败", cause = e))
                 terminate("写入 stdin 失败")
@@ -324,7 +328,8 @@ class CodexAppServerClient(
                 throw CodexException(message = "写入 stdin 超时")
             }
         } catch (e: CancellationException) {
-            if (!sent.isCompleted) close()
+            // 取消只读查询时丢弃排队中的写入；已开始的整行仍由独立写协程写完。
+            if (query) writing.cancel() else if (!sent.isCompleted) close()
             throw e
         }
     }
