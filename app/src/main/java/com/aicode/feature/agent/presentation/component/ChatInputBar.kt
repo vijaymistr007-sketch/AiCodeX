@@ -19,13 +19,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,7 +43,6 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -64,13 +61,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import android.view.KeyEvent
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -85,10 +79,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import com.aicode.R
 import com.aicode.core.theme.Brand
 import com.aicode.core.theme.Radius
@@ -114,7 +104,6 @@ import compose.icons.feathericons.BarChart2
 import compose.icons.feathericons.Camera
 import compose.icons.feathericons.Check
 import compose.icons.feathericons.ChevronDown
-import compose.icons.feathericons.ChevronRight
 import compose.icons.feathericons.ChevronUp
 import compose.icons.feathericons.Copy
 import compose.icons.feathericons.FileText
@@ -123,8 +112,6 @@ import compose.icons.feathericons.Pause
 import compose.icons.feathericons.Play
 import compose.icons.feathericons.Target
 import compose.icons.feathericons.X
-import compose.icons.feathericons.Maximize
-import compose.icons.feathericons.Minimize
 import compose.icons.feathericons.Plus
 import compose.icons.feathericons.Square
 import compose.icons.feathericons.Shield
@@ -137,29 +124,6 @@ private val INPUT_BAR_MASK_HEIGHT = 110.dp
 /** 输入框高度上下限：超过上限后文本在框内滚动。与 TextField 的 heightIn 一致。 */
 private val INPUT_FIELD_MIN_HEIGHT = 44.dp
 private val INPUT_FIELD_MAX_HEIGHT = 140.dp
-
-@Composable
-private fun Modifier.focusShortcut(selection: TextRange, sessionId: String? = null, toggle: () -> Unit): Modifier {
-    var prefixTime by remember(sessionId) { mutableStateOf<Long?>(null) }
-    return onFocusChanged { if (!it.isFocused) prefixTime = null }
-        .onPreviewKeyEvent { event ->
-            val key = event.nativeKeyEvent
-            if (key.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
-            val prefix = prefixTime
-            prefixTime = null
-            if (key.keyCode == KeyEvent.KEYCODE_X && key.hasModifiers(KeyEvent.META_CTRL_ON)) {
-                if (!selection.collapsed) return@onPreviewKeyEvent false
-                if (key.repeatCount == 0) prefixTime = key.eventTime
-                true
-            } else if (prefix != null && key.eventTime - prefix in 0L..1500L &&
-                key.keyCode == KeyEvent.KEYCODE_O && key.repeatCount == 0 &&
-                (key.hasNoModifiers() || key.hasModifiers(KeyEvent.META_CTRL_ON))
-            ) {
-                toggle()
-                true
-            } else false
-        }
-}
 
 @Composable
 internal fun ChatInputBar(
@@ -214,7 +178,6 @@ internal fun ChatInputBar(
     var showToolsPanel by remember(sessionId) { mutableStateOf(false) }
     val softwareKeyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    var showFullScreenInput by remember(sessionId) { mutableStateOf(false) }
     var showTokenUsage by remember(sessionId) { mutableStateOf(false) }
     // TextField 的 String 重载在整串替换时会保留旧 selection 下标（点快捷命令补全时光标会停在中间），
     // 这里自持 TextFieldValue：外部改值时把光标移到末尾。
@@ -309,7 +272,7 @@ internal fun ChatInputBar(
                 )
             }
 
-            if (!showFullScreenInput && inputFieldValue.text == value) {
+            if (inputFieldValue.text == value) {
                 ChatSlashMenu(inputFieldValue, dashboardBodyMaxHeight) { draft ->
                     inputFieldValue = draft
                     onValueChange(draft.text)
@@ -334,7 +297,6 @@ internal fun ChatInputBar(
                         autoApprove = autoApprove,
                         autoApproveDescription = autoApproveDescription,
                         onAutoApproveChange = onAutoApproveChange,
-                        onOpenToolPermissions = { showToolsPanel = false; onOpenToolPermissions() },
                         sessionId = sessionId,
                         modelSwitchEnabled = modelSwitchEnabled,
                         onOpenModelSettings = onOpenModelSettings,
@@ -342,8 +304,7 @@ internal fun ChatInputBar(
                         tokenEstimatePending = tokenEstimatePending,
                         tokenProgress = tokenProgress,
                         tokenEstimated = tokenEstimated,
-                        onShowTokenUsage = { showToolsPanel = false; showTokenUsage = true },
-                        onOpenFullScreenInput = { showToolsPanel = false; showFullScreenInput = true }
+                        onShowTokenUsage = { showToolsPanel = false; showTokenUsage = true }
                     )
                 }
                 Column(
@@ -391,7 +352,6 @@ internal fun ChatInputBar(
                             .weight(1f)
                             .heightIn(min = INPUT_FIELD_MIN_HEIGHT, max = INPUT_FIELD_MAX_HEIGHT)
                             .focusRequester(inputFocus)
-                            .focusShortcut(inputFieldValue.selection, sessionId) { showFullScreenInput = true }
                             .onFocusChanged { if (it.isFocused) showToolsPanel = false },
                         placeholder = {
                             Text(
@@ -414,15 +374,6 @@ internal fun ChatInputBar(
                             disabledIndicatorColor = Color.Transparent
                         )
                     )
-                    IconButton(onClick = { showFullScreenInput = true }, modifier = Modifier.size(36.dp)) {
-                        ThemeIcon(
-                            key = "chat.expandInput",
-                            imageVector = FeatherIcons.Maximize,
-                            contentDescription = stringResource(R.string.chat_input_expand),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
                     SendButton(
                         canSend = canSend,
                         hasContent = hasContent,
@@ -437,18 +388,6 @@ internal fun ChatInputBar(
             }
             }
         }
-    }
-
-    if (showFullScreenInput) {
-        FullScreenInputDialog(
-            value = inputFieldValue,
-            onValueChange = updateDraft,
-            placeholder = stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_edit_dialog_hint),
-            onDismiss = {
-                showFullScreenInput = false
-                inputFocus.requestFocus()
-            }
-        )
     }
 
     if (showTokenUsage && tokenUsage != null) {
@@ -473,7 +412,6 @@ private fun ComposerToolsPanel(
     autoApprove: Boolean,
     autoApproveDescription: String,
     onAutoApproveChange: (Boolean) -> Unit,
-    onOpenToolPermissions: () -> Unit,
     sessionId: String,
     modelSwitchEnabled: Boolean,
     onOpenModelSettings: () -> Unit,
@@ -481,8 +419,7 @@ private fun ComposerToolsPanel(
     tokenEstimatePending: Boolean,
     tokenProgress: Float,
     tokenEstimated: Boolean,
-    onShowTokenUsage: () -> Unit,
-    onOpenFullScreenInput: () -> Unit
+    onShowTokenUsage: () -> Unit
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
@@ -553,24 +490,6 @@ private fun ComposerToolsPanel(
                     modifier = Modifier.semantics { contentDescription = autoApproveDescription }
                 )
             }
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.md))
-                    .clickable(onClick = onOpenToolPermissions)
-                    .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(FeatherIcons.Shield, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                Column(Modifier.weight(1f).padding(horizontal = Spacing.sm)) {
-                    Text(stringResource(R.string.settings_permissions), style = MaterialTheme.typography.bodyMedium)
-                    Text(stringResource(R.string.chat_composer_tool_permissions_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Icon(FeatherIcons.ChevronRight, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            }
             Text(stringResource(R.string.chat_composer_model_title),
                 Modifier.padding(start = Spacing.xs), style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -581,20 +500,6 @@ private fun ComposerToolsPanel(
                     onOpenSettings = onOpenModelSettings,
                     showModelName = true
                 )
-            }
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.md))
-                    .clickable(onClick = onOpenFullScreenInput)
-                    .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(FeatherIcons.Maximize, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                Text(stringResource(R.string.chat_input_expand),
-                    Modifier.weight(1f).padding(start = Spacing.sm), style = MaterialTheme.typography.bodySmall)
-                Icon(FeatherIcons.ChevronRight, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }
             if (tokenUsage != null) {
                 Row(
@@ -651,99 +556,6 @@ private fun ComposerToolTile(
         Text(title, Modifier.padding(top = Spacing.xs), style = MaterialTheme.typography.labelMedium,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun FullScreenInputDialog(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
-    placeholder: String,
-    onDismiss: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            // 不设则 dialog window 是 WRAP_CONTENT，内容铺不满屏
-            usePlatformDefaultWidth = false,
-            // 不设则内容被系统栏 inset 挤进安全区，底色在状态栏处断开、露出后面的聊天界面
-            decorFitsSystemWindows = false
-        )
-    ) {
-        // dialog 有自己的 window：系统栏图标色要单独按当前主题设置，否则浅色主题下状态栏图标压在浅底上看不见。
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        val lightBackground = MaterialTheme.colorScheme.background.luminance() > 0.5f
-        SideEffect {
-            dialogWindow?.let { window ->
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = lightBackground
-                    isAppearanceLightNavigationBars = lightBackground
-                }
-            }
-        }
-
-        val imeInset = rememberImeBottomInset()
-        val focusRequester = remember { FocusRequester() }
-        // 打开即聚焦，键盘不停，可以接着往下写。
-        LaunchedEffect(Unit) { focusRequester.requestFocus() }
-
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .padding(bottom = imeInset)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Spacing.md, vertical = Spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.chat_input_fullscreen_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = onDismiss) {
-                        ThemeIcon(
-                            key = "chat.collapseInput",
-                            imageVector = FeatherIcons.Minimize,
-                            contentDescription = stringResource(R.string.common_collapse_action),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                TextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .focusRequester(focusRequester)
-                        .focusShortcut(value.selection, toggle = onDismiss),
-                    placeholder = {
-                        Text(
-                            placeholder,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent
-                    )
-                )
-            }
-        }
     }
 }
 

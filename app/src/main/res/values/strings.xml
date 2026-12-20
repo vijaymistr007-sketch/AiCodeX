@@ -617,7 +617,6 @@
     <string name="chat_add_attachment">添加附件</string>
     <string name="chat_composer_open_tools">展开输入工具</string>
     <string name="chat_composer_auto_approve_hint">常规操作自动审批：%1$s</string>
-    <string name="chat_composer_tool_permissions_desc">管理命令、文件与工具调用规则</string>
     <string name="chat_composer_model_title">切换模型和思考强度</string>
     <string name="chat_take_photo">拍照</string>
     <string name="chat_reasoning_effort">思考强度</string>
@@ -1112,12 +1111,10 @@
     <!-- Chat Input Bar -->
     <string name="chat_input_placeholder">给 Codex 发消息…</string>
     <string name="chat_queue_hint">AI 正在处理中，回车发送将自动排队</string>
-    <string name="chat_input_expand">展开输入框</string>
     <string name="chat_mention_loading">正在加载文件列表…</string>
     <string name="chat_mention_unavailable">容器未就绪，无法搜索文件</string>
     <string name="chat_mention_error">加载文件列表失败</string>
     <string name="chat_mention_empty">没有匹配的文件</string>
-    <string name="chat_input_fullscreen_title">全屏输入</string>
     <string name="chat_queue_title">待发送队列（%1$d）</string>
     <string name="chat_queue_title_stopping">上一轮正在停止，随后发送（%1$d）</string>
     <string name="chat_queue_remove">移除排队消息</string>
