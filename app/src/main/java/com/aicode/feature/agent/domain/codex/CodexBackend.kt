@@ -8,7 +8,9 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -227,33 +229,46 @@ class CodexBackend(
                 }
             }
             close()
-            val created = CodexAppServerClient(
-                engine = engine,
-                projectPath = projectPath,
-                programArgs = configuredArgs + listOf("app-server", "--listen", "stdio://"),
-                extraEnv = launch?.env.orEmpty(),
-                runtimeProfile = profile,
-                pluginTools = config.pluginTools,
-                rootEnabled = config.rootEnabled
-            )
-            val s: CodexSession
-            try {
-                if (deepSeek) {
+            var createdClient: CodexAppServerClient? = null
+            var createdSession: CodexSession? = null
+            var lastFailure: Throwable? = null
+            for (attempt in 0..1) {
+                val created = CodexAppServerClient(
+                    engine = engine,
+                    projectPath = projectPath,
+                    programArgs = configuredArgs + listOf("app-server", "--listen", "stdio://"),
+                    extraEnv = launch?.env.orEmpty(),
+                    runtimeProfile = profile,
+                    pluginTools = config.pluginTools,
+                    rootEnabled = config.rootEnabled
+                )
+                var initialized = false
+                try {
                     created.initialize()
-                    created.loadMcpDynamicTools()
+                    initialized = true
+                    if (deepSeek) created.loadMcpDynamicTools()
+                    val plan = binding(created)
+                    val candidate = CodexSession(created, cwd = cwd, model = config.model, baseInstructions = baseInstructions,
+                        effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode,
+                        resumeId = plan.resumeId, expectedProvider = provider, historyFallback = plan.history,
+                        imageInput = launch?.profiles?.get(modelId.orEmpty())?.imageInput)
+                    val id = candidate.start()
+                    val scope = if (saved == null && deepSeek) binding(created).scope else plan.scope
+                    if (owner != null && saved != (scope to id)) saveThread(owner, scope, id)
+                    createdClient = created
+                    createdSession = candidate
+                    break
+                } catch (e: Throwable) {
+                    val retryable = !initialized && e is CodexException && e.rpcCode == null && created.disconnected.isCompleted
+                    created.close()
+                    if (e is CancellationException || !retryable) throw e
+                    lastFailure = e
+                    FileLogger.w(TAG, "Codex 执行环境启动第 ${attempt + 1} 次失败${if (attempt == 0) "，正在自动重试" else ""}", e)
+                    if (attempt == 0) delay(200L)
                 }
-                val plan = binding(created)
-                s = CodexSession(created, cwd = cwd, model = config.model, baseInstructions = baseInstructions,
-                    effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode,
-                    resumeId = plan.resumeId, expectedProvider = provider, historyFallback = plan.history,
-                    imageInput = launch?.profiles?.get(modelId.orEmpty())?.imageInput)
-                val id = s.start()
-                val scope = if (saved == null && deepSeek) binding(created).scope else plan.scope
-                if (owner != null && saved != (scope to id)) saveThread(owner, scope, id)
-            } catch (e: Throwable) {
-                created.close()
-                throw e
             }
+            val created = createdClient ?: throw requireNotNull(lastFailure)
+            val s = requireNotNull(createdSession)
             client = created
             session = s
             sessionConfig = config

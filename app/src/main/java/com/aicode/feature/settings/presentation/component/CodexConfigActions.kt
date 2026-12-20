@@ -8,6 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.aicode.R
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.aicode.core.theme.Spacing
 import com.aicode.feature.agent.domain.codex.*
@@ -33,6 +35,7 @@ internal fun CodexConfigActions(model: NativeExtensionsViewModel = hiltViewModel
 @Composable
 private fun ConfigDialog(page: ConfigPage, backend: CodexBackend, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val readFailure = stringResource(R.string.codex_read_retry)
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var features by remember { mutableStateOf(emptyList<RuntimeFeature>()) }
@@ -51,7 +54,7 @@ private fun ConfigDialog(page: ConfigPage, backend: CodexBackend, onClose: () ->
             finally { busy = false }
         }
     }
-    fun refresh() = runAction("读取失败，请检查 CLI 连接后刷新。") {
+    fun refresh() = runAction(readFailure) {
         when (page) {
             ConfigPage.Features -> features = runtimeFeatures { backend.extensionRequest("experimentalFeature/list", it) }
             ConfigPage.Import -> {

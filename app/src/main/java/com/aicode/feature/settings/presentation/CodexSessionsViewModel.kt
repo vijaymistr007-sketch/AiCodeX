@@ -88,7 +88,7 @@ class CodexSessionsViewModel @Inject constructor(
                 if (terminalTarget.value != target) return@launch
                 val page = response?.toTerminalPage(target)
                 _terminals.value = when {
-                    page == null -> TerminalPage(target, notice = if (stop == null) "读取失败，请检查连接和 Codex 版本" else "无法确认终止结果，请刷新")
+                    page == null -> TerminalPage(target, notice = if (stop == null) context.getString(R.string.codex_read_retry) else "无法确认终止结果，请刷新")
                     !sent -> page.copy(notice = "终止请求失败，请检查列表")
                     stop == null -> page
                     page.rows.any { it.processId == stop.processId } -> page.copy(notice = "该终端仍在列表中，请稍后刷新")

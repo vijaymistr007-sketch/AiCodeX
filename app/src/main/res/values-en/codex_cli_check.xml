@@ -2,8 +2,8 @@
     <string name="codex_check_cli">Codex CLI in container</string>
     <string name="codex_check_missing">CLI unavailable. Check the container and PATH.</string>
     <string name="codex_check_version">CLI version</string>
-    <string name="codex_check_connection">Local app-server connection</string>
-    <string name="codex_check_ok">Connected</string>
-    <string name="codex_check_failed">Connection unverified. Check the container and refresh.</string>
+    <string name="codex_check_connection">Codex runtime</string>
+    <string name="codex_check_ok">Ready</string>
+    <string name="codex_check_failed">Temporarily unavailable. Try again later.</string>
     <string name="codex_check_idle">Not checked</string>
 </resources>

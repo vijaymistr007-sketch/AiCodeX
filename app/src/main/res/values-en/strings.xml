@@ -2758,7 +2758,7 @@
     <string name="common_loading">Loading…</string>
     <string name="settings_agent_engine">Agent engine</string>
     <string name="settings_agent_engine_codex">Codex CLI</string>
-    <string name="settings_agent_engine_codex_desc">External Codex app-server, JSON-RPC over stdio</string>
+    <string name="settings_agent_engine_codex_desc">Built-in Codex engine, ready when you send a message</string>
     <string name="settings_agent_engine_active">Active</string>
     <string name="settings_agent_engine_auto_approve">Auto-approve</string>
     <string name="settings_agent_engine_auto_approve_desc">Automatically approve routine commands and file operations, built-in browser actions and local previews (including localhost and 127.0.0.1 page results), and routine MCP and plugin calls. Sending external web content to Codex and actions requiring your involvement, such as entering credentials, still require confirmation. You can also toggle this from the chat composer.</string>

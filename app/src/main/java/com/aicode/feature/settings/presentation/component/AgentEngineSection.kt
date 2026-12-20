@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.R
-import com.aicode.core.theme.semanticColors
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import com.aicode.core.ui.AppSwitch
@@ -73,8 +72,6 @@ internal fun CodexOverview(
         ) {
             Box(Modifier.size(if (home) 52.dp else 44.dp).background(colors.onSurface, RoundedCornerShape(Radius.mdLarge)), Alignment.Center) {
                 Icon(FeatherIcons.Terminal, null, Modifier.size(if (home) 32.dp else 24.dp), tint = colors.surface)
-                if (home) Box(Modifier.align(Alignment.BottomCenter).size(Spacing.xl, Spacing.xs)
-                    .background(MaterialTheme.semanticColors.success, RoundedCornerShape(Radius.xs)))
             }
             Column(Modifier.weight(1f).padding(horizontal = Spacing.md)) {
                 Text(stringResource(if (onOpen == null) R.string.settings_agent_engine_codex else R.string.cx_engine),

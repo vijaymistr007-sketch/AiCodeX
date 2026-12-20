@@ -4,7 +4,7 @@
     <string name="cx_session_official">Official</string>
     <string name="cx_session_missing">Provider removed</string>
     <string name="cx_engine">Codex settings</string>
-    <string name="cx_connection">Account and connection</string>
+    <string name="cx_connection">Account and providers</string>
     <string name="cx_default_source">CLI defaults</string>
     <string name="cx_provider_count">%1$d configured</string>
     <string name="cx_models">Model and reasoning</string>
@@ -23,4 +23,8 @@
     <string-array name="cx_efforts"><item>Default</item><item>Low</item><item>Medium</item><item>High</item><item>Extra high</item></string-array>
     <string name="cx_show_summary">Show reasoning summaries</string>
     <string name="cx_summary_hint">Stream model summaries without changing reasoning effort</string>
+    <string name="codex_read_retry">Could not read the data. Try again later.</string>
+    <string name="codex_list_retry">Could not load the list. Try again later.</string>
+    <string name="codex_tool_result_unconfirmed">The result could not be confirmed. Check whether the tool ran before repeating the action.</string>
+    <string name="codex_no_active_session">No active session. Send a message to get started.</string>
 </resources>

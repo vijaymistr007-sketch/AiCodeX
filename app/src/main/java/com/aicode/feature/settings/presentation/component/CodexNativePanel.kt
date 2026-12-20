@@ -7,6 +7,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.aicode.R
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -27,6 +29,7 @@ class NativeExtensionsViewModel @Inject constructor(val backend: CodexBackend) :
 internal fun NativeExtensions(mcp: Boolean, model: NativeExtensionsViewModel = hiltViewModel()) {
     var page by remember(mcp) { mutableStateOf(if (mcp) ExtensionPage.Mcp else ExtensionPage.Skills) }
     val thread = if (mcp) model.backend.compactTarget.collectAsState().value?.threadId else null
+    val listFailure = stringResource(R.string.codex_list_retry)
     key(page, thread) {
         val scope = rememberCoroutineScope()
         val browser = LocalUriHandler.current
@@ -68,7 +71,7 @@ internal fun NativeExtensions(mcp: Boolean, model: NativeExtensionsViewModel = h
                     error = when {
                         mcp && action != null -> "无法启动 OAuth，请检查服务配置、HTTPS 授权地址和浏览器。"
                         action != null && notice == null -> "操作未确认，请刷新状态后重试。"
-                        else -> "无法读取列表，请检查 Codex 连接后刷新。"
+                        else -> listFailure
                     }
                 } finally {
                     busy = false
@@ -137,6 +140,7 @@ private fun NativeToolDialog(backend: CodexBackend, thread: String, item: Native
     val server = requireNotNull(item.server)
     var selected by remember { mutableStateOf<NativeMcpTool?>(null) }
     var input by remember { mutableStateOf("{}") }
+    val unconfirmedResult = stringResource(R.string.codex_tool_result_unconfirmed)
     var confirmedArgs by remember { mutableStateOf<JsonObject?>(null) }
     var running by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -194,7 +198,7 @@ private fun NativeToolDialog(backend: CodexBackend, thread: String, item: Native
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {
-                                result = "无法确认调用结果，请检查线程、连接和工具状态，避免重复执行。"
+                                result = unconfirmedResult
                             } finally {
                                 running = false
                             }

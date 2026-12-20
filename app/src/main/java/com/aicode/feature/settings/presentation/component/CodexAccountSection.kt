@@ -232,17 +232,6 @@ fun CodexAccountSection(
                     CliNotes("官方 ${release.version} · 英文更新说明", release.notes)
                 }
             }
-            SettingsDivider()
-            SettingsRow(
-                icon = FeatherIcons.Link,
-                title = stringResource(R.string.codex_check_connection),
-                subtitle = stringResource(when (probe) {
-                    Probe.IDLE -> R.string.codex_check_idle
-                    Probe.CHECKING -> R.string.codex_login_loading
-                    Probe.FAILED -> R.string.codex_check_failed
-                    Probe.INVALID_ACCOUNT, Probe.VERIFIED -> R.string.codex_check_ok
-                })
-            )
         }
 
         SettingsGroupHeader(text = stringResource(R.string.codex_login_account_title))

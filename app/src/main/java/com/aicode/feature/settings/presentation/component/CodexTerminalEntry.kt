@@ -7,6 +7,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.aicode.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.core.theme.Spacing
@@ -105,7 +107,7 @@ internal fun TerminalDialog(
                 } else Text("会话后台任务仅支持查看和终止。", style = MaterialTheme.typography.bodySmall)
                 val thread = target?.threadId
                 if (thread == null) {
-                    Text("暂无已连接的 Codex 会话，请先在聊天中启动会话。")
+                    Text(stringResource(R.string.codex_no_active_session))
                 } else {
                     Text(if (link != null && link.threadId != link.target.threadId) "子线程 · $thread" else "活动会话 · $thread", style = MaterialTheme.typography.bodySmall)
                     if (page.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
