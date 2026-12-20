@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.webp" width="112" alt="AiCodex" />
+  <img src="docs/icon-fox.webp" width="112" alt="AiCodex" />
   <h1 align="center">AiCodex</h1>
   <p align="center">
     Android 上的移动编程工作台 · Codex CLI 引擎 · 代码编辑器 · Linux 终端 · Git

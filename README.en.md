@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.webp" width="112" alt="AiCodex" />
+  <img src="docs/icon-fox.webp" width="112" alt="AiCodex" />
   <h1 align="center">AiCodex</h1>
   <p align="center">
     Mobile coding workbench for Android · Codex CLI engine · Code editor · Linux terminal · Git
