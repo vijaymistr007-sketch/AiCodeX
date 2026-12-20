@@ -19,20 +19,20 @@
 <p align="center">
   <table>
     <tr>
-      <td align="center"><img src="docs/screenshots/home.png" alt="AiCodex 主页 - AI 对话界面" width="270"/></td>
-      <td align="center"><img src="docs/screenshots/git.png" alt="AiCodex Git 集成 - 提交记录与分支管理" width="270"/></td>
+      <td align="center"><img src="docs/screenshots/splash.jpg" alt="AiCodex 启动页 - 小狐狸" width="270"/></td>
+      <td align="center"><img src="docs/screenshots/codex-settings.jpg" alt="AiCodex Codex 设置 - 模型与推理" width="270"/></td>
     </tr>
     <tr>
-      <td align="center">主页 · AI 对话</td>
-      <td align="center">Git · 提交历史</td>
+      <td align="center">启动 · 小狐狸</td>
+      <td align="center">Codex 设置</td>
     </tr>
     <tr>
-      <td align="center"><img src="docs/screenshots/container.png" alt="AiCodex 容器设置 - 容器镜像管理" width="270"/></td>
-      <td align="center"><img src="docs/screenshots/models.png" alt="AiCodex 模型列表 - 多供应商模型管理" width="270"/></td>
+      <td align="center"><img src="docs/screenshots/sidebar.jpg" alt="AiCodex 侧边栏 - 工作区与 Codex 工作区" width="270"/></td>
+      <td align="center"><img src="docs/screenshots/home.jpg" alt="AiCodex 新会话主页" width="270"/></td>
     </tr>
     <tr>
-      <td align="center">容器 · 镜像管理</td>
-      <td align="center">模型 · 列表配置</td>
+      <td align="center">侧边栏 · 工作区</td>
+      <td align="center">新会话 · 主页</td>
     </tr>
   </table>
 </p>

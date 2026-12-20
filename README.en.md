@@ -19,20 +19,20 @@
 <p align="center">
   <table>
     <tr>
-      <td align="center"><img src="docs/screenshots/home.png" alt="AiCodex home - AI chat interface" width="270"/></td>
-      <td align="center"><img src="docs/screenshots/git.png" alt="AiCodex Git integration - commit history and branch management" width="270"/></td>
+      <td align="center"><img src="docs/screenshots/splash.jpg" alt="AiCodex splash - fox mascot" width="270"/></td>
+      <td align="center"><img src="docs/screenshots/codex-settings.jpg" alt="AiCodex Codex settings - models and reasoning" width="270"/></td>
     </tr>
     <tr>
-      <td align="center">Home · AI Chat</td>
-      <td align="center">Git · Commit History</td>
+      <td align="center">Splash · Fox Mascot</td>
+      <td align="center">Codex Settings</td>
     </tr>
     <tr>
-      <td align="center"><img src="docs/screenshots/container.png" alt="AiCodex container settings - container image management" width="270"/></td>
-      <td align="center"><img src="docs/screenshots/models.png" alt="AiCodex model list - multi-provider model management" width="270"/></td>
+      <td align="center"><img src="docs/screenshots/sidebar.jpg" alt="AiCodex sidebar - workspace and Codex workspace" width="270"/></td>
+      <td align="center"><img src="docs/screenshots/home.jpg" alt="AiCodex new session home" width="270"/></td>
     </tr>
     <tr>
-      <td align="center">Container · Image Manager</td>
-      <td align="center">Models · Provider List</td>
+      <td align="center">Sidebar · Workspace</td>
+      <td align="center">New Session · Home</td>
     </tr>
   </table>
 </p>
