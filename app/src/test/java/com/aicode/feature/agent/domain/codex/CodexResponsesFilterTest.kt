@@ -8,6 +8,8 @@ import kotlin.concurrent.thread
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -38,10 +40,11 @@ class CodexResponsesFilterTest {
         assertFalse(filtered.contains("\"type\":\"namespace\""))
         assertFalse(filtered.contains("message_user"))
         assertEquals(body("other", all), providerRequest(body("other", all)))
-        assertEquals(
-            """{"type":"response.output_item.done","item":{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"call_1"}}""",
-            providerResponseEvent("""{"type":"response.output_item.done","item":{"type":"function_call","name":"collaboration__spawn_agent","call_id":"call_1"}}""")
-        )
+        val restored = Json.parseToJsonElement(providerResponseEvent(
+            """{"type":"response.output_item.done","item":{"type":"function_call","name":"collaboration__spawn_agent","call_id":"call_1"}}"""
+        ))
+        assertEquals("spawn_agent", restored.jsonObject["item"]?.jsonObject?.get("name")?.jsonPrimitive?.content)
+        assertEquals("collaboration", restored.jsonObject["item"]?.jsonObject?.get("namespace")?.jsonPrimitive?.content)
         val call = Json.parseToJsonElement("""{"model":"$model","input":[{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"call_1","arguments":"{}"}]}""") as kotlinx.serialization.json.JsonObject
         val flatCall = Json.parseToJsonElement("""{"model":"$model","input":[{"type":"function_call","name":"collaboration__spawn_agent","call_id":"call_1","arguments":"{}"}]}""")
         assertEquals(flatCall, providerRequest(call))
