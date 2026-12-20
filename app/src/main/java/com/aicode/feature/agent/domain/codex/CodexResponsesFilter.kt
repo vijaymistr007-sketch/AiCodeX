@@ -25,21 +25,73 @@ import java.util.concurrent.atomic.AtomicLong
 import okio.buffer
 import okio.source
 
+private const val COLLABORATION_NAMESPACE = "collaboration"
+private const val COLLABORATION_PREFIX = "collaboration__"
+
 internal fun providerRequest(body: JsonObject): JsonObject {
     val fields = body.toMutableMap()
     fields.remove("client_metadata")
     val model = (body["model"] as? JsonPrimitive)?.content.orEmpty()
-    val tools = body["tools"] as? JsonArray
-    // CLI 0.179.0 即使关闭动态工具仍会声明 message_user 等命名空间。
-    if (tools != null && model.contains("deepseek", ignoreCase = true)) {
-        fields["tools"] = JsonArray(tools.filter { tool ->
-            when (((tool as? JsonObject)?.get("type") as? JsonPrimitive)?.content) {
-                "custom", "function" -> true
-                else -> false
+    if (!model.contains("deepseek", ignoreCase = true)) return JsonObject(fields)
+
+    (body["tools"] as? JsonArray)?.let { tools ->
+        fields["tools"] = JsonArray(tools.flatMap { entry ->
+            val tool = entry as? JsonObject ?: return@flatMap emptyList()
+            when ((tool["type"] as? JsonPrimitive)?.content) {
+                "custom", "function" -> listOf(tool)
+                "namespace" -> {
+                    if ((tool["name"] as? JsonPrimitive)?.content != COLLABORATION_NAMESPACE) return@flatMap emptyList()
+                    (tool["tools"] as? JsonArray).orEmpty().mapNotNull { nested ->
+                        val function = nested as? JsonObject ?: return@mapNotNull null
+                        val type = (function["type"] as? JsonPrimitive)?.content
+                            ?.takeIf { it == "custom" || it == "function" } ?: return@mapNotNull null
+                        val name = (function["name"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+                        JsonObject(function.toMutableMap().also {
+                            it["type"] = JsonPrimitive(type)
+                            it["name"] = JsonPrimitive(COLLABORATION_PREFIX + name)
+                        })
+                    }
+                }
+                else -> emptyList()
             }
         })
     }
+    (body["input"] as? JsonArray)?.let { input ->
+        fields["input"] = JsonArray(input.map(::flattenCollaborationCall))
+    }
     return JsonObject(fields)
+}
+
+private fun flattenCollaborationCall(value: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement {
+    val item = value as? JsonObject ?: return value
+    if ((item["type"] as? JsonPrimitive)?.content != "function_call" ||
+        (item["namespace"] as? JsonPrimitive)?.content != COLLABORATION_NAMESPACE) return item
+    val name = (item["name"] as? JsonPrimitive)?.content ?: return item
+    return JsonObject(item.toMutableMap().also {
+        it.remove("namespace")
+        it["name"] = JsonPrimitive(COLLABORATION_PREFIX + name)
+    })
+}
+
+internal fun providerResponseEvent(data: String): String = runCatching {
+    val event = Json.parseToJsonElement(data)
+    Json.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), restoreCollaborationCalls(event))
+}.getOrDefault(data)
+
+private fun restoreCollaborationCalls(value: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement = when (value) {
+    is JsonObject -> {
+        val fields = value.mapValues { (_, child) -> restoreCollaborationCalls(child) }.toMutableMap()
+        if ((fields["type"] as? JsonPrimitive)?.content == "function_call") {
+            val name = (fields["name"] as? JsonPrimitive)?.content.orEmpty()
+            if (name.startsWith(COLLABORATION_PREFIX)) {
+                fields["name"] = JsonPrimitive(name.removePrefix(COLLABORATION_PREFIX))
+                fields["namespace"] = JsonPrimitive(COLLABORATION_NAMESPACE)
+            }
+        }
+        JsonObject(fields)
+    }
+    is JsonArray -> JsonArray(value.map(::restoreCollaborationCalls))
+    else -> value
 }
 
 internal fun providerIdleMillis(args: List<String>): Long = args.lastOrNull {
@@ -162,17 +214,20 @@ internal class CodexResponsesFilter(
             return fail(detail)
         }
         response.use {
+            val responseModel = (body["model"] as? JsonPrimitive)?.content.orEmpty()
+            val isSse = it.header("Content-Type")?.substringBefore(';')?.trim().equals("text/event-stream", true)
+            val rewriteCollaboration = isSse && responseModel.contains("deepseek", ignoreCase = true)
             val headers = buildString {
                 append("HTTP/1.1 ${it.code} ${it.message}\r\nConnection: close\r\n")
                 for ((name, value) in it.headers) {
-                    if (name.lowercase() !in setOf("connection", "transfer-encoding", "keep-alive")) {
-                        append("$name: $value\r\n")
-                    }
+                    val excluded = setOf("connection", "transfer-encoding", "keep-alive") +
+                        if (rewriteCollaboration) setOf("content-length") else emptySet()
+                    if (name.lowercase() !in excluded) append("$name: $value\r\n")
                 }
                 append("\r\n")
             }
             log("headers HTTP ${it.code}")
-            val sse = if (it.header("Content-Type")?.substringBefore(';')?.trim().equals("text/event-stream", true)) {
+            val sse = if (isSse) {
                 CodexSseDiagnostics()
             } else null
             var bytes = 0L
@@ -181,25 +236,49 @@ internal class CodexResponsesFilter(
             try {
                 out.write(headers.toByteArray())
                 val stream = it.body?.byteStream() ?: return@use
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val n = try {
-                        stream.read(buffer)
-                    } catch (e: IOException) {
-                        end = if (e is SocketTimeoutException) "read_timeout" else "read_error"
-                        throw e
-                    }
-                    if (n < 0) {
-                        end = "EOF"
-                        break
-                    }
-                    lastRead = elapsed()
-                    out.write(buffer, 0, n)
-                    bytes += n
-                    if (sse != null) {
+                if (rewriteCollaboration && sse != null) {
+                    val reader = stream.bufferedReader(Charsets.UTF_8)
+                    while (true) {
+                        val line = try {
+                            reader.readLine()
+                        } catch (e: IOException) {
+                            end = if (e is SocketTimeoutException) "read_timeout" else "read_error"
+                            throw e
+                        } ?: run { end = "EOF"; break }
+                        lastRead = elapsed()
+                        val outputLine = if (line.startsWith("data:")) {
+                            val prefix = line.substringBefore("data:") + "data:"
+                            val payload = line.substringAfter("data:").trimStart()
+                            if (payload.isEmpty() || payload == "[DONE]") line else prefix + " " + providerResponseEvent(payload)
+                        } else line
+                        val encoded = "$outputLine\r\n".toByteArray(Charsets.UTF_8)
+                        out.write(encoded)
+                        bytes += encoded.size
                         val previous = sse.terminal
-                        sse.accept(buffer, n)
+                        sse.accept(encoded, encoded.size)
                         if (previous != sse.terminal) log("SSE terminal=${sse.terminal} bytes=$bytes")
+                    }
+                } else {
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val n = try {
+                            stream.read(buffer)
+                        } catch (e: IOException) {
+                            end = if (e is SocketTimeoutException) "read_timeout" else "read_error"
+                            throw e
+                        }
+                        if (n < 0) {
+                            end = "EOF"
+                            break
+                        }
+                        lastRead = elapsed()
+                        out.write(buffer, 0, n)
+                        bytes += n
+                        if (sse != null) {
+                            val previous = sse.terminal
+                            sse.accept(buffer, n)
+                            if (previous != sse.terminal) log("SSE terminal=${sse.terminal} bytes=$bytes")
+                        }
                     }
                 }
             } finally {

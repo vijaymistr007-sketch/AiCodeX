@@ -29,10 +29,19 @@ class CodexResponsesFilterTest {
             """{"model":"$model","tools":[$tools],"reasoning":{"effort":"max"}}"""
         ) as kotlinx.serialization.json.JsonObject
         val allowed = """{"type":"function","name":"exec_command"},{"type":"custom","name":"apply_patch"}"""
-        val all = """$allowed,{"type":"namespace","name":"message_user"},{"type":"tool_search"}"""
+        val collaboration = """{"type":"namespace","name":"collaboration","tools":[{"type":"function","name":"spawn_agent","parameters":{"type":"object"}},{"type":"function","name":"list_agents","parameters":{"type":"object"}}]}"""
+        val all = """$allowed,{"type":"namespace","name":"message_user"},{"type":"tool_search"},$collaboration"""
         val model = "vendor/DeepSeekV4.1-flash"
-        assertEquals(body(model, allowed), providerRequest(body(model, all)))
+        val flattened = body(model, """$allowed,{"type":"function","name":"collaboration__spawn_agent","parameters":{"type":"object"}},{"type":"function","name":"collaboration__list_agents","parameters":{"type":"object"}}""")
+        assertEquals(flattened, providerRequest(body(model, all)))
         assertEquals(body("other", all), providerRequest(body("other", all)))
+        assertEquals(
+            """{"type":"response.output_item.done","item":{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"call_1"}}""",
+            providerResponseEvent("""{"type":"response.output_item.done","item":{"type":"function_call","name":"collaboration__spawn_agent","call_id":"call_1"}}""")
+        )
+        val call = Json.parseToJsonElement("""{"model":"$model","input":[{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"call_1","arguments":"{}"}]}""") as kotlinx.serialization.json.JsonObject
+        val flatCall = Json.parseToJsonElement("""{"model":"$model","input":[{"type":"function_call","name":"collaboration__spawn_agent","call_id":"call_1","arguments":"{}"}]}""")
+        assertEquals(flatCall, providerRequest(call))
         assertEquals(listOf("", "none", "low", "high", "max"),
             CodexModelProfile(canDisable = true, efforts = setOf("low", "high", "max")).cliEfforts())
     }
