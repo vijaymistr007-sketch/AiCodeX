@@ -37,10 +37,10 @@ class TeamChatTest {
         val live = CodexTeamThread("a", "team", "lead", "active", "turn", true, listOf(
             CodexTeamThread.Entry(CodexTeamThread.EntryKind.Reply, "m", "done"),
             CodexTeamThread.Entry(CodexTeamThread.EntryKind.ReasoningSummary, "r", "extra"),
-            CodexTeamThread.Entry(CodexTeamThread.EntryKind.ToolResult, "t", "ok")
+            CodexTeamThread.Entry(CodexTeamThread.EntryKind.Question, "q", "need confirmation")
         ))
-        assertEquals(listOf("done", "ok"), memberTimeline("a", logs, live, false).map { it.text })
-        assertEquals(listOf("done", "public", "extra", "ok"), memberTimeline("a", logs, live, true).map { it.text })
+        assertEquals(listOf("done", "need confirmation"), memberTimeline("a", logs, live, false).map { it.text })
+        assertEquals(listOf("done", "public", "extra", "need confirmation"), memberTimeline("a", logs, live, true).map { it.text })
         assertEquals(listOf(message), memberTimeline("a", logs, live.copy(threadId = "b"), false))
     }
 }

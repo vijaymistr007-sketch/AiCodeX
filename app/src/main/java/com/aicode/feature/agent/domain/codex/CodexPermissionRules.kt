@@ -8,6 +8,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 internal object CodexPermissionRules {
+    // 原生审核发生在客户端收到请求之前；有本地禁止规则时必须保留客户端裁决权。
+    fun useAutoReview(enabled: Boolean, rules: List<PermissionRule>) = enabled && rules.none {
+        it.decision == PermissionDecision.DENY && it.toolName.lowercase() in setOf("bash", "writefile", "editfile", "codex.filechange")
+    }
+
     fun decision(request: CodexServerRequest, rules: List<PermissionRule>): PermissionDecision? {
         return when (request.method) {
             CodexMethods.COMMAND_EXEC_APPROVAL, "execCommandApproval" ->

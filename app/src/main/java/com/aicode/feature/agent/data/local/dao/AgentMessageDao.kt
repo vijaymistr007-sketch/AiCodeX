@@ -41,7 +41,7 @@ interface AgentMessageDao {
     fun observeTeamReport(sessionId: String, reportId: String): Flow<String?>
 
     @Transaction
-    @Query("SELECT content FROM agent_messages WHERE sessionId = :sessionId AND toolName = 'codex.team.log' AND toolArgs = :threadId ORDER BY timestamp, id")
+    @Query("SELECT content FROM agent_messages WHERE sessionId = :sessionId AND toolName IN ('codex.team.log', 'codex.team.exchange') AND toolArgs = :threadId ORDER BY timestamp, id")
     fun observeTeamLog(sessionId: String, threadId: String): Flow<List<String>>
 
     /** 一次性读取（非 Flow），用于跨请求重建上下文历史。 */

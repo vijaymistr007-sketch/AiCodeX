@@ -53,6 +53,14 @@ class ToolGroupExpansionTest {
         assertFalse(rendered.header().turnProcess.any { it.key == child.id || it.toolGroup?.contains(child) == true })
     }
 
+    @Test fun groupExchangesStayVisibleAndInOrderWhenTheTurnIsCollapsed() {
+        val question = tool("question").copy(toolName = "codex.team.exchange")
+        val answer = question.copy(id = "reply")
+        val rendered = items(listOf(user("u"), tool("t1"), question, tool("t2"), answer, assistant("done")))
+        assertEquals(listOf(question, answer), rendered.filter { it.message.toolName == "codex.team.exchange" }.map { it.message })
+        assertFalse(rendered.header().turnProcess.any { it.message.toolName == "codex.team.exchange" })
+    }
+
     @Test fun drawerDeduplicatesNativeThreadUpdatesAndKeepsOlderOutput() {
         val first = """{"tool":"inspect","status":"running","agents":{"a":{"status":"running","message":"partial","name":"inspect"}}}"""
         val second = """{"tool":"worker","status":"running","agents":{"b":{"status":"running","message":""}}}"""

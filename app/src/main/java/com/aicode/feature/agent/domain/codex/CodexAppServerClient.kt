@@ -532,7 +532,7 @@ class CodexAppServerClient(
             CodexMethods.ITEM_COMPLETED -> {
                 val item = params["item"] as? JsonObject ?: JsonObject(emptyMap())
                 val turn = (params["turnId"] as? JsonPrimitive)?.contentOrNull
-                publish(CodexEvent.ItemCompleted(threadId, teamAssignments.attach(threadId, turn, item), turn))
+                publish(CodexEvent.ItemCompleted(threadId, teamAssignments.attach(threadId, turn, item, completed = true), turn))
             }
             CodexMethods.TURN_COMPLETED -> {
                 val turn = params["turn"] as? JsonObject

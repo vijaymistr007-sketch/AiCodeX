@@ -1,6 +1,8 @@
 package com.aicode.feature.agent.domain.codex
 
 import io.mockk.coEvery
+import io.mockk.coVerify
+import kotlinx.serialization.json.JsonObject
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -28,6 +30,23 @@ class CodexSessionProviderTest {
             Json.parseToJsonElement("""{"thread":{"id":"main"}}""").jsonObject
         coEvery { request(CodexMethods.TURN_START, any()) } returns
             Json.parseToJsonElement("""{"turn":{"id":"first"}}""").jsonObject
+    }
+
+    @Test fun approvalReviewerAppliesToNewAndResumedThreadsAndTurns() = runBlocking {
+        for (resume in listOf(null, "main")) for (auto in listOf(false, true)) {
+            val client = client(MutableSharedFlow())
+            every { client.dynamicTools } returns CodexDynamicTools(emptyList())
+            coEvery { client.request(CodexMethods.THREAD_START, any()) } returns
+                Json.parseToJsonElement("""{"thread":{"id":"main"}}""").jsonObject
+            CodexSession(client, null, resumeId = resume, autoReview = auto).startTurn("one")
+            val expected = JsonPrimitive(if (auto) "auto_review" else "user")
+            val method = if (resume == null) CodexMethods.THREAD_START else CodexMethods.THREAD_RESUME
+            for (rpc in listOf(method, CodexMethods.TURN_START)) {
+                coVerify { client.request(rpc, match<JsonObject> {
+                    it["approvalsReviewer"] == expected && it["approvalPolicy"] == JsonPrimitive("on-request")
+                }) }
+            }
+        }
     }
 
     @Test fun recoveryReadsOnlyTheRequestedTurnAndRetiresItsChildren() = runBlocking {

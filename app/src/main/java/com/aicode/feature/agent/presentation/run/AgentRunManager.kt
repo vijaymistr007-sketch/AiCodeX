@@ -1208,6 +1208,9 @@ class AgentRunManager @Inject constructor(
                     effort = (selection?.effort ?: agentEngineSettings.effort()).ifBlank { null },
                     providerOverride = selection.providerOverride,
                     rootEnabled = rootEnabled,
+                    autoReview = CodexPermissionRules.useAutoReview(
+                        agentEngineSettings.autoApprove(), permissionRulesRepository.loadEffectiveForProject(permissionProject)
+                    ),
                     team = team,
                     subagentMaxRunning = generalSettingsRepository.subagentMaxRunning(),
                     compactPercent = generalSettingsRepository.compactionThresholdPercent(),
@@ -1248,7 +1251,8 @@ class AgentRunManager @Inject constructor(
                         val report = reports.id(entry.threadId, entry.turnId)
                         messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL,
                             Json.encodeToString(entry.copy(reportId = report)), id = "${assistantId}_team_$key",
-                            toolName = "codex.team.log", toolArgs = entry.threadId, isContextExcluded = true)
+                            toolName = if (entry.kind in setOf("question", "answer")) "codex.team.exchange" else "codex.team.log",
+                            toolArgs = entry.threadId, isContextExcluded = true)
                     }
                 }
 
@@ -1777,8 +1781,8 @@ class AgentRunManager @Inject constructor(
                                         val allowed = CodexWorkspaceRead.allowed(rules) &&
                                             (agentEngineSettings.autoApprove() || codexApprovalManager.awaitApproval(PendingCodexApproval(
                                                 id = JsonPrimitive(-System.nanoTime()), sessionId = sessionId,
-                                                method = CodexWorkspaceRead.NAME, title = CodexWorkspaceRead.NAME,
-                                                detail = "~/workspace/${ev.path}", decisions = setOf(CodexApprovalDecision.ACCEPT,
+                                                method = CodexWorkspaceRead.NAME, title = context.getString(R.string.cx_approval_read),
+                                                detail = context.getString(R.string.cx_approval_read_detail, ev.path), decisions = setOf(CodexApprovalDecision.ACCEPT,
                                                     CodexApprovalDecision.DECLINE, CodexApprovalDecision.CANCEL)
                                             )) == CodexApprovalDecision.ACCEPT)
                                         if (!allowed || !codex.ownsTurn(ev.threadId, ev.turnId)) {
@@ -1978,8 +1982,9 @@ class AgentRunManager @Inject constructor(
                                         val ruleDecision = CodexPermissionRules.decision(req, rules)
                                         val answer = if (ruleDecision == PermissionDecision.DENY) req.declined()
                                         else codexApprovalManager.reply(sessionId, req,
-                                            auto = ruleDecision == PermissionDecision.ALLOW || agentEngineSettings.autoApprove(),
-                                            sandboxFailed = needsManualApproval)
+                                            allowedByRule = ruleDecision == PermissionDecision.ALLOW,
+                                            sandboxFailed = needsManualApproval,
+                                            label = context::getString)
                                         if (codex.ownsTurn(reqThread, reqTurn)) response = answer
                                     } finally {
                                         codex.respond(req, response)

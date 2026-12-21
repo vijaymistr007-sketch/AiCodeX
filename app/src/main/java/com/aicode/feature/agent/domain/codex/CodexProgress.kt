@@ -145,6 +145,28 @@ internal class CodexChildProgress(private val clock: () -> Long = System::curren
             else -> return null
         }
         val type = item?.teamText("type").orEmpty()
+        if (event is CodexEvent.ItemCompleted) {
+            val exchange = event.item
+            val receiver = when {
+                type == "subAgentActivity" && exchange.teamText("kind") == "interacted" &&
+                    exchange.teamText("exchange").isNotBlank() -> exchange.teamText("agentThreadId")
+                type == "collabAgentToolCall" && exchange.teamText("senderThreadId") == sender &&
+                    exchange.teamText("status") == "completed" && exchange.teamText("tool") in setOf("sendMessage", "followupTask") ->
+                    ((exchange["receiverThreadIds"] as? JsonArray)?.singleOrNull() as? JsonPrimitive)?.contentOrNull
+                else -> null
+            }
+            if (receiver != null && (sender == parent) != (receiver == parent)) {
+                val target = if (sender == parent) receiver else sender
+                if (!validId(target)) return null
+                val now = clock()
+                val child = childForTurn(target, if (sender == parent) "" else event.turnId.orEmpty(), now, false) ?: return null
+                val kind = if (sender == parent) "answer" else "question"
+                val text = if (type == "subAgentActivity") exchange.teamText("exchange") else exchange.teamText("prompt")
+                child.record(kind, exchange.teamText("id"), now) { update(codexConversationText(text)) }
+                rememberLogs(event, parent)
+                return null
+            }
+        }
         val activity = item?.takeIf { type == "subAgentActivity" || (type == "collabAgentToolCall" &&
             sender == parent && it.teamText("senderThreadId") == sender && it.teamText("tool") == "spawnAgent") }
         val id = when {
@@ -276,7 +298,12 @@ internal class CodexChildProgress(private val clock: () -> Long = System::curren
             "userMessage" -> task(itemId, item.teamBlocks("content").ifBlank { item.teamText("text") }, now)
             "agentMessage" -> {
                 setReportedModel(item.teamText("model"))
-                record("message", itemId, now) { finish(item.teamText("text")) }
+                val text = item.teamText("text")
+                if (text.trimStart().startsWith("@主代理") || text.trimStart().startsWith("@lead")) {
+                    record("question", itemId, now) { finish(codexConversationText(text)) }
+                } else {
+                    record("message", itemId, now) { finish(text) }
+                }
             }
             "reasoning", "reasoningSummary" -> record("summary", itemId, now) { finish(item.teamBlocks("summary")) }
             in teamToolTypes -> {

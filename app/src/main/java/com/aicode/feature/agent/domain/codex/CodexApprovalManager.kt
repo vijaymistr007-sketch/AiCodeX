@@ -38,7 +38,10 @@ data class PendingCodexApproval(
     val detail: String,
     val questions: List<CodexInputQuestion> = emptyList(),
     val decisions: Set<CodexApprovalDecision> = CodexApprovalDecision.entries.toSet(),
-    val submitAnswers: ((Map<String, String>) -> Unit)? = null
+    val submitAnswers: ((Map<String, String>) -> Unit)? = null,
+    val command: String? = null,
+    val sandboxRetry: Boolean = false,
+    val threadId: String? = null
 )
 
 internal data class CodexResponse(

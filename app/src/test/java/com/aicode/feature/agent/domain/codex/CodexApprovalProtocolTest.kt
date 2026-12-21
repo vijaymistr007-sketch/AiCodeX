@@ -14,6 +14,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CodexApprovalProtocolTest {
+    private val label: (Int) -> String = { "label-$it" }
+
+    @Test fun onlyProvidesTheExplanationAndKeepsTheCommandSeparate() = runBlocking {
+        val manager = CodexApprovalManager(1_000)
+        val reason = "允许检查 index.html 是否存在吗？"
+        val request = CodexServerRequest(JsonPrimitive(7), CodexMethods.COMMAND_EXEC_APPROVAL, buildJsonObject {
+            put("threadId", "worker")
+            put("turnId", "turn")
+            put("itemId", "internal")
+            put("command", "/bin/sh -lc 'test -f index.html'")
+            put("reason", reason)
+            putJsonArray("commandActions") { add(JsonPrimitive("private payload")) }
+        })
+        val result = async(start = CoroutineStart.UNDISPATCHED) { manager.reply("s", request, false, label = label) }
+        val pending = manager.pendingRequest.value!!
+        assertEquals(reason, pending.detail)
+        assertEquals("worker", pending.threadId)
+        assertEquals("/bin/sh -lc 'test -f index.html'", pending.command)
+        manager.resolve(pending.id, CodexApprovalDecision.DECLINE)
+        assertEquals(request.declined(), result.await())
+    }
+
     @Test fun declinedUsesProtocolDecision() = runBlocking {
         val response = CodexServerRequest(JsonPrimitive(1), CodexMethods.COMMAND_EXEC_APPROVAL, buildJsonObject {}).declined()
         assertEquals("decline", response["decision"]?.toString()?.trim('"'))
@@ -25,18 +47,20 @@ class CodexApprovalProtocolTest {
             put("command", "pwd")
         })
         val task = async(start = CoroutineStart.UNDISPATCHED) {
-            manager.reply("s", request, auto = true, sandboxFailed = true)
+            manager.reply("s", request, allowedByRule = true, label = label, sandboxFailed = true)
         }
         val pending = manager.pendingRequest.value!!
+        assertTrue(pending.sandboxRetry)
+        assertFalse(pending.detail.contains("pwd"))
         assertTrue(CodexApprovalDecision.ACCEPT_FOR_SESSION !in pending.decisions)
         manager.resolve(pending.id, CodexApprovalDecision.DECLINE)
         assertEquals(request.declined(), task.await())
-        assertEquals(JsonPrimitive("accept"), manager.reply("s", request, auto = true)["decision"])
+        assertEquals(JsonPrimitive("accept"), manager.reply("s", request, allowedByRule = true, label = label)["decision"])
         val permissions = request.copy(method = CodexMethods.PERMISSIONS_APPROVAL, params = buildJsonObject {
             putJsonObject("permissions") { putJsonObject("network") { put("enabled", true) } }
         })
         val extra = async(start = CoroutineStart.UNDISPATCHED) {
-            manager.reply("s", permissions, auto = true, sandboxFailed = true)
+            manager.reply("s", permissions, allowedByRule = true, label = label, sandboxFailed = true)
         }
         val prompt = manager.pendingRequest.value!!
         assertTrue(CodexApprovalDecision.ACCEPT_FOR_SESSION !in prompt.decisions)
@@ -65,15 +89,15 @@ class CodexApprovalProtocolTest {
         assertFalse(failures.requiresReview(command("a", "t")))
         failures.record(event, "cannot establish app-server socket mount isolation")
         assertTrue(failures.requiresReview(command("a", "t")))
-        assertTrue(failures.requiresReview(command("b", "t", retry = true)))
+        assertFalse(failures.requiresReview(command("b", "t", retry = true)))
         for (other in listOf(command("b", "t"), command("main", "root"), command("a", "next"))) {
             assertFalse(failures.requiresReview(other))
-            val reply = manager.reply("s", other, auto = true, sandboxFailed = failures.requiresReview(other))
+            val reply = manager.reply("s", other, allowedByRule = true, label = label, sandboxFailed = failures.requiresReview(other))
             assertEquals(JsonPrimitive("accept"), reply["decision"])
         }
         val retry = command("a", "t", retry = true)
         val result = async(start = CoroutineStart.UNDISPATCHED) {
-            manager.reply("s", retry, auto = true, sandboxFailed = failures.requiresReview(retry))
+            manager.reply("s", retry, allowedByRule = true, label = label, sandboxFailed = failures.requiresReview(retry))
         }
         val pending = manager.pendingRequests.value.single()
         assertEquals(setOf(CodexApprovalDecision.ACCEPT, CodexApprovalDecision.CANCEL), pending.decisions)
@@ -90,7 +114,7 @@ class CodexApprovalProtocolTest {
             }) }
         })
         val manager = CodexApprovalManager(1_000)
-        val task = async(start = CoroutineStart.UNDISPATCHED) { manager.reply("s1", request, true) }
+        val task = async(start = CoroutineStart.UNDISPATCHED) { manager.reply("s1", request, true, label = label) }
         manager.pendingRequest.value!!.submitAnswers!!.invoke(mapOf("choice" to "A"))
         val response = task.await()
         assertTrue(response["answers"].toString().contains("choice"))
@@ -101,7 +125,7 @@ class CodexApprovalProtocolTest {
         val request = CodexServerRequest(JsonPrimitive("a7"), CodexMethods.PERMISSIONS_APPROVAL, buildJsonObject {
             putJsonObject("permissions") { putJsonObject("network") { put("enabled", true) } }
         })
-        val response = async(start = CoroutineStart.UNDISPATCHED) { manager.reply("s", request, false) }
+        val response = async(start = CoroutineStart.UNDISPATCHED) { manager.reply("s", request, false, label = label) }
         manager.resolve(manager.pendingRequest.value!!.id, CodexApprovalDecision.ACCEPT_FOR_SESSION)
         assertEquals(request.params["permissions"], response.await()["permissions"])
         assertEquals(JsonPrimitive("session"), response.await()["scope"])
@@ -145,7 +169,7 @@ class CodexApprovalProtocolTest {
         val request = CodexServerRequest(JsonPrimitive(8), CodexMethods.USER_INPUT_REQUEST, buildJsonObject {
             putJsonArray("questions") { add(buildJsonObject { put("id", "q"); put("question", "?") }) }
         })
-        val response = manager.reply("s1", request, false)
+        val response = manager.reply("s1", request, false, label = label)
         assertEquals("{}", response["answers"].toString())
         assertTrue(manager.pendingRequest.value == null)
     }

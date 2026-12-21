@@ -20,6 +20,7 @@ import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.semanticColors
 import com.aicode.core.ui.AppTextField
 import com.aicode.feature.agent.domain.codex.CodexTeamLog
+import com.aicode.feature.agent.domain.codex.codexConversationText
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.ArrowDown
 import compose.icons.feathericons.ArrowLeft
@@ -176,7 +177,7 @@ private fun TeamMemberStats(agent: AgentOutput) {
 @Composable
 private fun TeamMemberTimeline(id: String, agent: AgentOutput, entries: List<CodexTeamLog>, modifier: Modifier) {
     val logs = remember(id, entries, agent.message, agent.status, agent.endedAt, agent.turnId) {
-        val memberLogs = entries.filterTo(mutableListOf()) { it.threadId == id }
+        val memberLogs = entries.filterTo(mutableListOf()) { it.threadId == id && it.kind != "tool" }
         // 快照可能合并了多条回复和错误，仅在缺少逐条输出时使用。
         if (agent.message.isNotBlank() && memberLogs.none {
                 (it.kind == "message" || it.kind == "error") && (agent.turnId.isBlank() || it.turnId == agent.turnId)
@@ -185,7 +186,10 @@ private fun TeamMemberTimeline(id: String, agent: AgentOutput, entries: List<Cod
             memberLogs.add(CodexTeamLog(id, kind, "", agent.message, agent.endedAt))
         }
         memberLogs.sortBy { if (it.time > 0) it.time else Long.MAX_VALUE }
-        memberLogs.asReversed()
+        memberLogs.asReversed().mapNotNull { entry ->
+            val text = if (entry.kind == "user") entry.text else codexConversationText(entry.text)
+            if (text.isBlank()) null else entry.copy(text = text)
+        }
     }
     val timeFormat = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()) }
     val state = rememberLazyListState()
@@ -225,19 +229,22 @@ private fun TeamMemberEntry(entry: CodexTeamLog, timeFormat: DateTimeFormatter) 
     val type = MaterialTheme.typography
     val label = stringResource(when (entry.kind) {
         "task" -> R.string.team_member_task
-        "tool" -> R.string.team_member_tool
         "summary" -> R.string.team_member_summary
+        "question" -> R.string.team_member_question
+        "answer" -> R.string.team_member_answer
         "error" -> R.string.team_member_error
         "user" -> R.string.team_member_user
         else -> R.string.team_member_message
     })
     val background = when (entry.kind) {
-        "user" -> colors.primaryContainer
+        "user", "answer" -> colors.primaryContainer
+        "question" -> colors.secondaryContainer
         "error" -> colors.errorContainer
         else -> MaterialTheme.semanticColors.cardSurface
     }
     val foreground = when (entry.kind) {
-        "user" -> colors.onPrimaryContainer
+        "user", "answer" -> colors.onPrimaryContainer
+        "question" -> colors.onSecondaryContainer
         "error" -> colors.onErrorContainer
         else -> colors.onSurface
     }
@@ -254,10 +261,12 @@ private fun TeamMemberEntry(entry: CodexTeamLog, timeFormat: DateTimeFormatter) 
                     Text(entry.title, style = type.titleSmall)
                 }
                 if (entry.text.isNotBlank()) {
-                    if (entry.kind == "tool" || entry.kind == "error") {
+                    if (entry.kind == "summary") {
+                        ReasoningBubble(text = entry.text, sessionKey = "${entry.threadId}:${entry.turnId}:${entry.time}")
+                    } else if (entry.kind == "error") {
                         Text(entry.text, style = type.bodySmall, fontFamily = FontFamily.Monospace)
                     } else {
-                        MarkdownContent(text = entry.text, color = foreground, compact = entry.kind == "summary")
+                        MarkdownContent(text = entry.text, color = foreground)
                     }
                 }
             }

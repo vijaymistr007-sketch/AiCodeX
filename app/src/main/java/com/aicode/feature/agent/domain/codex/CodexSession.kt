@@ -66,6 +66,7 @@ class CodexSession(
     private val model: String? = null,
     internal val effort: String? = null,
     private val approvalPolicy: String = "on-request",
+    autoReview: Boolean = false,
     private val sandboxMode: String = "workspace-write",
     private val baseInstructions: String? = null,
     private val resumeId: String? = null,
@@ -78,6 +79,8 @@ class CodexSession(
     private companion object {
         const val TAG = "CodexSession"
     }
+
+    private val reviewer = if (autoReview) "auto_review" else "user"
 
     internal var resolvedModel = model
         private set
@@ -176,7 +179,9 @@ class CodexSession(
         fun params(id: String?) = buildJsonObject {
             overrides?.let { put("config", it) }
             baseInstructions?.let { put("baseInstructions", it) }
-            put("developerInstructions", CODEX_DEVELOPER_INSTRUCTIONS)
+            // 恢复线程不提供 rawResponseItem，协作正文由公开的定向消息与实际交互配对。
+            put("developerInstructions", if (team && id != null) CODEX_DEVELOPER_INSTRUCTIONS + "\n" + TEAM_RESUME_INSTRUCTIONS
+                else CODEX_DEVELOPER_INSTRUCTIONS)
             cwd?.let { put("cwd", it) }
             model?.let { put("model", it) }
             // 只有 thread/start 接受 dynamicTools；旧线程的工具集合由 Codex rollout 固定。
@@ -186,6 +191,7 @@ class CodexSession(
                 put("dynamicTools", client.dynamicTools.specs)
             }
             put("approvalPolicy", approvalPolicy)
+            put("approvalsReviewer", reviewer)
             put("sandbox", sandboxMode)
             if (id != null) {
                 put("threadId", id)
@@ -273,6 +279,7 @@ class CodexSession(
             put("input", input)
             cwd?.let { put("cwd", it) }
             put("approvalPolicy", approvalPolicy)
+            put("approvalsReviewer", reviewer)
             put(
                 "sandboxPolicy",
                 buildJsonObject {

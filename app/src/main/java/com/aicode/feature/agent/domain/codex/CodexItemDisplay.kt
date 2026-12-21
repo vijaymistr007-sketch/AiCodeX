@@ -9,9 +9,27 @@ private val sensitive = Regex("""(?i)authorization|bearer\s+|basic\s+[A-Za-z0-9+
 private val privateField = Regex("""(?i)^(data|blob|bytes|image|audio|env|environment|_?meta(data)?|auth|pwd|key|reasoning|rawContent|inputSchema|outputSchema)$""")
 
 private fun String.clip(limit: Int) = if (length <= limit) this else take(limit - 1) + "…"
-internal fun codexDisplayText(value: String): String {
-    val sample = value.clip(4096)
-    return if (sensitive.containsMatchIn(sample) || sample.contains("-----BEGIN")) HIDDEN else sample
+internal fun codexDisplayText(value: String): String = redactedText(value.clip(4096))
+
+private fun redactedText(sample: String) =
+    if (sensitive.containsMatchIn(sample) || sample.contains("-----BEGIN")) HIDDEN else sample
+
+private val codeLine = Regex(
+    """(?i)^(?:[{}]|\[\s*\{|["'][\w.-]+["']\s*:|#!|(?:/\S+/)?(?:ba|z)?sh\s+-|(?:node|python3?)\s+(?:-|<<)|(?:const|let|var|val|fun|function|import|package|class|def)\s+[\w.]+[ (:=]|(?:diff --git|@@ |\+\+\+ |--- [ab]/)|(?:threadId|turnId|itemId|commandActions|availableDecisions|command)\s*[·:]|<[/!]?[\w-]+[ >]|at \S+\(\S+:\d+\))"""
+)
+
+internal fun codexConversationText(value: String): String {
+    var fence: String? = null
+    val body = value.clip(65_536).lineSequence().filter { line ->
+        val s = line.trimStart()
+        val marker = s.take(3)
+        when {
+            fence != null -> { if (marker == fence) fence = null; false }
+            marker == "```" || marker == "~~~" -> { fence = marker; false }
+            else -> !codeLine.containsMatchIn(s)
+        }
+    }.joinToString("\n").trim()
+    return redactedText(body)
 }
 
 private fun JsonElement?.scalar() = (this as? JsonPrimitive)?.contentOrNull

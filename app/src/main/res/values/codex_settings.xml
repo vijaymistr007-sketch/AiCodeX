@@ -11,7 +11,7 @@
     <string name="cx_override">优先使用此模型。留空时跟随供应商或 CLI。</string>
     <string name="cx_follow">跟随配置</string>
     <string name="cx_behavior">指令与权限</string>
-    <string name="cx_auto_on">自动允许命令执行和文件修改</string>
+    <string name="cx_auto_on">由 Codex 审核可自动处理的请求，从下一轮生效</string>
     <string name="cx_auto_off">收到审批请求时由你确认</string>
     <string name="cx_templates">指令模板 · 点按追加到草稿</string>
     <string name="cx_implement">开发</string>

@@ -9,6 +9,8 @@
     <string name="team_member_message">成员回复</string>
     <string name="team_member_tool">工具调用</string>
     <string name="team_member_summary">公开摘要</string>
+    <string name="team_member_question">给主代理的问题</string>
+    <string name="team_member_answer">主代理的回复</string>
     <string name="team_member_error">错误</string>
     <string name="team_member_user">我的追加指令</string>
     <string name="team_member_instruction">追加指令</string>

@@ -9,6 +9,8 @@
     <string name="team_member_message">Member reply</string>
     <string name="team_member_tool">Tool call</string>
     <string name="team_member_summary">Public summary</string>
+    <string name="team_member_question">Question for lead</string>
+    <string name="team_member_answer">Lead reply</string>
     <string name="team_member_error">Error</string>
     <string name="team_member_user">My follow-up</string>
     <string name="team_member_instruction">Add instructions</string>

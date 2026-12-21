@@ -157,7 +157,7 @@ class CodexBackend(
     private val chatRuns = ConcurrentHashMap<String, ChatRun>()
     private data class SessionConfig(
         val project: String?, val cwd: String?, val model: String?, val effort: String?,
-        val approval: String, val sandbox: String, val revision: String?, val sessionId: String?, val team: Boolean,
+        val approval: String, val autoReview: Boolean, val sandbox: String, val revision: String?, val sessionId: String?, val team: Boolean,
         val pluginTools: List<JsonObject>, val providerOverride: Pair<Boolean, String?>,
         val instructions: String?, val rootEnabled: Boolean, val runtimeArgs: List<String>
     )
@@ -213,6 +213,7 @@ class CodexBackend(
         model: String? = null,
         effort: String? = null,
         approvalPolicy: String = "on-request",
+        autoReview: Boolean = false,
         sandboxMode: String = "workspace-write",
         sessionId: String? = null,
         team: Boolean = false,
@@ -245,7 +246,7 @@ class CodexBackend(
                 ?.substringAfter('=')?.removeSurrounding("\"")
             val runtimeArgs = nativeSubagentArgs + codexRuntimeArgs(compactPercent, goalTokens, customProvider, networkRetries)
             val config = SessionConfig(projectPath, cwd, modelId, cliEffort,
-                approvalPolicy, sandboxMode, launch?.revision, sessionId, team, pluginTools.toList(), selection,
+                approvalPolicy, autoReview, sandboxMode, launch?.revision, sessionId, team, pluginTools.toList(), selection,
                 baseInstructions, rootEnabled, runtimeArgs)
             val configuredArgs = args + runtimeArgs
             val owner = sessionId?.takeIf { it.isNotBlank() }
@@ -288,7 +289,7 @@ class CodexBackend(
                     if (deepSeek) created.loadMcpDynamicTools()
                     val plan = binding(created)
                     val candidate = CodexSession(created, cwd = cwd, model = config.model, baseInstructions = baseInstructions,
-                        effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode,
+                        effort = config.effort, approvalPolicy = approvalPolicy, autoReview = config.autoReview, sandboxMode = sandboxMode,
                         resumeId = plan.resumeId, expectedProvider = provider, historyFallback = plan.history,
                         imageInput = launch?.profiles?.get(modelId.orEmpty())?.imageInput, team = team)
                     val id = candidate.start()

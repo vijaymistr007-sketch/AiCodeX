@@ -330,7 +330,8 @@ internal fun splitChatTurns(messages: List<AgentUIMessage>): Pair<List<AgentUIMe
  */
 private fun AgentUIMessage.isPersistentInTurn(): Boolean =
     !isSystemCardInTurn() && ((role == MessageRole.TOOL || role == MessageRole.ASSISTANT) && attachments.isNotEmpty() ||
-        (role == MessageRole.TOOL && toolName == "codex.agents" && id.endsWith("_turn")))
+        (role == MessageRole.TOOL && (toolName == "codex.team.exchange" ||
+            (toolName == "codex.agents" && id.endsWith("_turn")))))
 
 /**
  * 系统注入的卡片型消息（后台通知条 / 压缩标记·摘要·失败）：折进轮过程，且不得被选为

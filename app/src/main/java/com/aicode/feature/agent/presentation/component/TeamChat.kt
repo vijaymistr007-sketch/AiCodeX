@@ -22,6 +22,7 @@ import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.semanticColors
 import com.aicode.feature.agent.domain.codex.CodexTeamLog
+import com.aicode.feature.agent.domain.codex.codexConversationText
 import com.aicode.feature.agent.domain.model.ChatSession
 import com.aicode.feature.agent.domain.model.TEAM_WORKFLOW
 import com.aicode.feature.agent.presentation.AIAgentViewModel
@@ -29,6 +30,8 @@ import compose.icons.FeatherIcons
 import compose.icons.feathericons.ChevronRight
 import compose.icons.feathericons.MessageSquare
 import compose.icons.feathericons.Users
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 
 internal enum class TeamDisplay(val label: Int) {
     Brief(R.string.team_mode_brief), Group(R.string.team_mode_group), Detail(R.string.team_mode_detail)
@@ -217,13 +220,44 @@ internal fun reportTools(entries: List<CodexTeamLog>, reportId: String, turnId: 
     }.take(3).toList().asReversed()
 
 @Composable
+internal fun TeamExchange(raw: String, members: TeamMembers, cache: MarkdownRenderCache) {
+    val entry = remember(raw) { runCatching { Json.decodeFromString<CodexTeamLog>(raw) }.getOrNull() } ?: return
+    val member = members.firstOrNull { it.first == entry.threadId }?.second
+    val name = member?.name?.ifBlank { entry.threadId } ?: entry.threadId
+    val label = stringResource(if (entry.kind == "question") R.string.team_member_question else R.string.team_member_answer)
+    val foreground = if (entry.kind == "question") MaterialTheme.colorScheme.onSecondaryContainer
+        else MaterialTheme.colorScheme.onPrimaryContainer
+    Surface(
+        Modifier.fillMaxWidth().padding(vertical = Spacing.xs),
+        shape = RoundedCornerShape(Radius.mdLarge),
+        color = if (entry.kind == "question") MaterialTheme.colorScheme.secondaryContainer
+        else MaterialTheme.colorScheme.primaryContainer,
+        contentColor = foreground
+    ) {
+        Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Text("$name · $label", style = MaterialTheme.typography.labelLarge)
+            MarkdownContent(entry.text, foreground, cache = cache, compact = true)
+        }
+    }
+}
+
+@Composable
 internal fun TeamReport(sessionId: String, reportId: String, raw: String, display: TeamDisplay, vm: AIAgentViewModel, cache: MarkdownRenderCache) {
     val snapshot = remember(raw) { parseAgentSnapshot(raw) } ?: return
     val colors = MaterialTheme.colorScheme
     for ((id, agent) in snapshot.agents) key(id) {
         val name = agent.name.ifBlank { id }
         val brief = display == TeamDisplay.Brief
-        val body = if (agent.active()) agent.activity else agent.message
+        val showSummary = com.aicode.feature.settings.presentation.component.LocalShowReasoning.current && !brief
+        val entries = if (showSummary || display == TeamDisplay.Detail) {
+            val logs by remember(vm, sessionId, id) { vm.teamLog(sessionId, id) }
+                .collectAsStateWithLifecycle(initialValue = emptyList())
+            logs
+        } else emptyList()
+        val summary = if (showSummary) entries.lastOrNull {
+            it.kind == "summary" && it.reportId == reportId && it.turnId == agent.turnId
+        } else null
+        val body = codexConversationText(if (agent.active()) agent.activity else agent.message)
         val mode = if (agent.status == "failed") TeamDisplay.Group else display
         val info = listOfNotNull(agent.model.takeIf(String::isNotBlank),
             if (agent.endedAt > agent.startedAt && agent.startedAt > 0) stringResource(R.string.team_elapsed, (agent.endedAt-agent.startedAt)/1000) else null,
@@ -239,6 +273,11 @@ internal fun TeamReport(sessionId: String, reportId: String, raw: String, displa
                 Text(statusLabel(agent.status), style = MaterialTheme.typography.labelMedium,
                     color = if (agent.status == "failed") colors.error else colors.onSurfaceVariant)
             }
+            if (summary != null) {
+                val live = agent.active() && entries.lastOrNull() == summary
+                ReasoningBubble(text = codexConversationText(summary.text), sessionKey = "$sessionId:$id:$reportId",
+                    live = live, showTimer = live, timerStartMs = summary.time)
+            }
             if (body.isNotBlank() && (!brief || !agent.active())) {
                 if (mode == TeamDisplay.Brief) Text(body, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 else MarkdownContent(body.take(600) + if (body.length > 600) "…" else "", colors.onSurface, cache = cache, compact = true)
@@ -249,10 +288,9 @@ internal fun TeamReport(sessionId: String, reportId: String, raw: String, displa
                 Text(stringResource(R.string.team_view), color = colors.primary, style = MaterialTheme.typography.labelLarge)
             }
             if (display == TeamDisplay.Detail) {
-                val entries by remember(vm, sessionId, id) { vm.teamLog(sessionId, id) }.collectAsStateWithLifecycle(initialValue = emptyList())
                 for (entry in reportTools(entries, reportId, agent.turnId)) {
                     HorizontalDivider()
-                    Text(listOf(entry.title, entry.text).filter { it.isNotBlank() }.joinToString(" · "),
+                    Text(listOf(entry.title, entry.text.substringBefore('\n')).filter { it.isNotBlank() }.joinToString(" · "),
                         maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 }
             }

@@ -11,7 +11,7 @@
     <string name="cx_override">Overrides the provider or CLI model. Leave blank to follow their settings.</string>
     <string name="cx_follow">Use defaults</string>
     <string name="cx_behavior">Instructions and permissions</string>
-    <string name="cx_auto_on">Automatically allow commands and file changes</string>
+    <string name="cx_auto_on">Codex reviews eligible requests starting next turn</string>
     <string name="cx_auto_off">Ask me when approval is requested</string>
     <string name="cx_templates">Templates · Tap to append to draft</string>
     <string name="cx_implement">Build</string>

@@ -2,8 +2,6 @@ package com.aicode.feature.agent.domain.codex
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -16,7 +14,7 @@ internal data class CodexTeamThread(
     val acceptsInput: Boolean,
     val entries: List<Entry>
 ) {
-    enum class EntryKind { Task, Reply, Tool, ToolResult, ReasoningSummary, Plan }
+    enum class EntryKind { Task, Reply, Question, Answer, ReasoningSummary, Plan }
 
     data class Entry(val kind: EntryKind, val id: String, val text: String, val turnId: String = "")
 
@@ -70,13 +68,13 @@ internal data class CodexTeamThread(
             )
         }
 
-        internal fun redact(value: String): String = value.take(4096)
+        internal fun redact(value: String): String = value.take(65_536)
             .replace(dataImage, "[已隐藏]")
             .replace(bearer, "[已隐藏]")
             .replace(namedSecret) { "${it.groupValues[1]}[已隐藏]" }
             .replace(jsonSecret) { "${it.groupValues[1]}\"[已隐藏]\"" }
             .replace(knownToken, "[已隐藏]")
-            .let(::codexDisplayText)
+            .let(::codexConversationText)
 
         private fun entries(turn: JsonObject): List<Entry> {
             val turnId = text(turn, "id").orEmpty()
@@ -89,56 +87,24 @@ internal data class CodexTeamThread(
         private fun entries(item: JsonObject, turnId: String): List<Entry> {
             val id = text(item, "id") ?: turnId
             return when (text(item, "type")) {
-                "userMessage" -> entry(EntryKind.Task, id, visibleText(item["content"]))
+                "userMessage" -> entry(EntryKind.Task, id, item.teamBlocks("content"))
                 "agentMessage" -> entry(EntryKind.Reply, id, text(item, "text"))
-                "reasoning" -> entry(EntryKind.ReasoningSummary, id, visibleText(item["summary"]))
+                "reasoning", "reasoningSummary" -> entry(EntryKind.ReasoningSummary, id, item.teamBlocks("summary"))
+                "collabAgentToolCall" -> if (text(item, "tool") == "sendMessage") {
+                    entry(EntryKind.Question, id, text(item, "prompt"))
+                } else emptyList()
                 "plan" -> entry(EntryKind.Plan, id, text(item, "text"))
-                "commandExecution" -> entryPair(
-                    EntryKind.Tool, id, text(item, "command"),
-                    EntryKind.ToolResult, id, text(item, "aggregatedOutput")
-                )
-                "mcpToolCall" -> entryPair(
-                    EntryKind.Tool, id, text(item, "tool"),
-                    EntryKind.ToolResult, id, visibleText(item["result"] ?: item["error"])
-                )
-                "dynamicToolCall" -> entryPair(
-                    EntryKind.Tool, id, text(item, "tool"),
-                    EntryKind.ToolResult, id, visibleText(item["contentItems"])
-                )
-                "collabAgentToolCall" -> entryPair(
-                    EntryKind.Tool, id, text(item, "tool"),
-                    EntryKind.ToolResult, id, text(item, "prompt")
-                )
-                "subAgentActivity" -> entry(EntryKind.Tool, id, text(item, "kind"))
-                "functionCallOutput" -> entry(EntryKind.ToolResult, id, visibleText(item["output"]))
-                "fileChange" -> entry(EntryKind.Tool, id, "fileChange")
                 else -> emptyList()
             }
         }
 
         private fun entry(kind: EntryKind, id: String, value: String?): List<Entry> =
-            value?.takeIf { it.isNotBlank() }?.let { listOf(Entry(kind, id, redact(it))) }.orEmpty()
-
-        private fun entryPair(
-            firstKind: EntryKind, id: String, first: String?, secondKind: EntryKind, secondId: String, second: String?
-        ): List<Entry> = entry(firstKind, id, first) + entry(secondKind, secondId, second)
+            value?.let(::redact)?.takeIf { it.isNotBlank() }?.let { listOf(Entry(kind, id, it)) }.orEmpty()
 
         private fun text(obj: JsonObject, key: String): String? =
             (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
         private fun primitive(obj: JsonObject, key: String): JsonElement? = obj[key]
 
-        private fun visibleText(value: JsonElement?): String? = when (value) {
-            null, JsonNull -> null
-            is JsonPrimitive -> value.contentOrNull
-            is JsonArray -> value.mapNotNull { visibleText(it) }.filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
-            is JsonObject -> {
-                val preferred = listOf("text", "output", "aggregatedOutput", "message", "content", "summary")
-                    .mapNotNull { value[it] }
-                    .mapNotNull { visibleText(it) }
-                    .filter { it.isNotBlank() }
-                if (preferred.isNotEmpty()) preferred.joinToString("\n") else null
-            }
-        }
     }
 }

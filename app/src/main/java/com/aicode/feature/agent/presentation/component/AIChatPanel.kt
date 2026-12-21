@@ -1078,6 +1078,9 @@ fun AIChatPanel(
             team != null && item.message.toolName == "codex.agents" && item.message.role == MessageRole.TOOL -> {
                 TeamReport(team.id, item.message.id, item.message.content, teamDisplay, viewModel, markdownCache)
             }
+            team != null && item.message.toolName == "codex.team.exchange" && item.message.role == MessageRole.TOOL -> {
+                TeamExchange(item.message.content, members, markdownCache)
+            }
             else -> {
                 val message = item.message
                 val live = if (message.id in runningToolIds) {
@@ -1476,7 +1479,6 @@ fun AIChatPanel(
 
             // 悬浮授权弹窗：独立于底栏排版流，悬浮于输入框上方，避免撑大底栏高度导致消息列表被顶上去。
             // 用户上下滑动消息列表时跟随透明弱化，不遮挡阅读视线。
-            // Codex 审批面板：自动审批关闭时弹出，用户选 accept / decline / cancel。
             val codexApprovalForPanel = rememberLastNonNull(pendingCodexApproval)
             AnimatedVisibility(
                 visible = pendingCodexApproval != null,
@@ -1494,6 +1496,7 @@ fun AIChatPanel(
                 codexApprovalForPanel?.let { request ->
                     CodexApprovalPanel(
                         request = request,
+                        member = members.firstOrNull { it.first == request.threadId }?.second?.name?.takeIf(String::isNotBlank),
                         onDecision = { decision -> viewModel.resolveCodexApproval(request.id, decision) }
                     )
                 }

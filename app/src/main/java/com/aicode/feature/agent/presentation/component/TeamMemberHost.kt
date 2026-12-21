@@ -29,10 +29,10 @@ internal fun memberTimeline(
             CodexTeamThread.EntryKind.Reply -> "message"
             CodexTeamThread.EntryKind.ReasoningSummary -> if (summaries) "summary" else return@mapNotNull null
             CodexTeamThread.EntryKind.Plan -> "message"
-            CodexTeamThread.EntryKind.Tool, CodexTeamThread.EntryKind.ToolResult -> "tool"
+            CodexTeamThread.EntryKind.Question -> "question"
+            CodexTeamThread.EntryKind.Answer -> "answer"
         }
         if (entry.text.isBlank() || !seen.add(entry.turnId to entry.text)) return@mapNotNull null
-        if (kind == "tool" && logs.any { it.turnId == entry.turnId && it.kind == "tool" && entry.text in it.text }) return@mapNotNull null
         CodexTeamLog(id, kind, "", entry.text, 0L, turnId = entry.turnId)
     }
     return logs + extra

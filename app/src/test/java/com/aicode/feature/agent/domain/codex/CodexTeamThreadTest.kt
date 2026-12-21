@@ -55,8 +55,6 @@ class CodexTeamThreadTest {
             listOf(
                 CodexTeamThread.EntryKind.Task,
                 CodexTeamThread.EntryKind.ReasoningSummary,
-                CodexTeamThread.EntryKind.Tool,
-                CodexTeamThread.EntryKind.ToolResult,
                 CodexTeamThread.EntryKind.Reply
             ),
             thread.entries.map { it.kind }

@@ -1,5 +1,6 @@
 package com.aicode.feature.agent.domain.codex
 
+import com.aicode.R
 import kotlinx.serialization.json.*
 
 private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)
@@ -64,27 +65,23 @@ internal class CodexSandboxFailures {
         val params = request.params
         val thread = params.text("threadId") ?: return true
         val turn = params.text("turnId") ?: return true
-        if ((thread to turn) in failedTurns) return true
-        // An explicit escalation in a sibling may not have produced a failed command of its own.
-        return request.method == CodexMethods.PERMISSIONS_APPROVAL ||
-            listOf("approvalId", "reason", "additionalPermissions", "networkApprovalContext").any {
-                params[it]?.let { value -> value != JsonNull } == true
-            }
+        return (thread to turn) in failedTurns
     }
 }
 
 fun CodexServerRequest.declined(): JsonObject = encode(CodexResponse(CodexApprovalDecision.DECLINE))
 
 suspend fun CodexApprovalManager.reply(
-    sessionId: String, req: CodexServerRequest, auto: Boolean, sandboxFailed: Boolean = false
+    sessionId: String, req: CodexServerRequest, allowedByRule: Boolean, sandboxFailed: Boolean = false,
+    label: (Int) -> String
 ): JsonObject {
     if (!req.id.isRequestId()) return req.declined()
     val params = req.params
     val title = when (req.method) {
-        CodexMethods.COMMAND_EXEC_APPROVAL, "execCommandApproval" -> "执行命令"
-        CodexMethods.FILE_CHANGE_APPROVAL, "applyPatchApproval" -> "修改文件"
-        CodexMethods.PERMISSIONS_APPROVAL -> "请求额外权限"
-        CodexMethods.USER_INPUT_REQUEST -> "请回答以下问题"
+        CodexMethods.COMMAND_EXEC_APPROVAL, "execCommandApproval" -> R.string.cx_approval_command
+        CodexMethods.FILE_CHANGE_APPROVAL, "applyPatchApproval" -> R.string.cx_approval_files
+        CodexMethods.PERMISSIONS_APPROVAL -> R.string.cx_approval_permissions
+        CodexMethods.USER_INPUT_REQUEST -> R.string.cx_approval_question
         else -> return req.declined()
     }
     val questions = if (req.method == CodexMethods.USER_INPUT_REQUEST) {
@@ -100,13 +97,32 @@ suspend fun CodexApprovalManager.reply(
     )
     if (manualRetry) decisions.remove(CodexApprovalDecision.ACCEPT_FOR_SESSION)
     if (decisions.isEmpty()) return req.declined()
-    if (auto && !manualRetry && questions.isEmpty()) {
+    val permissions = (params["permissions"] ?: params["additionalPermissions"]) as? JsonObject
+    val network = params["networkApprovalContext"] as? JsonObject
+    if (allowedByRule && !manualRetry && questions.isEmpty() && permissions == null && network == null &&
+        req.method != CodexMethods.PERMISSIONS_APPROVAL) {
         return if (CodexApprovalDecision.ACCEPT in decisions) req.encode(CodexResponse(CodexApprovalDecision.ACCEPT))
         else req.declined()
     }
-    val detail = if (questions.isNotEmpty()) "" else params.entries.joinToString("\n") { (key, value) ->
-        "$key · ${params.text(key) ?: value}"
-    }
-    val request = PendingCodexApproval(req.id, sessionId, req.method, title, detail, questions, decisions)
+    val command = if (title == R.string.cx_approval_command) {
+        val raw = params["command"] ?: params["cmd"]
+        if (raw is JsonArray) raw.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.joinToString(" ")
+        else params.text("command") ?: params.text("cmd")
+    } else null
+    val detail = if (questions.isNotEmpty()) "" else buildList {
+        val reason = params.text("reason")?.trim()?.takeIf { it.length <= 480 && it != command }
+            ?.let(::codexConversationText)?.takeIf { it.isNotBlank() && !it.contains("```") }
+        if (reason != null) add(reason)
+        network?.text("host")?.let { add(label(R.string.cx_approval_network) + " · " + codexDisplayText(it)) }
+        if (network == null && (permissions?.get("network") as? JsonObject)?.get("enabled") == JsonPrimitive(true)) {
+            add(label(R.string.cx_approval_network))
+        }
+        if (permissions?.get("fileSystem") is JsonObject) add(label(R.string.cx_approval_file_access))
+        params.text("grantRoot")?.let { add(label(R.string.cx_approval_file_access) + " · " + codexDisplayText(it)) }
+        if (isEmpty()) add(label(R.string.cx_approval_no_reason))
+    }.joinToString("\n")
+    val request = PendingCodexApproval(req.id, sessionId, req.method, label(title), detail, questions, decisions,
+        command = command?.takeIf { it.isNotBlank() }?.let(::codexDisplayText), sandboxRetry = manualRetry,
+        threadId = params.text("threadId"))
     return req.encode(awaitResponse(request))
 }
