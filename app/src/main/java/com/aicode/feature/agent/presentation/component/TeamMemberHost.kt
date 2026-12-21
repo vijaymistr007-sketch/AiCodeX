@@ -45,12 +45,13 @@ internal fun TeamMemberHost(vm: AIAgentViewModel, sessionId: String, members: Te
     val id = selection.threadId
     val reportId = selection.reportId
     val latest = members.firstOrNull { it.first == id }?.second ?: return
+    val snapshot = if (reportId == null) latest else key(sessionId, id, reportId) {
+        val report by remember(vm, selection) { vm.teamReport(sessionId, id, reportId) }
+            .collectAsStateWithLifecycle(initialValue = null)
+        report
+    }
+    if (snapshot == null) return
     key(sessionId, id, reportId) {
-        val snapshot = if (reportId == null) latest else {
-            val report by remember(vm, selection) { vm.teamReport(sessionId, id, reportId) }
-                .collectAsStateWithLifecycle(initialValue = null)
-            report ?: return@key
-        }
         val historical = reportId != null && (snapshot.turnId != latest.turnId ||
             (snapshot.turnId.isBlank() && snapshot.startedAt != latest.startedAt))
         val agent = if (historical && snapshot.active()) snapshot.copy(status = "unknown") else snapshot
