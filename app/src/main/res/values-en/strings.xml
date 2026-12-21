@@ -69,6 +69,7 @@
     <string name="subagent_card_status_completed">Completed</string>
     <string name="subagent_card_status_failed">Failed</string>
     <string name="subagent_card_status_stopped">Stopped</string>
+    <string name="subagent_card_status_unknown">Unconfirmed</string>
     <string name="subagent_card_expand">Show full summary</string>
     <string name="subagent_card_collapse">Collapse summary</string>
     <string name="subagent_card_changed_files">%1$d files changed</string>
@@ -2766,7 +2767,7 @@
     <string name="settings_agent_engine_codex_desc">Send a message to get started</string>
     <string name="settings_agent_engine_active">Active</string>
     <string name="settings_agent_engine_auto_approve">Auto-approve</string>
-    <string name="settings_agent_engine_auto_approve_desc">Automatically approve routine commands and file operations, built-in browser actions and local previews (including localhost and 127.0.0.1 page results), and routine MCP and plugin calls. Sending external web content to Codex and actions requiring your involvement, such as entering credentials, still require confirmation. You can also toggle this from the chat composer.</string>
+    <string name="settings_agent_engine_auto_approve_desc">Automatically approve routine commands, file operations, browser actions, local previews, Bing search result text and page structure, and routine MCP and plugin calls. Other external pages, external screenshots and console logs still require confirmation. You handle sign-in and credentials.</string>
     <string name="settings_agent_engine_note">Codex CLI is bundled. Sign in or configure a provider.</string>
     <string name="settings_codex_prompt">Prompts</string>
     <string name="cx_builtin_prompt">Default: Codex built-in prompt + AGENTS.md</string>

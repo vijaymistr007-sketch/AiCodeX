@@ -29,6 +29,7 @@ import com.aicode.feature.agent.domain.codex.CodexSession
 import com.aicode.feature.agent.domain.codex.CodexApprovalDecision
 import com.aicode.feature.agent.domain.codex.CodexPermissionRules
 import com.aicode.feature.agent.domain.codex.CodexBrowserTool
+import com.aicode.feature.agent.domain.codex.CodexChildProgress
 import com.aicode.feature.agent.domain.codex.CodexRootTool
 import com.aicode.feature.agent.domain.codex.CodexWorkspaceRead
 import com.aicode.feature.agent.domain.codex.CodexMcpBridge
@@ -1186,8 +1187,7 @@ class AgentRunManager @Inject constructor(
                 val reply = CodexTurnReply()
                 val refresh = CodexStreamRefresh()
                 val reasoning = CodexSummary()
-                val childAgentMessages = mutableMapOf<String, StringBuilder>()
-                val childAgentLastFlush = mutableMapOf<String, Long>()
+                val childProgress = CodexChildProgress()
                 val assistantId = UUID.randomUUID().toString()
                 var persistedToolMessage = false
                 val activeTools = ConcurrentHashMap<String, CodexToolState>()
@@ -1203,40 +1203,11 @@ class AgentRunManager @Inject constructor(
                 fun routedItemId(threadId: String, itemId: String) =
                     if (threadId == codex.threadId) itemId else "child_${threadId}_$itemId"
 
-                suspend fun publishChildAgent(threadId: String, itemId: String, status: String, fallback: String = "") {
-                    val output = childAgentMessages["$threadId:$itemId"]?.toString().orEmpty().ifBlank { fallback }
-                    val snapshot = buildJsonObject {
-                        put("tool", "子代理输出")
-                        put("status", status)
-                        put("agents", buildJsonObject {
-                            put(threadId, buildJsonObject {
-                                put("status", status)
-                                put("message", output)
-                            })
-                        })
-                    }.toString()
-                    val id = "${assistantId}_child_${threadId}_$itemId"
-                    messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL, snapshot,
-                        id = id, toolCallId = id, toolName = "codex.agents", isContextExcluded = true)
-                    persistedToolMessage = true
-                }
-
-                suspend fun publishChildTurn(threadId: String, status: String) {
-                    val output = childAgentMessages.entries.filter { it.key.startsWith("$threadId:") }
-                        .joinToString("\n") { it.value.toString() }
-                    val snapshot = buildJsonObject {
-                        put("tool", "子代理")
-                        put("status", status)
-                        put("agents", buildJsonObject {
-                            put(threadId, buildJsonObject {
-                                put("status", status)
-                                put("message", output)
-                            })
-                        })
-                    }.toString()
-                    val id = "${assistantId}_child_${threadId}_turn"
-                    messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL, snapshot,
-                        id = id, toolCallId = id, toolName = "codex.agents", isContextExcluded = true)
+                suspend fun publishChild(child: CodexChildProgress.Update) {
+                    val id = "${assistantId}_child_${child.threadId}_turn"
+                    messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL, child.body,
+                        id = id, toolCallId = id, toolName = "codex.agents",
+                        isError = child.failed, isContextExcluded = true)
                     persistedToolMessage = true
                 }
 
@@ -1460,6 +1431,9 @@ class AgentRunManager @Inject constructor(
                             return@eventHandler
                         }
                         lastProgress.set(System.nanoTime())
+                        codex.threadId?.let { parent ->
+                            childProgress.observe(ev, parent)?.let { publishChild(it) }
+                        }
                         when (ev) {
                             is CodexEvent.Progress -> {
                                 val p = ev.params
@@ -1552,14 +1526,6 @@ class AgentRunManager @Inject constructor(
                                 if (ev.threadId == codex.threadId) {
                                     reply.append(ev.itemId, ev.delta)
                                     refreshAssistant()
-                                } else {
-                                    val key = "${ev.threadId}:${ev.itemId}"
-                                    childAgentMessages.getOrPut(key) { StringBuilder() }.append(ev.delta)
-                                    val now = System.currentTimeMillis()
-                                    if (now - (childAgentLastFlush[key] ?: 0L) >= 300L) {
-                                        childAgentLastFlush[key] = now
-                                        publishChildAgent(ev.threadId, ev.itemId, "running")
-                                    }
                                 }
                             }
                             is CodexEvent.ReasoningDelta -> {
@@ -1634,11 +1600,7 @@ class AgentRunManager @Inject constructor(
                                     snapshot.observe(item, true, rewindFiles)
                                 }
                                 if (ev.threadId != codex.threadId) when (itemTypeOf(item)) {
-                                    "agentMessage" -> {
-                                        publishChildAgent(ev.threadId, itemIdOf(item), "completed", strOf(item, "text"))
-                                        return@eventHandler
-                                    }
-                                    "plan", "exitedReviewMode", "reasoning" -> return@eventHandler
+                                    "agentMessage", "plan", "exitedReviewMode", "reasoning" -> return@eventHandler
                                 }
                                 when (itemTypeOf(item)) {
                                     "collabAgentToolCall" -> progress("codex.agents", agentProgress(item), itemIdOf(item))
@@ -1732,14 +1694,10 @@ class AgentRunManager @Inject constructor(
                             }
                             is CodexEvent.TurnCompleted -> if (ev.threadId == codex.threadId && ev.turnId == expectedTurn.await()) {
                                 done.complete(ev)
-                            } else if (ev.threadId != codex.threadId) {
-                                publishChildTurn(ev.threadId, "completed")
                             }
                             is CodexEvent.TurnFailed -> if (ev.threadId.isEmpty() ||
                                 (ev.threadId == codex.threadId && ev.turnId == expectedTurn.await())) {
                                 done.complete(ev)
-                            } else if (ev.threadId != codex.threadId) {
-                                publishChildTurn(ev.threadId, "failed · ${ev.message}")
                             }
                             is CodexEvent.Notice -> {
                                 FileLogger.w(TAG, "Codex notice: ${ev.message}")
@@ -2082,6 +2040,7 @@ class AgentRunManager @Inject constructor(
                     if (end == null) withTimeoutOrNull(2_000L) { codex.interrupt() }
                     collector.join()
                     codex.retireTurn(turnId)
+                    childProgress.finish().forEach { publishChild(it) }
                     flushDiffs(force = true)
                     finalizeActiveTools()
                     val completed = end as? CodexEvent.TurnCompleted
@@ -2160,6 +2119,7 @@ class AgentRunManager @Inject constructor(
                             codex.retireTurn(expectedTurn.await())
                         }
                         collector.join()
+                        childProgress.finish().forEach { publishChild(it) }
                         if (expectedTurn.isCompleted && expectedTurn.await().isNotEmpty()) {
                             recordCodexUsage(sessionId, codex, expectedTurn.await(), usageStatus, startedAt)
                         }

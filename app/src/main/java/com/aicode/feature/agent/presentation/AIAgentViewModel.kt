@@ -86,6 +86,7 @@ import com.aicode.feature.workspace.domain.isValidFileEntryName
 import com.aicode.feature.workspace.domain.model.Workspace
 import com.aicode.feature.workspace.domain.model.WorkspaceRef
 import com.aicode.feature.agent.presentation.component.PendingUploadAttachment
+import com.aicode.feature.agent.presentation.component.mergeAgentSnapshots
 import com.aicode.feature.agent.presentation.component.toAgentAttachments
 import com.aicode.feature.agent.presentation.component.toPendingAttachment
 import com.aicode.feature.agent.domain.session.AgentChatRequest
@@ -665,6 +666,11 @@ class AIAgentViewModel @Inject constructor(
             list.filter { it.parentId != null }
                 .groupBy({ it.parentId!! }, { it.toDomain() })
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    internal fun codexAgents(sessionId: String) = agentMessageDao.observeCodexAgents(sessionId)
+        .distinctUntilChanged()
+        .map { mergeAgentSnapshots(it) }
+        .flowOn(Dispatchers.Default)
 
     // ── 聊天记录全局搜索（限当前后端可见工作区）──
     private val _chatSearchQuery = MutableStateFlow("")

@@ -10,6 +10,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -32,7 +35,14 @@ internal fun providerRequest(body: JsonObject): JsonObject {
     val fields = body.toMutableMap()
     fields.remove("client_metadata")
     val model = (body["model"] as? JsonPrimitive)?.content.orEmpty()
-    if (!model.contains("deepseek", ignoreCase = true)) return JsonObject(fields)
+    val deepSeek = model.contains("deepseek", ignoreCase = true)
+    (body["input"] as? JsonArray)?.let { input ->
+        fields["input"] = JsonArray(input.map { item ->
+            val message = providerAgentMessage(item)
+            if (deepSeek) flattenCollaborationCall(message) else message
+        })
+    }
+    if (!deepSeek) return JsonObject(fields)
 
     (body["tools"] as? JsonArray)?.let { tools ->
         fields["tools"] = JsonArray(tools.flatMap { entry ->
@@ -56,10 +66,32 @@ internal fun providerRequest(body: JsonObject): JsonObject {
             }
         })
     }
-    (body["input"] as? JsonArray)?.let { input ->
-        fields["input"] = JsonArray(input.map(::flattenCollaborationCall))
-    }
     return JsonObject(fields)
+}
+
+// Codex v2 uses encrypted_content for plain task payloads even on providers without encrypted transport.
+private fun providerAgentMessage(value: JsonElement): JsonElement {
+    val item = value as? JsonObject ?: return value
+    if (item["type"] != JsonPrimitive("agent_message")) return item
+    val parts = item["content"] as? JsonArray ?: return item
+    if (parts.isEmpty()) return item
+    val text = parts.map { element ->
+        val part = element as? JsonObject ?: return item
+        val payload = when (part["type"]) {
+            JsonPrimitive("input_text") -> part["text"]
+            JsonPrimitive("encrypted_content") -> part["encrypted_content"]
+            else -> return item
+        }
+        (payload as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return item
+    }.joinToString("")
+    return buildJsonObject {
+        put("type", "message")
+        put("role", "user")
+        put("content", JsonArray(listOf(buildJsonObject {
+            put("type", "input_text")
+            put("text", text)
+        })))
+    }
 }
 
 private fun flattenCollaborationCall(value: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement {

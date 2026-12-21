@@ -38,6 +38,22 @@ class BrowserExportConfirmationTest {
         assertFalse(request("status").metadataOnly("about:blank#fragment"))
     }
 
+    @Test fun publicSearchReadbackFollowsApprovalWithoutGrantingOtherPagesOrScreenshots() {
+        val search = BrowserRequest(Json.parseToJsonElement("""{"action":"search","value":"dsh go"}""").jsonObject)
+        val url = requireNotNull(search.url)
+        for (action in listOf("getBackbone", "getText", "links", "pageInfo")) {
+            assertFalse(request(action).requiresExportConfirmation(true, false, url))
+            assertTrue(request(action).requiresExportConfirmation(false, false, url))
+            for (other in listOf(url.replace(".com/", ".com.example.org/"), url.replace("/search", "/account"),
+                url.replace("https:", "http:"), url.substringBefore('?'), "$url&token=test")) {
+                assertTrue(request(action).requiresExportConfirmation(true, false, other))
+            }
+        }
+        for (action in listOf("screenshot", "console")) {
+            assertTrue(request(action).requiresExportConfirmation(true, false, url))
+        }
+    }
+
     @Test fun externalPageExportsStillRequireConfirmation() {
         val request = request("screenshot")
         assertTrue(request.requiresExportConfirmation(autoApprove = true, localPage = isLoopbackBrowserUrl("https://example.com")))

@@ -30,6 +30,10 @@ interface AgentMessageDao {
     @Query("SELECT * FROM (SELECT * FROM agent_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT :limit) ORDER BY timestamp ASC")
     fun getMessagesBySessionPaged(sessionId: String, limit: Int): Flow<List<AgentMessageEntity>>
 
+    @Transaction
+    @Query("SELECT content FROM agent_messages WHERE sessionId = :sessionId AND role = 'TOOL' AND toolName = 'codex.agents' ORDER BY timestamp ASC, id ASC")
+    fun observeCodexAgents(sessionId: String): Flow<List<String>>
+
     /** 一次性读取（非 Flow），用于跨请求重建上下文历史。 */
     @Query("SELECT * FROM agent_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
     suspend fun getMessagesBySessionOnce(sessionId: String): List<AgentMessageEntity>

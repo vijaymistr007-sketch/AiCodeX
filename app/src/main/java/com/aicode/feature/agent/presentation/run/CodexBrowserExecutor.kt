@@ -116,8 +116,15 @@ internal class BrowserRequest(args: JsonObject) {
 internal fun BrowserRequest.metadataOnly(url: String) =
     action == "listTabs" || (action == "status" && (url.isEmpty() || url == "about:blank"))
 
-internal fun BrowserRequest.requiresExportConfirmation(autoApprove: Boolean, localPage: Boolean) =
-    exports && (!autoApprove || (!localPage && action != "listTabs"))
+internal fun BrowserRequest.requiresExportConfirmation(autoApprove: Boolean, localPage: Boolean, url: String = ""): Boolean {
+    if (!exports || !autoApprove) return exports
+    if (localPage || action == "listTabs") return false
+    if (action !in setOf("getBackbone", "getText", "links", "find", "pageInfo", "wait")) return true
+    val page = runCatching { webUri(url) }.getOrNull() ?: return true
+    val search = URI(BrowserManager.SEARCH_ENGINE_URL)
+    return page.scheme != search.scheme || !page.rawAuthority.equals(search.rawAuthority, ignoreCase = true) ||
+        page.rawPath != search.rawPath || page.rawQuery.orEmpty().split('&').none { it.startsWith("q=") && it.length > 2 }
+}
 
 internal fun isLoopbackBrowserUrl(url: String): Boolean {
     val host = runCatching { URI(url).host }.getOrNull()
@@ -221,6 +228,7 @@ class CodexBrowserExecutor @Inject constructor(
                 workspace.requireCurrent(token)
                 failure = R.string.codex_web_changed
                 check(codex.ownsTurn(event.threadId, event.turnId) && browser.state.value.tabs == state.tabs && browser.state.value.activeTabId == state.activeTabId)
+                val confirmExport = request.requiresExportConfirmation(autoApprove, metadata || local != null || isLoopbackBrowserUrl(url), url)
                 val result = if (manual) {
                     require(state.activeTabId.isNotBlank())
                     val handoff = workspace.beginHandoff(BrowserForeground(sessionId, token, state.activeTabId))
@@ -241,13 +249,14 @@ class CodexBrowserExecutor @Inject constructor(
                             check(current.tabs == state.tabs && workspace.handoff.value == null)
                             failure = if (request.url != null) R.string.codex_web_navigation else R.string.codex_web_failed
                             if (metadata && action == "status") BrowserOutput(context.getString(R.string.codex_web_empty))
-                            else execute(request, state.activeTabId.ifBlank { null }, token)
+                            else execute(request, state.activeTabId.ifBlank { null }, token, state.url,
+                                compactBackbone = !confirmExport && local == null && !isLoopbackBrowserUrl(url))
                         }
                     }
                 }
                 workspace.requireCurrent(token)
                 failure = R.string.codex_web_failed
-                if (request.requiresExportConfirmation(autoApprove, metadata || local != null || isLoopbackBrowserUrl(url))) {
+                if (confirmExport) {
                     val preview = context.getString(R.string.codex_web_preview, action, result.text)
                     record(preview, result.image)
                     if (!confirm(sessionId, R.string.codex_web_send, "$origin\n$preview")) {
@@ -308,7 +317,9 @@ class CodexBrowserExecutor @Inject constructor(
         AgentAttachment(file.name, "", file.absolutePath, image.mimeType, file.length(), true)
     }
 
-    private suspend fun execute(request: BrowserRequest, tab: String?, token: BrowserWorkspaceToken): BrowserOutput {
+    private suspend fun execute(
+        request: BrowserRequest, tab: String?, token: BrowserWorkspaceToken, url: String, compactBackbone: Boolean
+    ): BrowserOutput {
         val done = context.getString(R.string.codex_web_done)
         when (request.action) {
             "navigate", "newTab", "search" -> {
@@ -330,7 +341,6 @@ class CodexBrowserExecutor @Inject constructor(
             }.ifEmpty { context.getString(R.string.codex_web_empty) })
         }
         require(!tab.isNullOrBlank())
-        val url = browser.state.value.url
         suspend fun safePage() {
             browser.checkDocument(tab, url)
             if (browser.evaluateJavaScript("if (location.href !== ${JsonPrimitive(url)}) return false; $SAFE_PAGE", tab) != "true") {
@@ -379,7 +389,7 @@ class CodexBrowserExecutor @Inject constructor(
                 done
             }
             "getText" -> browser.getText(request.selector, tab)
-            "getBackbone" -> browser.getBackbone(tabId = tab)
+            "getBackbone" -> browser.getBackbone(tabId = tab, compact = compactBackbone)
             "console" -> browser.getConsoleLogs(level = request.value, clear = false, tabId = tab)
             "screenshot" -> {
                 val image = requireNotNull(browser.screenshot(tab))

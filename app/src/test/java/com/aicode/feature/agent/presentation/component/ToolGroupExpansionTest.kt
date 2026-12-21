@@ -45,6 +45,23 @@ class ToolGroupExpansionTest {
     private fun List<ChatRenderItem>.groupItems(): List<ChatRenderItem> =
         flatMap { it.turnProcess }.filter { it.toolGroup != null }
 
+    @Test fun nativeAgentRowRemainsVisibleOnceWhenToolsAndTurnAreCollapsed() {
+        val child = tool("answer_child_abc_turn").copy(toolName = "codex.agents")
+        val messages = listOf(user("u"), tool("t1"), child, tool("t2"), assistant("answer"))
+        val rendered = items(messages)
+        assertEquals(1, rendered.count { it.key == child.id })
+        assertFalse(rendered.header().turnProcess.any { it.key == child.id || it.toolGroup?.contains(child) == true })
+    }
+
+    @Test fun drawerDeduplicatesNativeThreadUpdatesAndKeepsOlderOutput() {
+        val first = """{"tool":"inspect","status":"running","agents":{"a":{"status":"running","message":"partial","name":"inspect"}}}"""
+        val second = """{"tool":"worker","status":"running","agents":{"b":{"status":"running","message":""}}}"""
+        val last = """{"tool":"worker","status":"completed","agents":{"a":{"status":"completed","message":""}}}"""
+        val merged = mergeAgentSnapshots(listOf(first, second, "bad", last))
+        assertEquals(listOf("a", "b"), merged.map { it.first })
+        assertEquals(AgentOutput("completed", "partial", "inspect"), merged.first().second)
+    }
+
     @Test fun toolOnlyAndInterruptedTurnsNeverShowSuccess() {
         val tools = listOf(user("u0")) + List(28) { tool("t$it").copy(isError = it == 27) }
         assertTrue(items(tools).header().turnHeader!!.incomplete)

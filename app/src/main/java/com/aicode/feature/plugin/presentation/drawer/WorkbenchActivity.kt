@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -25,6 +26,8 @@ import com.aicode.R
 import com.aicode.feature.agent.domain.model.ChatSession
 import com.aicode.feature.agent.presentation.AIAgentViewModel
 import com.aicode.feature.agent.presentation.AgentUIState
+import com.aicode.feature.agent.presentation.component.AgentOutput
+import com.aicode.feature.agent.presentation.component.CodexAgentRow
 
 @Composable
 internal fun WorkbenchActivity(workspacePath: String) {
@@ -51,11 +54,18 @@ internal fun WorkbenchActivity(workspacePath: String) {
         ActivitySessions(stringResource(R.string.workbench_running_tasks), active, workspacePath) {
             stringResource(if (it.parentId != null) R.string.workbench_child_agent else R.string.workbench_running)
         }
-        ActivitySessions(stringResource(R.string.workbench_child_sessions), agents, workspacePath) {
-            when {
-                running(it) -> stringResource(R.string.workbench_running)
-                states[it.id] is AgentUIState.Error -> stringResource(R.string.workbench_failed)
-                else -> stringResource(R.string.workbench_idle)
+        key(workspacePath, session?.id) {
+            val native = if (session == null) emptyList() else {
+                val rows by remember(vm, session.id) { vm.codexAgents(session.id) }
+                    .collectAsStateWithLifecycle(initialValue = emptyList())
+                rows
+            }
+            ActivitySessions(stringResource(R.string.workbench_child_sessions), agents, workspacePath, native) {
+                when {
+                    running(it) -> stringResource(R.string.workbench_running)
+                    states[it.id] is AgentUIState.Error -> stringResource(R.string.workbench_failed)
+                    else -> stringResource(R.string.workbench_idle)
+                }
             }
         }
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
@@ -115,17 +125,22 @@ private fun ActivitySessions(
     title: String,
     sessions: List<ChatSession>,
     workspacePath: String,
+    native: List<Pair<String, AgentOutput>> = emptyList(),
     status: @Composable (ChatSession) -> String
 ) {
     var expanded by remember(workspacePath) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("$title · ${sessions.size}", style = MaterialTheme.typography.titleSmall)
-            if (sessions.isEmpty()) {
+            val count = sessions.size + native.size
+            Text("$title · $count", style = MaterialTheme.typography.titleSmall)
+            if (count == 0) {
                 Text(stringResource(R.string.workbench_empty_sessions, title), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            (if (expanded) sessions else sessions.take(3)).forEach { session ->
+            (if (expanded) native else native.take(3)).forEach { (id, agent) ->
+                key(id) { CodexAgentRow(id, agent) }
+            }
+            (if (expanded) sessions else sessions.take((3 - native.size).coerceAtLeast(0))).forEach { session ->
                 Text(
                     stringResource(R.string.workbench_session_title, status(session),
                         session.title.ifBlank { stringResource(R.string.workbench_untitled_session) }),
@@ -134,7 +149,7 @@ private fun ActivitySessions(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (sessions.size > 3) {
+            if (count > 3) {
                 TextButton(onClick = { expanded = !expanded }) {
                     Text(stringResource(if (expanded) R.string.workbench_collapse else R.string.workbench_expand_all))
                 }

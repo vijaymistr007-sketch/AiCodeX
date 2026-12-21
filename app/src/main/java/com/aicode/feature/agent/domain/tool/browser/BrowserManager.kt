@@ -1823,7 +1823,7 @@ class BrowserManager @Inject constructor(
         if (raw.length > MAX_CONTENT_CHARS) raw.take(MAX_CONTENT_CHARS) + "\n\n[网页内容超长，已截断]" else raw
     }
 
-    suspend fun getBackbone(maxDepth: Int = 15, tabId: String? = null): String = withContext(Dispatchers.Main) {
+    suspend fun getBackbone(maxDepth: Int = 15, tabId: String? = null, compact: Boolean = false): String = withContext(Dispatchers.Main) {
         val tab = resolveTab(tabId)
         val js = """
             (function(maxDepth, maxNodes){
@@ -1899,6 +1899,7 @@ class BrowserManager @Inject constructor(
                             var lab = document.querySelector('label[for="' + el.id + '"]');
                             if (lab && norm(lab.textContent)) return norm(lab.textContent);
                         }
+                        if ($compact) return '';
                         if (el.value != null && norm(String(el.value))) return norm(String(el.value));
                     }
                     if (CONTENT_NAME[role]) { var t = norm(el.textContent); if (t) return t; }
@@ -1935,11 +1936,11 @@ class BrowserManager @Inject constructor(
                         refs[ref] = el;
                         node.ref = ref;
                     }
-                    if (el.getAttribute) {
+                    if (!$compact && el.getAttribute) {
                         var href = el.getAttribute('href');
                         if (href && (role === 'link' || role === 'menuitem' || role === 'tab')) node.url = href;
                     }
-                    if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')
+                    if (!$compact && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')
                         && el.value != null && String(el.value)) node.value = String(el.value).substring(0, 200);
                     if (tag === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio')) node.checked = !!el.checked;
                     else if (el.getAttribute('aria-checked')) node.checked = el.getAttribute('aria-checked') === 'true';

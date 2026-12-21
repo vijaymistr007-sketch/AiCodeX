@@ -10,6 +10,7 @@ import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.INTERRUP
 import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.INTERRUPTED_TOOL_TEXT
 import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.LEGACY_PENDING_TOOL_MARKER
 import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.PENDING_TOOL_MARKER
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -54,6 +55,15 @@ class AgentMessageRecoveryDaoTest {
         "local-run:*", INTERRUPTED_RUN_TEXT, PENDING_TOOL_MARKER,
         LEGACY_PENDING_TOOL_MARKER, INTERRUPTED_TOOL_TEXT
     )
+
+    @Test
+    fun codexAgentsFollowTheirParentAndReplaceStreamingSnapshots() = runTest {
+        val child = AgentMessageEntity("child", "s", "TOOL", "running", 20L, toolName = "codex.agents", isContextExcluded = true)
+        seed(child, child.copy(id = "foreign", sessionId = "other"), child.copy(id = "exec", toolName = "codex.exec"),
+            child.copy(id = "earlier", content = "completed", timestamp = 12L))
+        dao.insert(child.copy(content = "failed", isError = true))
+        assertEquals(listOf("completed", "failed"), dao.observeCodexAgents("s").first())
+    }
 
     @Test
     fun interruptedRunRevealsOneContextExcludedNoticeEvenAfterRepeatedRecovery() = runTest {

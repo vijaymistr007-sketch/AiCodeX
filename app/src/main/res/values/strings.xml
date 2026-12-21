@@ -69,6 +69,7 @@
     <string name="subagent_card_status_completed">已完成</string>
     <string name="subagent_card_status_failed">失败</string>
     <string name="subagent_card_status_stopped">已停止</string>
+    <string name="subagent_card_status_unknown">状态未确认</string>
     <string name="subagent_card_expand">展开摘要</string>
     <string name="subagent_card_collapse">收起摘要</string>
     <string name="subagent_card_changed_files">改动 %1$d 个文件</string>
@@ -2763,7 +2764,7 @@
     <string name="settings_agent_engine_codex_desc">发送消息即可使用</string>
     <string name="settings_agent_engine_active">使用中</string>
     <string name="settings_agent_engine_auto_approve">自动审批</string>
-    <string name="settings_agent_engine_auto_approve_desc">自动允许常规命令和文件操作、内置浏览器的普通操作和本地预览（含 localhost、127.0.0.1 页面回传），以及常规 MCP 和插件调用。回传外部网页内容、输入凭据等需本人操作的事项仍需你确认。聊天发送栏也可快速切换。</string>
+    <string name="settings_agent_engine_auto_approve_desc">自动允许常规命令、文件操作、浏览器操作、本地预览回传、Bing 搜索结果的文字和页面结构，以及常规 MCP 和插件调用。其他外网页面内容、外网截图和控制台日志仍需确认。登录和输入凭据由你接管。</string>
     <string name="settings_agent_engine_note">Codex CLI 已内置。请登录账号或配置供应商。</string>
     <string name="settings_codex_prompt">提示词</string>
     <string name="cx_builtin_prompt">默认：Codex 内置提示词 + AGENTS.md</string>

@@ -52,6 +52,21 @@ class CodexResponsesFilterTest {
             CodexModelProfile(canDisable = true, efforts = setOf("low", "high", "max")).cliEfforts())
     }
 
+    @Test fun nativeChildTaskBecomesTextWithoutChangingReasoningOrToolResults() {
+        val task = """{"type":"agent_message","author":"/root","recipient":"/root/git_inspection","content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/git_inspection\nSender: /root\nPayload:\n"},{"type":"encrypted_content","encrypted_content":"Inspect files. https://example.org"}]}"""
+        val expected = """{"type":"message","role":"user","content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/git_inspection\nSender: /root\nPayload:\nInspect files. https://example.org"}]}"""
+        val history = """{"type":"reasoning","encrypted_content":"opaque"},{"type":"function_call_output","call_id":"c1","output":"aborted"}"""
+        for (model in listOf("deepseekv4.1-flash", "custom")) {
+            fun request(item: String) = Json.parseToJsonElement("""{"model":"$model","input":[$history,$item]}""").jsonObject
+            assertEquals(request(expected), providerRequest(request(task)))
+        }
+    }
+
+    @Test fun unknownAgentPartsAreNotSilentlyDropped() {
+        val body = Json.parseToJsonElement("""{"model":"deepseek","input":[{"type":"agent_message","content":[{"type":"input_text","text":"task"},{"type":"input_image","image_url":"test"}]}]}""").jsonObject
+        assertEquals(body, providerRequest(body))
+    }
+
     @Test fun idleTimeoutFollowsProvider() {
         assertEquals(90_000L, providerIdleMillis(emptyList()))
         assertEquals(600_000L, providerIdleMillis(listOf("-c", "model_providers.test.stream_idle_timeout_ms=600000")))

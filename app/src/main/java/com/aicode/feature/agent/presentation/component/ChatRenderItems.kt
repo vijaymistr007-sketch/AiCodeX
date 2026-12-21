@@ -87,7 +87,7 @@ internal data class TurnHeaderState(
  */
 private fun AgentUIMessage.isGroupableTool(): Boolean =
     role == MessageRole.TOOL && !isCompactionFailure && !isContextSummary &&
-        !isCompactionMarker && !isBackgroundNotification && attachments.isEmpty()
+        !isCompactionMarker && !isBackgroundNotification && !isPersistentInTurn()
 
 /** 分组标识：取组内首条消息 id，保证一批工具调用在追加过程中 item key 稳定（不会重建导致视口跳动）。 */
 private fun toolGroupKey(first: AgentUIMessage): String = "toolgroup:${first.id}"
@@ -176,7 +176,7 @@ internal fun reconcileTurnKeys(
  *
  * 先按「用户消息 → 下一个用户消息之前」切成轮（见 [splitChatTurns]）：每轮依次产出「用户消息 →
  * 轮头（携带过程项，仅当该轮有过程或正在运行）→ 常显项与结果」。过程项先归入轮头，展开时转换为
- * 独立列表项；只有带附件的工具常显（见 [isPersistentInTurn]），后台通知与压缩卡片属过程性提示、
+ * 独立列表项；附件和子代理回合常显（见 [isPersistentInTurn]），后台通知与压缩卡片属过程性提示、
  * 随过程折叠。
  * 结果 = 轮内最后一条有可见正文的普通助手消息（其思考抽为过程项）。
  *
@@ -329,7 +329,8 @@ internal fun splitChatTurns(messages: List<AgentUIMessage>): Pair<List<AgentUIMe
  * 文件可能先于最后一条回复生成，折叠过程时仍需保留附件。
  */
 private fun AgentUIMessage.isPersistentInTurn(): Boolean =
-    (role == MessageRole.TOOL || role == MessageRole.ASSISTANT) && attachments.isNotEmpty() && !isSystemCardInTurn()
+    !isSystemCardInTurn() && ((role == MessageRole.TOOL || role == MessageRole.ASSISTANT) && attachments.isNotEmpty() ||
+        (role == MessageRole.TOOL && toolName == "codex.agents" && id.endsWith("_turn")))
 
 /**
  * 系统注入的卡片型消息（后台通知条 / 压缩标记·摘要·失败）：折进轮过程，且不得被选为
