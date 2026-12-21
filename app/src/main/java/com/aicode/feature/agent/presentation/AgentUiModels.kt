@@ -312,6 +312,9 @@ data class RunningToolOutput(val messageId: String, val text: String, val toolNa
 
 enum class QueueDelivery { Queued, Inserting, NextTurn, Unconfirmed }
 
+internal fun teamRequestText(text: String, target: String?): String =
+    if (target.isNullOrBlank()) text else "$text\n\n[群聊转达目标：$target]"
+
 data class QueuedRequest(
     val id: String,
     val request: String,
@@ -324,8 +327,22 @@ data class QueuedRequest(
     val isAutoTrigger: Boolean = false,
     /** 是否把本轮用户消息落库；goal 续跑等内部轮次置 false，避免污染会话历史。 */
     val persistUserMessage: Boolean = true,
-    val delivery: QueueDelivery = QueueDelivery.Queued
+    val delivery: QueueDelivery = QueueDelivery.Queued,
+    val teamTarget: String? = null
 ) {
+    internal fun outboundText() = teamRequestText(modelRequest, teamTarget)
+
+    internal fun edited(text: String, target: String?): QueuedRequest {
+        val prefix = request.trimEnd()
+        val updated = when {
+            modelRequest == request -> text
+            prefix.isEmpty() -> "$text\n\n$modelRequest"
+            modelRequest.startsWith(prefix) -> text + modelRequest.removePrefix(prefix)
+            else -> text
+        }
+        return copy(request = text, modelRequest = updated, teamTarget = target)
+    }
+
     val requiresNewTurn: Boolean get() = inputAttachments.isEmpty() && inputImages.isEmpty() &&
         request.trimStart().takeWhile { !it.isWhitespace() } in setOf("/goal", "/plan", "/review")
 }

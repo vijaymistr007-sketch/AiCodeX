@@ -27,6 +27,8 @@ import com.aicode.feature.agent.data.local.dao.AgentMessageDao
 import com.aicode.feature.agent.domain.codex.CodexApprovalDecision
 import com.aicode.feature.agent.domain.codex.CodexApprovalManager
 import com.aicode.feature.agent.domain.codex.CodexBackend
+import com.aicode.feature.agent.domain.codex.CodexTeamLog
+import com.aicode.feature.agent.presentation.component.TeamDisplay
 import com.aicode.feature.agent.data.local.dao.ChatSessionDao
 import com.aicode.feature.agent.data.local.dao.TodoItemDao
 import com.aicode.feature.agent.data.local.dao.UserMessageAnchor
@@ -53,6 +55,9 @@ import com.aicode.feature.agent.domain.model.AgentMode
 import com.aicode.feature.agent.domain.model.ContextUsage
 import com.aicode.feature.agent.domain.model.GoalStatus
 import com.aicode.feature.agent.domain.model.ChatSession
+import com.aicode.feature.agent.domain.model.TEAM_WORKFLOW
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.aicode.feature.agent.domain.model.ReasoningEffort
 import com.aicode.feature.agent.domain.permission.PermissionChoice
 import com.aicode.core.watch.FileChangeHub
@@ -87,6 +92,7 @@ import com.aicode.feature.workspace.domain.model.Workspace
 import com.aicode.feature.workspace.domain.model.WorkspaceRef
 import com.aicode.feature.agent.presentation.component.PendingUploadAttachment
 import com.aicode.feature.agent.presentation.component.mergeAgentSnapshots
+import com.aicode.feature.agent.presentation.component.parseAgentSnapshot
 import com.aicode.feature.agent.presentation.component.toAgentAttachments
 import com.aicode.feature.agent.presentation.component.toPendingAttachment
 import com.aicode.feature.agent.domain.session.AgentChatRequest
@@ -214,6 +220,7 @@ class AIAgentViewModel @Inject constructor(
 
     private fun updateSelectedSessionId(sessionId: String?) {
         val previous = _currentSessionId.value
+        if (previous != sessionId) _teamMember.value = null
         agentRunManager.setSelectedLocalSession(streamingAssistantOwner, sessionId)
         _currentSessionId.value = sessionId
         if (sessionId != null) pluginObservations.sessionSelected(previous, sessionId)
@@ -540,7 +547,7 @@ class AIAgentViewModel @Inject constructor(
         _currentWorkspaceModel.value = workspace
         _workspaceFocus.value = focus
         _currentWorkspace.value = workspace.path
-        // 搜索限定当前后端可见工作区；切区后旧结果无意义。
+        // 切换工作区后不沿用旧项目的搜索词。
         _chatSearchQuery.value = ""
     }
 
@@ -672,7 +679,46 @@ class AIAgentViewModel @Inject constructor(
         .map { mergeAgentSnapshots(it) }
         .flowOn(Dispatchers.Default)
 
-    // ── 聊天记录全局搜索（限当前后端可见工作区）──
+    internal data class TeamMemberSelection(val sessionId: String, val threadId: String, val reportId: String?)
+    private val _teamMember = MutableStateFlow<TeamMemberSelection?>(null)
+    internal val teamMember = _teamMember.asStateFlow()
+
+    internal fun openTeamMember(sessionId: String, threadId: String, reportId: String? = null) {
+        if (isCurrentTeam(sessionId)) _teamMember.value = TeamMemberSelection(sessionId, threadId, reportId)
+    }
+
+    internal fun teamReport(sessionId: String, threadId: String, reportId: String) =
+        agentMessageDao.observeTeamReport(sessionId, reportId).distinctUntilChanged()
+            .map { it?.let(::parseAgentSnapshot)?.agents?.get(threadId) }.flowOn(Dispatchers.Default)
+
+    internal fun closeTeamMember() { _teamMember.value = null }
+
+    private fun isCurrentTeam(id: String) = _activeExternalSession.value == null && _currentSessionId.value == id &&
+        currentSessionState.value?.let { it.id == id && it.workflowId == TEAM_WORKFLOW } == true
+
+    internal fun setTeamDisplay(sessionId: String, display: TeamDisplay) = viewModelScope.launch {
+        if (isCurrentTeam(sessionId)) sessionUseCase.updateWorkflowState(sessionId, display.name)
+    }
+
+    internal fun teamLog(sessionId: String, threadId: String) = agentMessageDao.observeTeamLog(sessionId, threadId)
+        .distinctUntilChanged().map { rows ->
+            rows.mapNotNull { raw ->
+                runCatching { Json.decodeFromString<CodexTeamLog>(raw) }.getOrNull()?.takeIf { it.threadId == threadId }
+            }.sortedBy { it.time }
+        }.flowOn(Dispatchers.Default)
+
+    internal suspend fun teamThread(sessionId: String, threadId: String) =
+        codexBackend.teamThread(sessionId, threadId)
+
+    internal val memberActions get() = agentRunManager.memberActions
+
+    internal fun submitMemberAction(sessionId: String, threadId: String, turnId: String?, name: String, stop: Boolean) {
+        val member = _teamMember.value ?: return
+        if (!isCurrentTeam(sessionId) || member.sessionId != sessionId || member.threadId != threadId) return
+        agentRunManager.submitMemberAction(sessionId, threadId, turnId, name, stop)
+    }
+
+    // ── 当前工作区的聊天记录搜索 ──
     private val _chatSearchQuery = MutableStateFlow("")
     val chatSearchQuery: StateFlow<String> = _chatSearchQuery.asStateFlow()
 
@@ -681,7 +727,7 @@ class AIAgentViewModel @Inject constructor(
     val pendingScrollMessage: StateFlow<Pair<String, String>?> = _pendingScrollMessage.asStateFlow()
 
     /**
-     * 搜索状态：当前后端可见工作区与关键词变化时防抖后查询，命中映射为带片段的 UI 模型。
+     * 工作区与关键词变化时防抖后查询，命中映射为带片段的 UI 模型。
      * 查询走 IO 调度器，避免 LIKE 全表扫描卡住主线程。
      */
     val chatSearchState: StateFlow<ChatSearchState> =
@@ -694,7 +740,8 @@ class AIAgentViewModel @Inject constructor(
             .flatMapLatest { (workspaces, focus, query) ->
                 val keyword = query.trim()
                 val scope = buildQueryScope(workspaces, focus)
-                if (scope == null || keyword.isEmpty()) {
+                val ref = focus.ref
+                if (scope == null || ref == null || ref.workspaceId !in scope.workspaceIds || keyword.isEmpty()) {
                     flowOf(ChatSearchState(query = query))
                 } else {
                     flow {
@@ -702,8 +749,8 @@ class AIAgentViewModel @Inject constructor(
                         val hits = withContext(Dispatchers.IO) {
                             agentMessageDao.searchInBackendWorkspaces(
                                 scope.instanceId,
-                                scope.workspaceIds,
-                                scope.legacyIn(),
+                                listOf(ref.workspaceId),
+                                scope.legacyPaths.filter { it == focus.path }.ifEmpty { listOf(LEGACY_NONE_PATH) },
                                 escapeLike(keyword),
                                 chatSearchLimit
                             ).map { m ->
@@ -1959,7 +2006,7 @@ class AIAgentViewModel @Inject constructor(
                 } else {
                     null
                 }
-                val emptyRecentSessionId = recent?.id?.takeIf {
+                val emptyRecentSessionId = recent?.takeUnless { it.workflowId == TEAM_WORKFLOW }?.id?.takeIf {
                     startupSessionMode == StartupSessionMode.NEW_SESSION && sessionUseCase.isSessionEmpty(it)
                 }
                 val targetId = if (pendingNew != null) {
@@ -1982,7 +2029,9 @@ class AIAgentViewModel @Inject constructor(
 
                 // 空会话回收每个工作区首次进入时执行一次；删除前重查 busy 家族与消息，避免刮掉刚开始执行的会话。
                 val staleEmptyIds = if (recycledWorkspaceKeys.add(ref.stableKey)) {
-                    roots.filter { it.id != targetId && !agentMessageDao.hasMessages(it.id) }.map { it.id }
+                    roots.filter { it.id != targetId && it.workflowId != TEAM_WORKFLOW &&
+                        _inputDrafts.value[it.id].isNullOrEmpty() && _attachmentDrafts.value[it.id].isNullOrEmpty() &&
+                        !agentMessageDao.hasMessages(it.id) }.map { it.id }
                 } else {
                     emptyList()
                 }
@@ -1995,7 +2044,7 @@ class AIAgentViewModel @Inject constructor(
                                     sessionId in agentRunManager.runningCommandSessions.value ||
                                     agentRunManager.queuedRequests.value[sessionId].orEmpty().isNotEmpty()
                             }
-                            if (!busy && !agentMessageDao.hasMessages(id)) {
+                            if (!busy && id != _currentSessionId.value && !agentMessageDao.hasMessages(id)) {
                                 sessionUseCase.deleteSession(id)
                             }
                         }
@@ -2009,7 +2058,8 @@ class AIAgentViewModel @Inject constructor(
             combine(_currentSessionId, _currentWorkspace) { id, ws -> id to ws }
                 .collect { (id, ws) ->
                     if (id != null && ws.isNotBlank()) {
-                        sessionSelectionStore.save(id, ws)
+                        val root = sessionUseCase.getSessionById(id)?.takeIf { it.parentId == null && it.workspacePath == ws }
+                        sessionSelectionStore.save(id, ws, root?.workspaceRef?.stableKey, root?.workflowId == TEAM_WORKFLOW)
                     }
                 }
         }
@@ -2065,7 +2115,8 @@ class AIAgentViewModel @Inject constructor(
         inputAttachments: List<AgentAttachment> = emptyList(),
         isAutoTrigger: Boolean = false,
         persistUserMessage: Boolean = true,
-        targetSessionId: String? = null
+        targetSessionId: String? = null,
+        teamTarget: String? = null
     ): EnqueueAgentRequestResult {
         val ext = _activeExternalSession.value
         if (ext != null && (targetSessionId == null || targetSessionId == ext.id)) {
@@ -2086,7 +2137,8 @@ class AIAgentViewModel @Inject constructor(
             inputAttachments = inputAttachments,
             isAutoTrigger = isAutoTrigger,
             persistUserMessage = persistUserMessage,
-            targetSessionId = sid
+            targetSessionId = sid,
+            teamTarget = teamTarget?.takeIf { it.isNotBlank() && sid != null && isCurrentTeam(sid) }
         )
         return EnqueueAgentRequestResult.Accepted
     }
@@ -2102,8 +2154,9 @@ class AIAgentViewModel @Inject constructor(
     }
 
     /** 编辑当前会话队列条目的文本（队列面板编辑）。 */
-    fun updateQueuedRequest(id: String, newText: String) {
-        _currentSessionId.value?.let { agentRunManager.updateQueuedRequest(it, id, newText) }
+    fun updateQueuedRequest(id: String, newText: String, teamTarget: String? = null) {
+        val sid = _currentSessionId.value ?: return
+        agentRunManager.updateQueuedRequest(sid, id, newText, teamTarget?.takeIf { it.isNotBlank() && isCurrentTeam(sid) })
     }
 
     fun interjectQueuedRequest(id: String) {
@@ -2224,34 +2277,36 @@ class AIAgentViewModel @Inject constructor(
         attachmentDraftPrefs.edit().remove(sessionId).apply()
     }
 
-    /** 新建会话；工作区里已有空会话时直接切过去复用（当前会话为空则优先），避免堆积空会话。 */
-    fun newSession() = viewModelScope.launch {
-        leaveExternalSessionForLocalSwitch()
+    private val sessionCreation = Mutex()
+    private val lastByChannel = mutableMapOf<Pair<WorkspaceRef, Boolean>, String>()
+
+    fun newSession(team: Boolean = false) = openChannel(team, create = true)
+
+    fun openChannel(team: Boolean, create: Boolean = false) = viewModelScope.launch {
         val focus = _workspaceFocus.value
-        val ref = focus.ref
-        val ws = focus.path
-        if (ws.isBlank() || ref == null) return@launch
-        val curId = _currentSessionId.value
-        val scope = currentQueryScope()
-        val currentBelongs = curId?.let { id ->
-            sessionUseCase.getSessionById(id)?.let { scope?.belongsTo(it, ref, ws) == true }
-        } == true
-        val reusableId = if (curId != null && currentBelongs && sessionUseCase.isSessionEmpty(curId)) {
-            curId
-        } else {
-            workspaceSessionsSnapshot(focus)
-                .filter { !agentMessageDao.hasMessages(it.id) }
-                .maxByOrNull { it.updatedAt }?.id
+        val ref = focus.ref ?: return@launch
+        if (focus.path.isBlank()) return@launch
+        sessionCreation.withLock {
+            if (focus != _workspaceFocus.value) return@withLock
+            val current = _currentSessionId.value
+            val roots = workspaceSessionsSnapshot(focus)
+            roots.firstOrNull { it.id == current }?.let { lastByChannel[ref to (it.workflowId == TEAM_WORKFLOW)] = it.id }
+            val candidates = roots.filter { (it.workflowId == TEAM_WORKFLOW) == team }.sortedByDescending { it.updatedAt }
+            val previous = lastByChannel[ref to team] ?: sessionSelectionStore.loadChannel(ref.stableKey, team)
+            val chosen = if (create) {
+                candidates.sortedByDescending { it.id == current }.firstOrNull {
+                    !agentRunManager.isSessionRunning(it.id) && !agentMessageDao.hasMessages(it.id)
+                }
+            } else candidates.firstOrNull { it.id == previous } ?: candidates.firstOrNull()
+            if (_workspaceFocus.value != focus || _currentSessionId.value != current) return@withLock
+            val id = chosen?.id ?: createAndUpsertSession(ref, focus.path, team).also {
+                pluginObservations.sessionCreated(it, source = "user", workspaceRef = ref)
+            }
+            if (_workspaceFocus.value == focus && _currentSessionId.value == current) {
+                lastByChannel[ref to team] = id
+                selectSession(id)
+            }
         }
-        if (reusableId != null) {
-            updateSelectedSessionId(reusableId)
-            return@launch
-        }
-        // 新会话时异步重连未连接的 MCP server，让 manageMcp 新增的配置真正生效；
-        // 不阻塞会话创建——MCP 环境未就绪/超时时不能卡住「新建会话」。
-        val sid = createAndUpsertSession(ref, ws)
-        pluginObservations.sessionCreated(sid, source = "user", workspaceRef = ref)
-        updateSelectedSessionId(sid)
     }
 
     fun setCurrentSessionId(id: String) {
@@ -2863,8 +2918,8 @@ class AIAgentViewModel @Inject constructor(
     fun deleteSessions(ids: Set<String>) = viewModelScope.launch {
         if (ids.isEmpty()) return@launch
         val allDeletedIds = mutableSetOf<String>()
+        val team = currentSessionState.value?.workflowId == TEAM_WORKFLOW
         ids.forEach { id ->
-            val deletedSession = sessionUseCase.getSessionById(id)
             val deleted = sessionUseCase.deleteSession(id)
             allDeletedIds.addAll(deleted)
         }
@@ -2874,7 +2929,7 @@ class AIAgentViewModel @Inject constructor(
         }
 
         if (_currentSessionId.value in allDeletedIds) {
-            updateSelectedSessionId(nextSessionIdInCurrentWorkspace())
+            updateSelectedSessionId(nextSessionIdInCurrentWorkspace(team))
         }
     }
 
@@ -2890,7 +2945,7 @@ class AIAgentViewModel @Inject constructor(
         }
 
         if (_currentSessionId.value in deletedIds) {
-            updateSelectedSessionId(nextSessionIdInCurrentWorkspace())
+            updateSelectedSessionId(nextSessionIdInCurrentWorkspace(deletedSession?.workflowId == TEAM_WORKFLOW))
         }
 
     }
@@ -3016,12 +3071,12 @@ class AIAgentViewModel @Inject constructor(
         }
     }
 
-    private suspend fun nextSessionIdInCurrentWorkspace(): String? {
+    private suspend fun nextSessionIdInCurrentWorkspace(team: Boolean): String? {
         val focus = _workspaceFocus.value
         val ref = focus.ref ?: return null
         if (focus.path.isBlank()) return null
-        return workspaceSessionsSnapshot(focus).firstOrNull()?.id
-            ?: createAndUpsertSession(ref, focus.path)
+        return workspaceSessionsSnapshot(focus).firstOrNull { (it.workflowId == TEAM_WORKFLOW) == team }?.id
+            ?: createAndUpsertSession(ref, focus.path, team)
     }
 
     private suspend fun ensureSession(): String {
@@ -3036,8 +3091,8 @@ class AIAgentViewModel @Inject constructor(
     }
 
     /** 新建会话并落库，返回 id。 */
-    private suspend fun createAndUpsertSession(workspaceRef: WorkspaceRef, workspacePath: String): String {
-        val s = createSession(workspaceRef, workspacePath)
+    private suspend fun createAndUpsertSession(workspaceRef: WorkspaceRef, workspacePath: String, team: Boolean = false): String {
+        val s = createSession(workspaceRef, workspacePath).let { if (team) it.copy(workflowId = TEAM_WORKFLOW) else it }
         sessionUseCase.upsertSession(s)
         return s.id
     }

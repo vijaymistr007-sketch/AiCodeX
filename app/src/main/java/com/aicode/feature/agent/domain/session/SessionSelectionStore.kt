@@ -36,11 +36,18 @@ class SessionSelectionStore @Inject constructor(
 
     suspend fun load(): Pair<String?, String?> = selection.first()
 
-    suspend fun save(sessionId: String, workspace: String) {
+    private fun channelKey(workspaceKey: String, team: Boolean) =
+        stringPreferencesKey("channel:$team:$workspaceKey")
+
+    suspend fun loadChannel(workspaceKey: String, team: Boolean): String? =
+        context.sessionSelectionDataStore.data.first()[channelKey(workspaceKey, team)]
+
+    suspend fun save(sessionId: String, workspace: String, workspaceKey: String? = null, team: Boolean = false) {
         if (sessionId.isBlank() || workspace.isBlank()) return
         context.sessionSelectionDataStore.edit { prefs ->
             prefs[SESSION_ID_KEY] = sessionId
             prefs[WORKSPACE_KEY] = workspace
+            if (workspaceKey != null) prefs[channelKey(workspaceKey, team)] = sessionId
         }
     }
 }

@@ -67,6 +67,13 @@ class CodexResponsesFilterTest {
         assertEquals(body, providerRequest(body))
     }
 
+    @Test fun forwardingAcceptsOneConnectionPerAgentIncludingParent() {
+        assertEquals(16, providerConnectionLimit(emptyList()))
+        assertEquals(16, providerConnectionLimit(nativeSubagentConfigArgs(1)))
+        assertEquals(21, providerConnectionLimit(nativeSubagentConfigArgs(20)))
+        assertEquals(101, providerConnectionLimit(nativeSubagentConfigArgs(100)))
+    }
+
     @Test fun idleTimeoutFollowsProvider() {
         assertEquals(90_000L, providerIdleMillis(emptyList()))
         assertEquals(600_000L, providerIdleMillis(listOf("-c", "model_providers.test.stream_idle_timeout_ms=600000")))

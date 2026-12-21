@@ -30,7 +30,7 @@ internal object CodexWorkspaceRead {
 
     val spec = buildJsonObject {
         put("name", NAME)
-        put("description", "Inspect the current project without a shell. Prefer this for directory listings and UTF-8 text files on Android. Supply '.' for the project root or a relative path. Returns up to 256 entries or 32 KiB. No symlinks or private configuration.")
+        put("description", "Use this instead of pwd or ls for Android workspace inspection, including in subagents. The root is /root/workspace. Supply '.' for the root or a relative path for subdirectories and UTF-8 files. Listings include hidden names; [] means the directory is empty. Returns up to 256 entries or 32 KiB. No symlinks or private configuration.")
         put("inputSchema", buildJsonObject {
             put("type", "object")
             put("properties", buildJsonObject {

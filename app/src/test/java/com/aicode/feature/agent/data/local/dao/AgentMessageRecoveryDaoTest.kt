@@ -12,6 +12,7 @@ import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.LEGACY_P
 import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.PENDING_TOOL_MARKER
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -57,12 +58,102 @@ class AgentMessageRecoveryDaoTest {
     )
 
     @Test
+    fun teamLogsDoNotDisplaceChatMessagesAndStayInTheirOwnThread() = runTest {
+        val log = AgentMessageEntity("log", "s", "TOOL", "step", 21L, toolName = "codex.team.log",
+            toolArgs = "a", isContextExcluded = true)
+        val report = log.copy(id = "report", toolName = "codex.agents", content = "report", timestamp = 20L)
+        seed(user, report, log, log.copy(id = "other", sessionId = "b"), log.copy(id = "sibling", toolArgs = "c"))
+        dao.insert(log.copy(content = "updated"))
+        assertEquals(listOf("updated"), dao.observeTeamLog("s", "a").first())
+        assertEquals(listOf(user, report), dao.getMessagesBySessionPaged("s", 2).first())
+        assertEquals(listOf(report, user), dao.getMessagesPageDescending("s", null, null, 2))
+        assertEquals(2, dao.countMessagesFromTimestamp("s", user.timestamp))
+        assertEquals(listOf("report"), dao.observeCodexAgents("s").first())
+        assertEquals("report", dao.observeTeamReport("s", "report").first())
+        assertNull(dao.observeTeamReport("b", "report").first())
+        assertNull(dao.observeTeamReport("s", "log").first())
+    }
+
+    @Test
     fun codexAgentsFollowTheirParentAndReplaceStreamingSnapshots() = runTest {
         val child = AgentMessageEntity("child", "s", "TOOL", "running", 20L, toolName = "codex.agents", isContextExcluded = true)
         seed(child, child.copy(id = "foreign", sessionId = "other"), child.copy(id = "exec", toolName = "codex.exec"),
             child.copy(id = "earlier", content = "completed", timestamp = 12L))
         dao.insert(child.copy(content = "failed", isError = true))
         assertEquals(listOf("completed", "failed"), dao.observeCodexAgents("s").first())
+    }
+
+    @Test
+    fun recoveryStopsOnlyActiveCodexStatusesWithoutMarkerOrInventingEndTimes() = runTest {
+        fun snapshot(status: String) = """
+            {"tool":"Codex","status":"$status","agents":{
+                "worker":{"status":"$status","message":"running","name":"reader","model":"m",
+                    "startedAt":123,"endedAt":0,"tokens":456,"files":["a.kt","b.kt"],"activity":"read",
+                    "extra":{"status":"running"}},
+                "done":{"status":"completed","message":"result","endedAt":234},
+                "error":{"status":"failed","message":"failure"},
+                "other":{"status":"future","message":""}},"extra":[1,true,null]}
+        """.trimIndent()
+        val row = AgentMessageEntity(
+            "child_turn", "s", "TOOL", snapshot("running"), 20L,
+            toolName = "codex.agents", toolCallId = "child_turn", isContextExcluded = true
+        )
+        seed(user, row)
+        recover()
+        val expected = row.copy(content = Json.parseToJsonElement(snapshot("unknown")).toString())
+        assertEquals(listOf(user, expected), dao.getMessagesBySessionOnce("s"))
+        recover()
+        assertEquals(listOf(user, expected), dao.getMessagesBySessionOnce("s"))
+    }
+
+    @Test
+    fun recoveryHandlesParentAndMembersIndependentlyAndPreservesSnapshotOrder() = runTest {
+        val parent = AgentMessageEntity(
+            "parent", "s", "TOOL", """{"tool":"spawnAgent","status":"inProgress","agents":{}}""", 15L,
+            toolName = "codex.agents"
+        )
+        val statuses = listOf("pendingInit", "pending_init", "active", "RUNNING", "inProgress", "in_progress", "pending")
+        val children = statuses.mapIndexed { index, status ->
+            parent.copy(
+                id = "child-$index", timestamp = 20L + index,
+                content = """{"tool":"wait","status":"completed","agents":{"a":{"status":"$status","message":"partial"}}}"""
+            )
+        }
+        seed(user, marker, *children.reversed().toTypedArray(), parent)
+        recover()
+        assertEquals(
+            listOf(parent.content.replace("inProgress", "unknown")) + children.mapIndexed { index, row ->
+                row.content.replace(statuses[index], "unknown")
+            },
+            dao.observeCodexAgents("s").first()
+        )
+        assertEquals(notice.copy(timestamp = children.last().timestamp + 1), dao.getMessageById(marker.id))
+    }
+
+    @Test
+    fun recoverySkipsMalformedAndUnrelatedRowsAndContinuesAcrossPages() = runTest {
+        val row = AgentMessageEntity(
+            "agent", "s", "TOOL", """{"tool":"Codex","status":"running","agents":{}}""", 20L,
+            toolName = "codex.agents"
+        )
+        val unchanged = listOf(
+            row.copy(id = "broken", content = """{"status":"running","agents":{"""),
+            row.copy(id = "array", content = """["running"]"""),
+            row.copy(id = "wrong-shape", content = """{"status":"running","agents":null}"""),
+            row.copy(
+                id = "failed", isError = true,
+                content = """{ "tool":"Codex", "status":"failed", "agents":{"a":{"status":"errored","message":"running"}} }"""
+            ),
+            row.copy(id = "log", toolName = "codex.team.log"),
+            row.copy(id = "quoted", role = "USER")
+        )
+        val active = List(70) { row.copy(id = "agent-$it", sessionId = if (it % 2 == 0) "s" else "other") }
+        seed(*unchanged.toTypedArray(), *active.toTypedArray())
+        recover()
+        for (original in unchanged) assertEquals(original, dao.getMessageById(original.id))
+        for (original in active) {
+            assertEquals(original.copy(content = original.content.replace("running", "unknown")), dao.getMessageById(original.id))
+        }
     }
 
     @Test

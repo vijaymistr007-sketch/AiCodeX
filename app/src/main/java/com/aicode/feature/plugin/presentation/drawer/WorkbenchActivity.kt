@@ -24,13 +24,15 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicode.R
 import com.aicode.feature.agent.domain.model.ChatSession
+import com.aicode.feature.agent.domain.model.TEAM_WORKFLOW
+import com.aicode.feature.agent.presentation.component.TeamRoster
 import com.aicode.feature.agent.presentation.AIAgentViewModel
 import com.aicode.feature.agent.presentation.AgentUIState
 import com.aicode.feature.agent.presentation.component.AgentOutput
 import com.aicode.feature.agent.presentation.component.CodexAgentRow
 
 @Composable
-internal fun WorkbenchActivity(workspacePath: String) {
+internal fun WorkbenchActivity(workspacePath: String, onOpenMember: (String, String) -> Unit) {
     val vm: AIAgentViewModel = hiltViewModel()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val children by vm.subSessionsByParent.collectAsStateWithLifecycle()
@@ -60,7 +62,9 @@ internal fun WorkbenchActivity(workspacePath: String) {
                     .collectAsStateWithLifecycle(initialValue = emptyList())
                 rows
             }
-            ActivitySessions(stringResource(R.string.workbench_child_sessions), agents, workspacePath, native) {
+            if (session != null && session.workflowId == TEAM_WORKFLOW) {
+                TeamRoster(native, running(session)) { id -> onOpenMember(session.id, id) }
+            } else ActivitySessions(stringResource(R.string.workbench_child_sessions), agents, workspacePath, native) {
                 when {
                     running(it) -> stringResource(R.string.workbench_running)
                     states[it.id] is AgentUIState.Error -> stringResource(R.string.workbench_failed)

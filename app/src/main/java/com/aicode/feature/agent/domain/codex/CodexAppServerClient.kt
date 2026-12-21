@@ -216,7 +216,8 @@ class CodexAppServerClient(
         }
         try {
             val query = method == CodexMethods.MODEL_LIST || method == CodexMethods.MCP_STATUS_LIST ||
-                method == "thread/turns/list" || method == "thread/backgroundTerminals/list" || method == "fuzzyFileSearch"
+                method == "thread/read" || method == "thread/turns/list" ||
+                method == "thread/backgroundTerminals/list" || method == "fuzzyFileSearch"
             val response = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
                 writeLine(json.encodeToString(CodexRpcRequest.serializer(), payload), query)
                 deferred.await()
@@ -465,6 +466,8 @@ class CodexAppServerClient(
     @Volatile internal var processNotification: ((String, JsonObject) -> Unit)? = null
     internal val disconnected: kotlinx.coroutines.Deferred<String> get() = shutdown
 
+    private val teamAssignments = TeamAssignments()
+
     private suspend fun handleNotification(method: String, params: JsonObject) {
         if (method == "process/outputDelta" || method == "process/exited") {
             processNotification?.invoke(method, params)
@@ -474,6 +477,7 @@ class CodexAppServerClient(
             ?: (params["thread"] as? JsonObject)?.get("id")?.let { (it as? JsonPrimitive)?.content }
             ?: ""
         when (method) {
+            "rawResponseItem/completed" -> teamAssignments.capture(threadId, params)
             "turn/plan/updated", "turn/diff/updated", "item/plan/delta", "item/fileChange/outputDelta",
             "item/commandExecution/terminalInteraction", "thread/goal/updated", "thread/goal/cleared", "hook/started", "hook/completed", "model/rerouted" ->
                 publish(CodexEvent.Progress(threadId, method, params))
@@ -522,15 +526,18 @@ class CodexAppServerClient(
             }
             CodexMethods.ITEM_STARTED -> {
                 val item = params["item"] as? JsonObject ?: JsonObject(emptyMap())
-                publish(CodexEvent.ItemStarted(threadId, item, (params["turnId"] as? JsonPrimitive)?.content))
+                val turn = (params["turnId"] as? JsonPrimitive)?.contentOrNull
+                publish(CodexEvent.ItemStarted(threadId, teamAssignments.attach(threadId, turn, item), turn))
             }
             CodexMethods.ITEM_COMPLETED -> {
                 val item = params["item"] as? JsonObject ?: JsonObject(emptyMap())
-                publish(CodexEvent.ItemCompleted(threadId, item, (params["turnId"] as? JsonPrimitive)?.content))
+                val turn = (params["turnId"] as? JsonPrimitive)?.contentOrNull
+                publish(CodexEvent.ItemCompleted(threadId, teamAssignments.attach(threadId, turn, item), turn))
             }
             CodexMethods.TURN_COMPLETED -> {
                 val turn = params["turn"] as? JsonObject
                 val turnId = (turn?.get("id") as? JsonPrimitive)?.content ?: ""
+                teamAssignments.finish(threadId, turnId)
                 val status = (turn?.get("status") as? JsonPrimitive)?.content ?: "unknown"
                 if (status != "completed") {
                     val message = (turn?.get("error") as? JsonObject)?.get("message")?.let { (it as? JsonPrimitive)?.content }

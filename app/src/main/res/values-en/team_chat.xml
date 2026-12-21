@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_chat">Chat</string>
+    <string name="team_group">Team</string>
+    <string name="team_lead">Lead</string>
+    <string name="team_everyone">All</string>
+    <string name="team_roster">Team members · %1$d</string>
+    <string name="team_counts">Running %1$d · Done %2$d · Failed %3$d</string>
+    <string name="team_summary">%1$d members · %2$d tasks running</string>
+    <string name="team_empty">Send a task for the lead to coordinate</string>
+    <string name="team_welcome">Work on a task together</string>
+    <string name="team_intro">Assign work and receive reports here. Tap a member to see their activity, or type @ to have the lead relay a message.</string>
+    <string name="team_mention">Via the lead</string>
+    <string name="team_view">View thread</string>
+    <string name="team_mode_brief">Brief</string>
+    <string name="team_mode_group">Team</string>
+    <string name="team_mode_detail">Detailed</string>
+    <string name="team_files">%1$d files changed</string>
+    <string name="team_elapsed">%1$d s elapsed</string>
+    <string name="team_direct_sent">Instruction sent to this member</string>
+    <string name="team_forwarded">Submitted to the lead. Awaiting relay.</string>
+    <string name="team_sending">Sending instruction…</string>
+    <string name="team_stopping">Requesting stop…</string>
+    <string name="team_sent_log_failed">Delivered, but local history could not be saved. Do not resend.</string>
+    <string name="team_stop_sent">Stop requested for the current task</string>
+    <string name="team_change_failed">Action unconfirmed. No automatic retry. Refresh to verify first.</string>
+    <string name="team_past_turn">Past task. Open the current task from the team roster.</string>
+    <string name="team_history_only">Showing saved activity. Live status unavailable.</string>
+    <string name="team_live_history">Native thread history</string>
+    <string name="team_no_target">Member unavailable or name ambiguous. Use member details instead.</string>
+    <string name="team_mention_empty">Enter an instruction after the mention.</string>
+    <string name="team_direct_title">Direct instruction</string>
+</resources>

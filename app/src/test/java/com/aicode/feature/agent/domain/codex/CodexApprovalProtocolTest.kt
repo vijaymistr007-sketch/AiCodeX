@@ -9,6 +9,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,6 +42,43 @@ class CodexApprovalProtocolTest {
         assertTrue(CodexApprovalDecision.ACCEPT_FOR_SESSION !in prompt.decisions)
         manager.resolve(prompt.id, CodexApprovalDecision.DECLINE)
         assertEquals(permissions.declined(), extra.await())
+    }
+
+    @Test fun sandboxFailureIsScopedToTheFailingThreadAndTurn() = runBlocking {
+        val failures = CodexSandboxFailures()
+        val manager = CodexApprovalManager(1_000)
+        fun command(thread: String, turn: String, retry: Boolean = false) = CodexServerRequest(
+            JsonPrimitive(7), CodexMethods.COMMAND_EXEC_APPROVAL, buildJsonObject {
+                put("threadId", thread)
+                put("turnId", turn)
+                put("command", "/bin/sh -lc 'pwd && ls -la && git status --short --branch'")
+                if (retry) put("reason", "Retry outside the Linux sandbox")
+                putJsonArray("availableDecisions") {
+                    add(JsonPrimitive("accept"))
+                    add(buildJsonObject { putJsonObject("acceptWithExecpolicyAmendment") {} })
+                    add(JsonPrimitive("cancel"))
+                }
+            }
+        )
+        val event = CodexEvent.ItemCompleted("a", buildJsonObject { put("type", "commandExecution") }, "t")
+        failures.record(event, "not a git repository")
+        assertFalse(failures.requiresReview(command("a", "t")))
+        failures.record(event, "cannot establish app-server socket mount isolation")
+        assertTrue(failures.requiresReview(command("a", "t")))
+        assertTrue(failures.requiresReview(command("b", "t", retry = true)))
+        for (other in listOf(command("b", "t"), command("main", "root"), command("a", "next"))) {
+            assertFalse(failures.requiresReview(other))
+            val reply = manager.reply("s", other, auto = true, sandboxFailed = failures.requiresReview(other))
+            assertEquals(JsonPrimitive("accept"), reply["decision"])
+        }
+        val retry = command("a", "t", retry = true)
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            manager.reply("s", retry, auto = true, sandboxFailed = failures.requiresReview(retry))
+        }
+        val pending = manager.pendingRequests.value.single()
+        assertEquals(setOf(CodexApprovalDecision.ACCEPT, CodexApprovalDecision.CANCEL), pending.decisions)
+        manager.resolve(pending.id, CodexApprovalDecision.CANCEL)
+        assertEquals(JsonPrimitive("cancel"), result.await()["decision"])
     }
 
     @Test fun answersAreReturnedByQuestionId() = runBlocking {

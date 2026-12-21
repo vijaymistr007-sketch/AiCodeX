@@ -72,6 +72,7 @@ fun ProjectToolsDrawer(
     onOpenToolDetail: (PluginWorkspaceTool, ProjectToolItem?) -> Unit,
     onOpenAllTools: () -> Unit,
     onWorkbenchAction: (WorkbenchAction) -> Unit,
+    onOpenMember: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var instructions by remember(workspacePath) { mutableStateOf(false) }
@@ -119,7 +120,7 @@ fun ProjectToolsDrawer(
                         }
                     }
                 }
-                item { WorkbenchActivity(workspacePath) }
+                item { WorkbenchActivity(workspacePath, onOpenMember) }
                 item {
                     Text("Codex 工作区", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
                     Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.semanticColors.cardSurface) {

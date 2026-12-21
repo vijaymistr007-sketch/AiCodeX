@@ -82,6 +82,7 @@ import com.aicode.core.ui.LocalImageViewer
 import com.aicode.core.ui.readableContentMaxWidth
 import com.aicode.core.ui.rememberImageViewerState
 import com.aicode.core.ui.rememberViewerDecodeSpec
+import com.aicode.feature.agent.domain.model.TEAM_WORKFLOW
 import com.aicode.feature.agent.presentation.AgentUIMessage
 import com.aicode.feature.agent.presentation.AgentUIState
 import com.aicode.feature.agent.presentation.AIAgentViewModel
@@ -252,6 +253,13 @@ fun AIChatPanel(
     val messageEntryDelays = remember(messages, entryScheduler) { entryScheduler.schedule(messages) }
     val currentSessionState by viewModel.currentSessionState.collectAsStateWithLifecycle()
     val currentSession = currentSessionState
+    val team = currentSession?.takeIf { it.id == currentSessionId && it.workflowId == TEAM_WORKFLOW && displayExternalSession == null }
+    val teamDisplay = TeamDisplay.entries.firstOrNull { it.name == team?.workflowState } ?: TeamDisplay.Group
+    val members: TeamMembers = if (team == null) emptyList() else androidx.compose.runtime.key(team.id) {
+        val roster by remember(viewModel, team.id) { viewModel.codexAgents(team.id) }
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        roster
+    }
     val sessionTitle = currentSession?.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.chat_new_session_btn)
     val sessionInputTokens = currentSession?.totalInputTokens ?: 0
     val sessionOutputTokens = currentSession?.totalOutputTokens ?: 0
@@ -301,7 +309,7 @@ fun AIChatPanel(
     var uploadingCount by remember { mutableStateOf(0) }
     var messageForMenu by remember { mutableStateOf<AgentUIMessage?>(null) }
     var editingMessage by remember { mutableStateOf<AgentUIMessage?>(null) }
-    var queuedEditing by remember { mutableStateOf<QueuedRequest?>(null) }
+    var queuedEditing by remember(currentSessionId) { mutableStateOf<QueuedRequest?>(null) }
     val listState = rememberLazyListState()
     // 消息未就绪时的加载提示：本地读库通常几十毫秒，立刻显示反而闪一下，等一小会儿还没就绪才提示。
     var showMessagesLoading by remember(currentSessionId) { mutableStateOf(false) }
@@ -870,11 +878,20 @@ fun AIChatPanel(
         }.collect { calibrateToAnchor() }
     }
 
+    fun validTarget(text: String, target: String?): Boolean {
+        if (target == null || (target.isNotBlank() && text.any(Char::isWhitespace))) return true
+        Toast.makeText(context, if (target.isBlank()) R.string.team_no_target else R.string.team_mention_empty,
+            Toast.LENGTH_SHORT).show()
+        return false
+    }
+
     fun sendMessage(planRequest: String? = null): Boolean {
         val text = (planRequest ?: inputText).trim()
         val attachments = if (planRequest == null) pendingAttachments else emptyList()
         if (text.isNotEmpty() || attachments.isNotEmpty()) {
             if (uploadingCount > 0 || currentSessionId == null || currentSessionId != viewModel.currentSessionId.value) return false
+            val target = if (team != null) teamMentionTarget(text, members) else null
+            if (!validTarget(text, target)) return false
             val modelRequest = appendAttachmentsToRequest(context, text, attachments)
             val images = attachments.toAgentImages()
             // 统一走队列：AI 忙时入队（等本轮结束后自动发送下一条），空闲时直接发送。
@@ -886,7 +903,8 @@ fun AIChatPanel(
                 selectedCode = selectedCode,
                 projectRoot = projectRoot,
                 inputImages = images,
-                inputAttachments = attachments.toAgentAttachments()
+                inputAttachments = attachments.toAgentAttachments(),
+                teamTarget = target
             )
             when (result) {
                 EnqueueAgentRequestResult.Accepted -> {
@@ -1057,6 +1075,9 @@ fun AIChatPanel(
                     }
                 )
             }
+            team != null && item.message.toolName == "codex.agents" && item.message.role == MessageRole.TOOL -> {
+                TeamReport(team.id, item.message.id, item.message.content, teamDisplay, viewModel, markdownCache)
+            }
             else -> {
                 val message = item.message
                 val live = if (message.id in runningToolIds) {
@@ -1093,6 +1114,9 @@ fun AIChatPanel(
                     ) {
                         chatDisplayViewModel.request(currentSessionId, message.id, message.content)
                     }
+                }
+                if (team != null && message.role == MessageRole.ASSISTANT && item.isChunkHeader && message.content.isNotBlank()) {
+                    TeamLeadLabel()
                 }
                 AgentMessageItem(
                     message = message,
@@ -1144,19 +1168,20 @@ fun AIChatPanel(
             onStop = { id -> viewModel.stopAgentSession(id) }
         )
     ) {
+        Box(Modifier.fillMaxSize()) {
         Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             ChatHeader(
-                sessionTitle = sessionTitle,
+                sessionTitle = if (team == null) sessionTitle else stringResource(R.string.team_group) + " · " + sessionTitle,
                 inputTokens = sessionInputTokens,
                 outputTokens = sessionOutputTokens,
                 onOpenDrawer = {
                     keyboardController?.hide()
                     onOpenDrawer()
                 },
-                onNewChat = { viewModel.newSession() },
+                onNewChat = { viewModel.newSession(team = team != null) },
                 onNavigateToTerminal = onNavigateToTerminal,
                 onNavigateToGit = onNavigateToGit,
                 onEnterTouchLock = onEnterTouchLock,
@@ -1188,6 +1213,9 @@ fun AIChatPanel(
         ) {
             // 内容层：消息列表延伸到屏幕底部，输入框悬浮其上，滚动时卡片可滑入输入框后面
             Column(modifier = Modifier.fillMaxSize()) {
+            if (team != null) androidx.compose.runtime.key(team.id) {
+                TeamBar(members, teamDisplay, { viewModel.setTeamDisplay(team.id, it) }, { viewModel.openTeamMember(team.id, it) })
+            }
             Box(modifier = Modifier.weight(1f)) {
                 if (!messagesReady) {
                     // 远程模式连接未就绪时显示连接状态占位，避免空白或旧工作区记录闪烁
@@ -1203,6 +1231,8 @@ fun AIChatPanel(
                             )
                         }
                     }
+                } else if (messages.isEmpty() && team != null) {
+                    TeamWelcome(Modifier.fillMaxSize().padding(bottom = with(LocalDensity.current) { inputBarReservePx.toDp() }))
                 } else if (messages.isEmpty()) {
                     WelcomeState(
                         bottomReserve = with(LocalDensity.current) { inputBarReservePx.toDp() },
@@ -1289,6 +1319,7 @@ fun AIChatPanel(
                             }
                             if (assistant.content.hasVisibleContent()) {
                                 item(key = assistant.messageId, contentType = MessageRole.ASSISTANT.name) {
+                                    if (team != null) TeamLeadLabel()
                                     StreamingBubble(
                                         text = if (assistant == lastStreamingAssistant) typewriter.value else assistant.content,
                                         cache = markdownCache,
@@ -1388,6 +1419,9 @@ fun AIChatPanel(
                 lastUploadingCount?.let { UploadingBanner(count = it) }
             }
 
+            if (team != null && pendingCodexApproval == null) {
+                TeamMentions(inputText, members, viewModel::updateInputDraft)
+            }
             ChatInputBar(
                 value = inputText,
                 onValueChange = viewModel::updateInputDraft,
@@ -1535,14 +1569,23 @@ fun AIChatPanel(
                     initialText = req.request,
                     onDismiss = { queuedEditing = null },
                     onConfirm = { newContent ->
-                        viewModel.updateQueuedRequest(req.id, newContent)
-                        queuedEditing = null
+                        val text = newContent.trim()
+                        val target = if (team != null) teamMentionTarget(text, members) else null
+                        if (currentSessionId == viewModel.currentSessionId.value && validTarget(text, target)) {
+                            viewModel.updateQueuedRequest(req.id, text, target)
+                            queuedEditing = null
+                        }
                     }
                 )
             }
         }
         }
     }
+
+        if (team != null && pendingCodexApproval == null) {
+            TeamMemberHost(viewModel, team.id, members, summariesEnabled)
+        }
+        }
 
         // Dialog 是独立 window、不占父布局尺寸，挂在 Scaffold 之后即可覆盖整屏 ——
         // 平板双栏下不会只盖住聊天列，也不会被 MainActivity 画在最上层的全局背景水印压住。

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_chat">聊天</string>
+    <string name="team_group">群聊</string>
+    <string name="team_lead">主代理</string>
+    <string name="team_everyone">所有人</string>
+    <string name="team_roster">团队成员 · %1$d</string>
+    <string name="team_counts">运行中 %1$d　已完成 %2$d　失败 %3$d</string>
+    <string name="team_summary">%1$d 位成员 · %2$d 个任务运行中</string>
+    <string name="team_empty">发送任务，主代理会按需分工</string>
+    <string name="team_welcome">一起完成一个任务</string>
+    <string name="team_intro">在这里安排分工、接收汇报。点成员头像查看独立工作记录，输入 @ 可请主代理转达指令。</string>
+    <string name="team_mention">由主代理转达</string>
+    <string name="team_view">查看会话</string>
+    <string name="team_mode_brief">精简</string>
+    <string name="team_mode_group">群聊</string>
+    <string name="team_mode_detail">详细</string>
+    <string name="team_files">改动 %1$d 个文件</string>
+    <string name="team_elapsed">耗时 %1$d 秒</string>
+    <string name="team_direct_sent">指令已发给该成员</string>
+    <string name="team_forwarded">已提交给主代理，等待转达</string>
+    <string name="team_sending">正在发送指令…</string>
+    <string name="team_stopping">正在请求停止…</string>
+    <string name="team_sent_log_failed">成员已收到指令，但本地记录保存失败，请勿重发</string>
+    <string name="team_stop_sent">已请求停止当前任务</string>
+    <string name="team_change_failed">未确认操作结果，未自动重试。请先刷新核对。</string>
+    <string name="team_past_turn">这是历史任务。请从团队成员列表打开当前任务。</string>
+    <string name="team_history_only">当前显示本地记录，无法确认实时状态</string>
+    <string name="team_live_history">原生线程记录</string>
+    <string name="team_no_target">有重名成员或成员不可用，请从成员详情发送</string>
+    <string name="team_mention_empty">请在成员名后输入指令</string>
+    <string name="team_direct_title">直接追加</string>
+</resources>

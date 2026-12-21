@@ -8,10 +8,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +29,6 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -63,7 +58,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -71,14 +65,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.PointerInputScope
-import androidx.compose.ui.input.pointer.changedToUp
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -143,8 +132,6 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
-import sh.calvin.reorderable.DragGestureDetector
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
@@ -169,8 +156,7 @@ internal fun DrawerProgressIndicator(
 private val DrawerPluginListMaxHeight = 240.dp
 
 /**
- * 侧边栏内容：顶部 Tab 切换「会话」/「文件」，底部「设置」入口卡片。
- * Tab0 按当前执行后端的工作区分组展示根会话，带子代理的会话行可就地展开；Tab1 为当前工作区的文件树。
+ * 会话和文件使用当前工作区，工作区列表使用当前执行后端。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -190,8 +176,9 @@ fun ChatDrawerContent(
     awaitingPermissionSessionIds: Set<String> = emptySet(),
     onSelect: (ChatSession) -> Unit,
     onNewSessionInWorkspace: (WorkspaceSessionGroup) -> Unit,
+    onOpenChannel: (Boolean) -> Unit,
     onWorkspaceDialog: (WorkspaceSidebarDialog) -> Unit,
-    onWorkspacesCollapsedChange: (List<WorkspaceRef>, Boolean) -> Unit,
+    onSelectWorkspace: (WorkspaceSessionGroup) -> Unit,
     onWorkspaceOrderChange: (List<WorkspaceRef>) -> Unit,
     onDelete: (ChatSession) -> Unit,
     onDeleteSessions: ((Set<String>) -> Unit)? = null,
@@ -254,7 +241,16 @@ fun ChatDrawerContent(
     var menuExternalSession by remember { mutableStateOf<ExternalSessionSummary?>(null) }
     // 插件分组默认折叠：数量不可控，展开只占固定高度、超出组内滚动，不挤压会话列表。
     var pluginsExpanded by rememberSaveable { mutableStateOf(false) }
-    val listState = rememberLazyListState()
+    val workspace = workspaceGroups.firstOrNull { it.ref == currentWorkspaceRef }
+    val listState = androidx.compose.runtime.key(currentWorkspaceRef) { rememberLazyListState() }
+    val workspaceListState = rememberLazyListState()
+    var switchingTo by remember { mutableStateOf<WorkspaceRef?>(null) }
+    LaunchedEffect(currentWorkspaceRef, switchingTo) {
+        if (switchingTo != null && switchingTo == currentWorkspaceRef) {
+            switchingTo = null
+            selectedTab = 0
+        }
+    }
     // 文件树与横向滚动状态提升到 Tab 容器外：切去「会话」再回来不重置展开后的滚动位置。
     val fileListState = rememberLazyListState()
     val fileHScroll = rememberScrollState()
@@ -279,15 +275,8 @@ fun ChatDrawerContent(
         onOpenFilesRequestHandled()
     }
 
-    val allSessionIds: List<String> = remember(workspaceGroups, subSessionsByParent) {
-        buildList {
-            workspaceGroups.forEach { group ->
-                group.sessions.forEach { s ->
-                    add(s.id)
-                    subSessionsByParent[s.id]?.forEach { sub -> add(sub.id) }
-                }
-            }
-        }
+    val allSessionIds = remember(workspace, subSessionsByParent) {
+        drawerSessionIds(workspace, subSessionsByParent)
     }
     LaunchedEffect(allSessionIds, selection.isActive) {
         selection.retainOnly(allSessionIds.toSet())
@@ -316,13 +305,21 @@ fun ChatDrawerContent(
             selected = selectedTab,
             labels = listOf(
                 stringResource(R.string.subagent_tab_sessions),
-                stringResource(R.string.drawer_tab_files)
+                stringResource(R.string.drawer_tab_files),
+                stringResource(R.string.common_workspace)
             ),
-            onSelect = { selectedTab = it },
+            onSelect = { switchingTo = null; selectedTab = it },
             selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
         )
 
         if (selectedTab == 0) {
+            if (workspace != null && !selection.isActive) {
+                ChatChannelShortcuts(
+                    selected = workspace.sessions.firstOrNull { it.id == currentSessionId },
+                    enabled = workspace.available && !sessionsLoading,
+                    onSelect = onOpenChannel
+                )
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 verticalAlignment = Alignment.CenterVertically
@@ -334,7 +331,8 @@ fun ChatDrawerContent(
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
-                    onClick = { onWorkspaceDialog(WorkspaceSidebarDialog.Add) },
+                    onClick = { workspace?.let(onNewSessionInWorkspace) },
+                    enabled = workspace?.available == true && !sessionsLoading && !selection.isActive,
                     shape = RoundedCornerShape(Radius.mdLarge),
                     color = MaterialTheme.semanticColors.cardSurface,
                     contentColor = MaterialTheme.colorScheme.secondary,
@@ -342,7 +340,7 @@ fun ChatDrawerContent(
                     modifier = Modifier.size(40.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(FeatherIcons.Plus, stringResource(R.string.workspace_add), modifier = Modifier.size(20.dp))
+                        Icon(FeatherIcons.Plus, stringResource(R.string.chat_new_session), modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -350,10 +348,10 @@ fun ChatDrawerContent(
 
         Box(modifier = Modifier.weight(1f)) {
             when (selectedTab) {
-                0 -> SessionListTab(
-                    workspaceGroups = workspaceGroups,
-                    sidebarPreferences = sidebarPreferences,
-                    currentWorkspaceRef = currentWorkspaceRef,
+                0 -> if (searchQuery.isNotBlank()) {
+                    ChatSearchResults(state = searchState, onOpenHit = onOpenSearchHit)
+                } else SessionListContent(
+                    sessions = workspace?.sessions.orEmpty(),
                     sessionsLoading = sessionsLoading,
                     externalSessionGroups = externalSessionGroups,
                     currentExternalSessionId = currentExternalSessionId,
@@ -364,18 +362,29 @@ fun ChatDrawerContent(
                     awaitingPermissionSessionIds = awaitingPermissionSessionIds,
                     subSessionsByParent = subSessionsByParent,
                     listState = listState,
-                    searchQuery = searchQuery,
-                    searchState = searchState,
                     selectionMode = selection.isActive,
                     selectedSessionIds = selection.selectedKeys,
                     onToggleSelectSession = { s -> selection.toggle(s.id) },
                     onSelect = onSelect,
-                    onNewSessionInWorkspace = onNewSessionInWorkspace,
-                    onWorkspaceDialog = onWorkspaceDialog,
-                    onWorkspacesCollapsedChange = onWorkspacesCollapsedChange,
+                    onLongClick = { menuSession = it }
+                )
+                2 -> WorkspaceListTab(
+                    workspaceGroups = workspaceGroups,
+                    sidebarPreferences = sidebarPreferences,
+                    currentWorkspaceRef = currentWorkspaceRef,
+                    listState = workspaceListState,
                     onWorkspaceOrderChange = onWorkspaceOrderChange,
-                    onLongClick = { menuSession = it },
-                    onOpenSearchHit = onOpenSearchHit
+                    onWorkspaceDialog = onWorkspaceDialog,
+                    onNewSession = { group ->
+                        onClearSearch()
+                        switchingTo = group.ref
+                        onNewSessionInWorkspace(group)
+                    },
+                    onSelect = { group ->
+                        onClearSearch()
+                        switchingTo = group.ref
+                        if (group.ref != currentWorkspaceRef) onSelectWorkspace(group)
+                    }
                 )
                 1 -> FileBrowserTab(
                     workspaceName = workspaceName,
@@ -557,7 +566,7 @@ fun ChatDrawerContent(
             confirmButton = {
                 TextButton(onClick = {
                     showBatchDeleteConfirm = false
-                    val toDelete = selection.selectedKeys.toSet()
+                    val toDelete = selection.selectedKeys.intersect(allSessionIds.toSet())
                     selection.exit()
                     if (onDeleteSessions != null) {
                         onDeleteSessions(toDelete)
@@ -684,75 +693,18 @@ fun ChatDrawerContent(
     }
 }
 
-/**
- * Tab0：会话列表。搜索词非空时列表区切换为跨会话搜索结果。
- */
-@Composable
-private fun SessionListTab(
-    workspaceGroups: List<WorkspaceSessionGroup>,
-    sidebarPreferences: WorkspaceSidebarPreferences,
-    currentWorkspaceRef: WorkspaceRef?,
-    sessionsLoading: Boolean,
-    externalSessionGroups: List<ExternalSessionGroup>,
-    currentExternalSessionId: String?,
-    onSelectExternalSession: (ExternalSessionSummary) -> Unit,
-    onLongClickExternalSession: (ExternalSessionSummary) -> Unit,
-    currentSessionId: String?,
-    agentStates: Map<String, AgentUIState>,
-    awaitingPermissionSessionIds: Set<String>,
-    subSessionsByParent: Map<String, List<ChatSession>>,
-    listState: LazyListState,
-    searchQuery: String,
-    searchState: ChatSearchState,
-    selectionMode: Boolean = false,
-    selectedSessionIds: List<String> = emptyList(),
-    onToggleSelectSession: (ChatSession) -> Unit = {},
-    onSelect: (ChatSession) -> Unit,
-    onNewSessionInWorkspace: (WorkspaceSessionGroup) -> Unit,
-    onWorkspaceDialog: (WorkspaceSidebarDialog) -> Unit,
-    onWorkspacesCollapsedChange: (List<WorkspaceRef>, Boolean) -> Unit,
-    onWorkspaceOrderChange: (List<WorkspaceRef>) -> Unit,
-    onLongClick: (ChatSession) -> Unit,
-    onOpenSearchHit: (ChatSearchHit) -> Unit
-) {
-    if (searchQuery.isBlank()) {
-        SessionListContent(
-            workspaceGroups = workspaceGroups,
-            sidebarPreferences = sidebarPreferences,
-            currentWorkspaceRef = currentWorkspaceRef,
-            sessionsLoading = sessionsLoading,
-            externalSessionGroups = externalSessionGroups,
-            currentExternalSessionId = currentExternalSessionId,
-            onSelectExternalSession = onSelectExternalSession,
-            onLongClickExternalSession = onLongClickExternalSession,
-            currentSessionId = currentSessionId,
-            agentStates = agentStates,
-            awaitingPermissionSessionIds = awaitingPermissionSessionIds,
-            subSessionsByParent = subSessionsByParent,
-            listState = listState,
-            selectionMode = selectionMode,
-            selectedSessionIds = selectedSessionIds,
-            onToggleSelectSession = onToggleSelectSession,
-            onSelect = onSelect,
-            onNewSessionInWorkspace = onNewSessionInWorkspace,
-            onWorkspaceDialog = onWorkspaceDialog,
-            onWorkspacesCollapsedChange = onWorkspacesCollapsedChange,
-            onWorkspaceOrderChange = onWorkspaceOrderChange,
-            onLongClick = onLongClick
-        )
-    } else {
-        ChatSearchResults(state = searchState, onOpenHit = onOpenSearchHit)
+internal fun drawerSessionIds(
+    workspace: WorkspaceSessionGroup?, children: Map<String, List<ChatSession>>
+): List<String> = buildList {
+    workspace?.sessions.orEmpty().forEach { session ->
+        add(session.id)
+        children[session.id].orEmpty().forEach { add(it.id) }
     }
 }
 
-/**
- * Tab0 的会话列表本体：按当前执行后端的工作区分组，组头可折叠；展开/折叠不切区。
- */
 @Composable
 private fun SessionListContent(
-    workspaceGroups: List<WorkspaceSessionGroup>,
-    sidebarPreferences: WorkspaceSidebarPreferences,
-    currentWorkspaceRef: WorkspaceRef?,
+    sessions: List<ChatSession>,
     sessionsLoading: Boolean,
     externalSessionGroups: List<ExternalSessionGroup>,
     currentExternalSessionId: String?,
@@ -767,13 +719,9 @@ private fun SessionListContent(
     selectedSessionIds: List<String> = emptyList(),
     onToggleSelectSession: (ChatSession) -> Unit = {},
     onSelect: (ChatSession) -> Unit,
-    onNewSessionInWorkspace: (WorkspaceSessionGroup) -> Unit,
-    onWorkspaceDialog: (WorkspaceSidebarDialog) -> Unit,
-    onWorkspacesCollapsedChange: (List<WorkspaceRef>, Boolean) -> Unit,
-    onWorkspaceOrderChange: (List<WorkspaceRef>) -> Unit,
     onLongClick: (ChatSession) -> Unit
 ) {
-    if (sessionsLoading && workspaceGroups.isEmpty() && externalSessionGroups.isEmpty()) {
+    if (sessionsLoading && sessions.isEmpty() && externalSessionGroups.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(
                 modifier = Modifier.size(24.dp),
@@ -783,7 +731,7 @@ private fun SessionListContent(
         }
         return
     }
-    if (workspaceGroups.isEmpty() && externalSessionGroups.isEmpty()) {
+    if (sessions.isEmpty() && externalSessionGroups.isEmpty()) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -809,56 +757,6 @@ private fun SessionListContent(
             restore = { it.toSet() }
         )
     ) { mutableStateOf(emptySet<String>()) }
-    val groupsByRef = remember(workspaceGroups) { workspaceGroups.associateBy { it.ref } }
-    val refs = remember(groupsByRef) { groupsByRef.keys.toList() }
-    val headerRefs = remember(refs) { refs.associateBy(::workspaceHeaderKey) }
-    val savedOrder = remember(refs, sidebarPreferences.order, sidebarPreferences.backendInstanceId) {
-        sidebarPreferences.orderedRefs(refs)
-    }
-    var dragOrder by remember(refs) { mutableStateOf<List<WorkspaceRef>?>(null) }
-    var pendingOrder by remember(refs) { mutableStateOf<List<WorkspaceRef>?>(null) }
-    var locallyCollapsed by remember { mutableStateOf(emptySet<WorkspaceRef>()) }
-    val shownOrder = pendingOrder ?: savedOrder
-    val orderedRefs = dragOrder ?: shownOrder
-    val expandedRefs = refs.filterNot { it in locallyCollapsed || sidebarPreferences.isCollapsed(it) }
-    LaunchedEffect(savedOrder, pendingOrder) {
-        if (pendingOrder == savedOrder) pendingOrder = null
-    }
-    LaunchedEffect(refs, sidebarPreferences, locallyCollapsed) {
-        locallyCollapsed = locallyCollapsed.filterTo(mutableSetOf()) {
-            it in refs && !sidebarPreferences.isCollapsed(it)
-        }
-    }
-    val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
-        val order = dragOrder ?: return@rememberReorderableLazyListState
-        val source = (from.key as? String)?.let(headerRefs::get) ?: return@rememberReorderableLazyListState
-        val target = (to.key as? String)?.let(headerRefs::get) ?: return@rememberReorderableLazyListState
-        val fromIndex = order.indexOf(source)
-        val toIndex = order.indexOf(target)
-        if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
-            dragOrder = order.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
-        }
-    }
-    val haptics = LocalHapticFeedback.current
-    val externalRowCount = externalSessionGroups.sumOf { group ->
-        1 + if ("external:${group.pluginId}" in collapsedExternalGroups) 0 else group.sessions.size
-    }
-    val latestCollapse by rememberUpdatedState<(WorkspaceRef) -> Boolean> { ref ->
-        val key = workspaceHeaderKey(ref)
-        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
-        val index = shownOrder.indexOf(ref)
-        if (item == null || index < 0 || selectionMode) {
-            false
-        } else {
-            if (expandedRefs.isNotEmpty()) {
-                locallyCollapsed = locallyCollapsed + expandedRefs
-                listState.requestScrollToItem(externalRowCount + index, -item.offset)
-                onWorkspacesCollapsedChange(expandedRefs, true)
-            }
-            true
-        }
-    }
-    val latestCollapsedItemCount by rememberUpdatedState(refs.size + externalRowCount)
 
     LazyColumn(
         state = listState,
@@ -908,154 +806,60 @@ private fun SessionListContent(
                 }
             }
         }
-        orderedRefs.forEach { ref ->
-            val group = groupsByRef.getValue(ref)
-            val headerKey = workspaceHeaderKey(ref)
-            val collapsed = sidebarPreferences.isCollapsed(ref) || ref in locallyCollapsed
-            item(key = headerKey, contentType = "workspace-header") {
-                ReorderableItem(
-                    state = reorderableState,
-                    key = headerKey,
-                    animateItemModifier = Modifier
-                ) { isDragging ->
-                    WorkspaceSessionGroupHeader(
-                        group = group,
-                        displayName = sidebarPreferences.alias(ref) ?: group.name,
-                        isCurrent = ref == currentWorkspaceRef,
-                        expanded = !collapsed,
-                        modifier = if (isDragging) {
-                            val shape = RoundedCornerShape(Radius.mdLarge)
-                            Modifier
-                                .shadow(Spacing.sm, shape)
-                                .background(MaterialTheme.semanticColors.cardSurface, shape)
-                        } else Modifier,
-                        dragModifier = Modifier.draggableHandle(
-                            enabled = !selectionMode,
-                            dragGestureDetector = remember(headerKey, listState) {
-                                WorkspaceLongPressDragGestureDetector(
-                                    beforeDrag = { latestCollapse(ref) },
-                                    layoutReady = {
-                                        listState.layoutInfo.hasCollapsedWorkspaceLayout(headerKey, latestCollapsedItemCount)
-                                    }
-                                )
-                            },
-                            onDragStarted = {
-                                dragOrder = shownOrder
-                                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
-                            },
-                            onDragStopped = {
-                                val dropped = dragOrder
-                                if (dropped != null && dropped != shownOrder) {
-                                    pendingOrder = dropped
-                                    onWorkspaceOrderChange(dropped)
+        itemsIndexed(
+            items = sessions,
+            key = { _, session -> session.id },
+            contentType = { _, _ -> "session" }
+        ) { index, session ->
+            Column(Modifier.chatCard(first = index == 0, last = index == sessions.lastIndex)) {
+                if (index > 0) SettingsDivider()
+                val state = agentStates[session.id]
+                val subSessions = subSessionsByParent[session.id].orEmpty()
+                val expanded = session.id in expandedIds
+                ChatSessionRow(
+                    session = session,
+                    selected = !selectionMode && currentExternalSessionId == null && session.id == currentSessionId,
+                    isExecuting = state is AgentUIState.Loading || state is AgentUIState.Streaming,
+                    awaitingPermission = session.id in awaitingPermissionSessionIds,
+                    pinned = session.isPinned,
+                    selectionMode = selectionMode,
+                    checked = session.id in selectedSessionIds,
+                    onCheckedChange = { onToggleSelectSession(session) },
+                    onClick = { if (selectionMode) onToggleSelectSession(session) else onSelect(session) },
+                    onLongClick = { if (selectionMode) onToggleSelectSession(session) else onLongClick(session) },
+                    trailing = if (subSessions.isEmpty()) null else {
+                        {
+                            SubAgentExpandToggle(
+                                expanded = expanded,
+                                count = subSessions.size,
+                                onToggle = {
+                                    expandedIds = if (expanded) expandedIds - session.id else expandedIds + session.id
                                 }
-                                dragOrder = null
-                                haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
-                            }
-                        ),
-                        onToggle = { onWorkspacesCollapsedChange(listOf(ref), !collapsed) },
-                        onNewSession = { onNewSessionInWorkspace(group) },
-                        onMore = { onWorkspaceDialog(WorkspaceSidebarDialog.More(ref)) }
-                    )
-                }
-            }
-            if (!collapsed) {
-                if (group.sessions.isEmpty()) {
-                    item(key = "empty-$headerKey", contentType = "group-empty") {
-                        Text(
-                            text = stringResource(R.string.chat_no_sessions_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.padding(start = Spacing.xl, end = Spacing.lg, bottom = Spacing.sm)
-                        )
+                            )
+                        }
                     }
-                }
-                itemsIndexed(
-                    items = group.sessions,
-                    key = { _, session -> session.id },
-                    contentType = { _, _ -> "session" }
-                ) { index, session ->
-                    Column(Modifier.chatCard(first = index == 0, last = index == group.sessions.lastIndex)) {
-                        if (index > 0) SettingsDivider()
-                        val state = agentStates[session.id]
-                        val isExecuting = state is AgentUIState.Loading || state is AgentUIState.Streaming
-                        val subSessions = subSessionsByParent[session.id].orEmpty()
-                        val expanded = session.id in expandedIds
-                        ChatSessionRow(
-                            session = session,
-                            selected = !selectionMode && currentExternalSessionId == null && session.id == currentSessionId,
-                            isExecuting = isExecuting,
-                            awaitingPermission = session.id in awaitingPermissionSessionIds,
-                            pinned = session.isPinned,
-                            selectionMode = selectionMode,
-                            checked = session.id in selectedSessionIds,
-                            onCheckedChange = { onToggleSelectSession(session) },
-                            onClick = {
-                                if (selectionMode) {
-                                    onToggleSelectSession(session)
-                                } else {
-                                    onSelect(session)
-                                }
-                            },
-                            onLongClick = {
-                                if (selectionMode) {
-                                    onToggleSelectSession(session)
-                                } else {
-                                    onLongClick(session)
-                                }
-                            },
-                            trailing = if (subSessions.isEmpty()) null else {
-                                {
-                                    SubAgentExpandToggle(
-                                        expanded = expanded,
-                                        count = subSessions.size,
-                                        onToggle = {
-                                            expandedIds = if (expanded) {
-                                                expandedIds - session.id
-                                            } else {
-                                                expandedIds + session.id
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        )
-                        AnimatedVisibility(
-                            visible = expanded,
-                            enter = expandVertically(expandFrom = androidx.compose.ui.Alignment.Top) + fadeIn(),
-                            exit = shrinkVertically(shrinkTowards = androidx.compose.ui.Alignment.Top) + fadeOut()
-                        ) {
-                            Column {
-                                subSessions.forEach { sub ->
-                                    val subState = agentStates[sub.id]
-                                    Row(modifier = Modifier.padding(start = Spacing.lg)) {
-                                        ChatSessionRow(
-                                            session = sub,
-                                            selected = !selectionMode && currentExternalSessionId == null && sub.id == currentSessionId,
-                                            isExecuting = subState is AgentUIState.Loading ||
-                                                subState is AgentUIState.Streaming,
-                                            awaitingPermission = sub.id in awaitingPermissionSessionIds,
-                                            pinned = false,
-                                            selectionMode = selectionMode,
-                                            checked = sub.id in selectedSessionIds,
-                                            onCheckedChange = { onToggleSelectSession(sub) },
-                                            onClick = {
-                                                if (selectionMode) {
-                                                    onToggleSelectSession(sub)
-                                                } else {
-                                                    onSelect(sub)
-                                                }
-                                            },
-                                            onLongClick = {
-                                                if (selectionMode) {
-                                                    onToggleSelectSession(sub)
-                                                } else {
-                                                    onLongClick(sub)
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
+                )
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                ) {
+                    Column {
+                        subSessions.forEach { sub ->
+                            val subState = agentStates[sub.id]
+                            Row(modifier = Modifier.padding(start = Spacing.lg)) {
+                                ChatSessionRow(
+                                    session = sub,
+                                    selected = !selectionMode && currentExternalSessionId == null && sub.id == currentSessionId,
+                                    isExecuting = subState is AgentUIState.Loading || subState is AgentUIState.Streaming,
+                                    awaitingPermission = sub.id in awaitingPermissionSessionIds,
+                                    pinned = false,
+                                    selectionMode = selectionMode,
+                                    checked = sub.id in selectedSessionIds,
+                                    onCheckedChange = { onToggleSelectSession(sub) },
+                                    onClick = { if (selectionMode) onToggleSelectSession(sub) else onSelect(sub) },
+                                    onLongClick = { if (selectionMode) onToggleSelectSession(sub) else onLongClick(sub) }
+                                )
                             }
                         }
                     }
@@ -1065,59 +869,75 @@ private fun SessionListContent(
     }
 }
 
-private fun workspaceHeaderKey(ref: WorkspaceRef): String = "workspace:${ref.stableKey}"
+internal fun moveWorkspaceRow(order: List<WorkspaceRef>, from: Any, to: Any): List<WorkspaceRef> {
+    val source = order.indexOfFirst { it.stableKey == from }
+    val target = order.indexOfFirst { it.stableKey == to }
+    if (source < 0 || target < 0 || source == target) return order
+    return order.toMutableList().apply { add(target, removeAt(source)) }
+}
 
-internal fun LazyListLayoutInfo.hasCollapsedWorkspaceLayout(headerKey: String, collapsedItemCount: Int): Boolean =
-    totalItemsCount == collapsedItemCount && visibleItemsInfo.any { it.key == headerKey }
-
-private class WorkspaceLongPressDragGestureDetector(
-    private val beforeDrag: () -> Boolean,
-    private val layoutReady: () -> Boolean
-) : DragGestureDetector {
-    override suspend fun PointerInputScope.detect(
-        onDragStart: (Offset) -> Unit,
-        onDragEnd: () -> Unit,
-        onDragCancel: () -> Unit,
-        onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit
-    ) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            val pressed = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-            if (!beforeDrag()) return@awaitEachGesture
-            // 拖拽库会抓取组头的起始坐标，必须等收起后的 LazyColumn 布局生效后才交出手势。
-            var started = layoutReady()
-            if (started) onDragStart(pressed.position)
-            val finished = try {
-                drag(pressed.id) { change ->
-                    if (started) {
-                        onDrag(change, change.positionChange())
-                    } else if (layoutReady()) {
-                        onDragStart(change.position)
-                        started = true
-                    }
-                    change.consume()
+@Composable
+private fun WorkspaceListTab(
+    workspaceGroups: List<WorkspaceSessionGroup>,
+    sidebarPreferences: WorkspaceSidebarPreferences,
+    currentWorkspaceRef: WorkspaceRef?,
+    listState: LazyListState,
+    onWorkspaceOrderChange: (List<WorkspaceRef>) -> Unit,
+    onWorkspaceDialog: (WorkspaceSidebarDialog) -> Unit,
+    onNewSession: (WorkspaceSessionGroup) -> Unit,
+    onSelect: (WorkspaceSessionGroup) -> Unit
+) {
+    val groups = remember(workspaceGroups) { workspaceGroups.associateBy { it.ref } }
+    val saved = sidebarPreferences.orderedRefs(groups.keys.toList())
+    var order by remember(saved) { mutableStateOf(saved) }
+    val haptics = LocalHapticFeedback.current
+    val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
+        order = moveWorkspaceRow(order, from.key, to.key)
+    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        SettingsGroup {
+            SettingsRow(FeatherIcons.Plus, stringResource(R.string.workspace_add),
+                onClick = { onWorkspaceDialog(WorkspaceSidebarDialog.Add) })
+        }
+        if (order.isEmpty()) {
+            Text(stringResource(R.string.workspace_empty_hint, stringResource(R.string.workspace_add)),
+                Modifier.padding(Spacing.md), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            items(order, key = { it.stableKey }) { ref ->
+                val group = groups.getValue(ref)
+                ReorderableItem(state = reorderableState, key = ref.stableKey, animateItemModifier = Modifier) { dragging ->
+                    WorkspaceDrawerRow(
+                        group = group,
+                        displayName = sidebarPreferences.alias(ref) ?: group.name,
+                        isCurrent = ref == currentWorkspaceRef,
+                        modifier = if (dragging) Modifier.shadow(Spacing.sm, RoundedCornerShape(Radius.mdLarge)) else Modifier,
+                        dragModifier = Modifier.longPressDraggableHandle(
+                            onDragStarted = { haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) },
+                            onDragStopped = {
+                                if (order != saved) onWorkspaceOrderChange(order)
+                                haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                            }
+                        ),
+                        onSelect = { onSelect(group) },
+                        onNewSession = { onNewSession(group) },
+                        onMore = { onWorkspaceDialog(WorkspaceSidebarDialog.More(ref)) }
+                    )
                 }
-            } catch (e: CancellationException) {
-                if (started) onDragCancel()
-                throw e
-            }
-            if (finished) currentEvent.changes.forEach { if (it.changedToUp()) it.consume() }
-            if (started) {
-                if (finished) onDragEnd() else onDragCancel()
             }
         }
     }
 }
 
 @Composable
-private fun WorkspaceSessionGroupHeader(
+private fun WorkspaceDrawerRow(
     group: WorkspaceSessionGroup,
     displayName: String,
     isCurrent: Boolean,
-    expanded: Boolean,
     modifier: Modifier,
     dragModifier: Modifier,
-    onToggle: () -> Unit,
+    onSelect: () -> Unit,
     onNewSession: () -> Unit,
     onMore: () -> Unit
 ) {
@@ -1127,24 +947,19 @@ private fun WorkspaceSessionGroupHeader(
         else -> MaterialTheme.colorScheme.onSurface
     }
     Row(
-        modifier = modifier.fillMaxWidth().padding(end = Spacing.xs),
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.mdLarge))
+            .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.semanticColors.cardSurface)
+            .padding(end = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(interactionSource = null, indication = null, onClick = onToggle)
+            modifier = Modifier.weight(1f)
+                .clickable(enabled = group.available, onClick = onSelect)
                 .then(dragModifier)
-                .padding(start = Spacing.xs, top = Spacing.md, bottom = Spacing.md),
+                .heightIn(min = 52.dp)
+                .padding(start = Spacing.md, top = Spacing.sm, bottom = Spacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ExpandableChevronIcon(
-                expanded = expanded,
-                style = ChevronRotationStyle.RIGHT_DOWN,
-                size = 16.dp,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.width(Spacing.xs))
             Icon(
                 FeatherIcons.Folder,
                 contentDescription = null,
@@ -1154,12 +969,21 @@ private fun WorkspaceSessionGroupHeader(
             Spacer(Modifier.width(Spacing.sm))
             Text(
                 text = displayName,
-                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                 color = nameColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (isCurrent || !group.available) {
+                Text(
+                    stringResource(if (group.available) R.string.chat_drawer_current_workspace_badge else R.string.chat_workspace_unavailable),
+                    modifier = Modifier.padding(horizontal = Spacing.xs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = nameColor
+                )
+            }
         }
         IconButton(onClick = onNewSession, enabled = group.available, modifier = Modifier.size(32.dp)) {
             Icon(
@@ -1180,10 +1004,7 @@ private fun WorkspaceSessionGroupHeader(
     }
 }
 
-/**
- * 插件注册的外部会话源分组头：布局与 [WorkspaceSessionGroupHeader] 对齐（左侧展开箭头、
- * 18dp 图标、组名与右侧操作区），但用会话气泡图标区分它不是工作区目录。
- */
+/** 插件注册的外部会话源分组头。 */
 @Composable
 private fun ExternalSessionGroupHeader(
     text: String,

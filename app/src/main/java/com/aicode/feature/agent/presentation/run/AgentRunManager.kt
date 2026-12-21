@@ -30,6 +30,11 @@ import com.aicode.feature.agent.domain.codex.CodexApprovalDecision
 import com.aicode.feature.agent.domain.codex.CodexPermissionRules
 import com.aicode.feature.agent.domain.codex.CodexBrowserTool
 import com.aicode.feature.agent.domain.codex.CodexChildProgress
+import com.aicode.feature.agent.domain.codex.CodexTeamLog
+import com.aicode.feature.agent.presentation.teamRequestText
+import com.aicode.feature.agent.domain.model.TEAM_WORKFLOW
+import kotlinx.serialization.encodeToString
+import com.aicode.feature.agent.domain.codex.CodexSandboxFailures
 import com.aicode.feature.agent.domain.codex.CodexRootTool
 import com.aicode.feature.agent.domain.codex.CodexWorkspaceRead
 import com.aicode.feature.agent.domain.codex.CodexMcpBridge
@@ -237,6 +242,37 @@ class AgentRunManager @Inject constructor(
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val memberActions = TeamMemberActions(scope)
+
+    internal fun submitMemberAction(sessionId: String, threadId: String, turnId: String?, name: String, stop: Boolean) {
+        memberActions.submit(sessionId to threadId, turnId, stop) { text ->
+            check(sessionUseCase.getSessionById(sessionId)?.workflowId == TEAM_WORKFLOW)
+            when {
+                stop -> {
+                    codexBackend.teamInterrupt(sessionId, threadId, requireNotNull(turnId))
+                    MemberDelivery.StopRequested
+                }
+                turnId == null -> {
+                    enqueueAgentRequest("@$name $text", targetSessionId = sessionId, teamTarget = threadId)
+                    MemberDelivery.Relayed
+                }
+                else -> {
+                    codexBackend.teamSteer(sessionId, threadId, turnId, text)
+                    try {
+                        val entry = CodexTeamLog(threadId, "user", "", text, System.currentTimeMillis(), turnId)
+                        messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL, Json.encodeToString(entry),
+                            toolName = "codex.team.log", toolArgs = threadId, isContextExcluded = true)
+                        MemberDelivery.Delivered
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        MemberDelivery.DeliveredWithoutLog
+                    }
+                }
+            }
+        }
+    }
+
     private val fileSnapshots = ConcurrentHashMap<String, Map<String, Pair<String, CodexRewind>>>()
     private val rewindSnapshots = java.util.concurrent.ConcurrentHashMap<String, CodexRewind>()
 
@@ -699,12 +735,13 @@ class AgentRunManager @Inject constructor(
         inputAttachments: List<AgentAttachment> = emptyList(),
         isAutoTrigger: Boolean = false,
         persistUserMessage: Boolean = true,
-        targetSessionId: String? = null
+        targetSessionId: String? = null,
+        teamTarget: String? = null
     ) {
         val sid = targetSessionId ?: return
         val started = executeAgentRequestStream(
             request = request,
-            modelRequest = modelRequest,
+            modelRequest = teamRequestText(modelRequest, teamTarget),
             currentFile = currentFile,
             selectedCode = selectedCode,
             projectRoot = projectRoot,
@@ -717,6 +754,7 @@ class AgentRunManager @Inject constructor(
         if (started != null) return
         val req = QueuedRequest(
             id = UUID.randomUUID().toString(),
+            teamTarget = teamTarget,
             request = request,
             modelRequest = modelRequest,
             currentFile = currentFile,
@@ -728,6 +766,7 @@ class AgentRunManager @Inject constructor(
             persistUserMessage = persistUserMessage
         )
         _queuedRequests.update { all -> all + (sid to ((all[sid] ?: emptyList()) + req)) }
+        if (teamTarget != null) interjectQueuedRequest(sid, req.id)
         // 入队期间阻塞方可能刚好结束并已走完消费队列的步骤，这里复查一次避免请求滞留。
         processNextInQueue(sid)
     }
@@ -747,7 +786,7 @@ class AgentRunManager @Inject constructor(
         }
     }
 
-    fun updateQueuedRequest(sessionId: String, id: String, newText: String) = synchronized(sessionJobs) {
+    fun updateQueuedRequest(sessionId: String, id: String, newText: String, teamTarget: String? = null) = synchronized(sessionJobs) {
         val text = newText.trim()
         if (text.isEmpty()) return@synchronized
         _queuedRequests.update { all ->
@@ -755,20 +794,9 @@ class AgentRunManager @Inject constructor(
             all + (
                 sessionId to queue.map { req ->
                     if (req.id != id || req.delivery == QueueDelivery.Inserting) req
-                    else req.copy(request = text, modelRequest = syncQueuedModelRequest(req, text))
+                    else req.edited(text, teamTarget)
                 }
                 )
-        }
-    }
-
-    private fun syncQueuedModelRequest(req: QueuedRequest, newText: String): String {
-        if (req.modelRequest == req.request) return newText
-        val prefix = req.request.trimEnd()
-        if (prefix.isEmpty()) return newText.trimEnd() + "\n\n" + req.modelRequest
-        return if (req.modelRequest.startsWith(prefix)) {
-            newText.trimEnd() + req.modelRequest.removePrefix(prefix)
-        } else {
-            newText
         }
     }
 
@@ -799,7 +827,7 @@ class AgentRunManager @Inject constructor(
         // 先准入再出队：会话仍被占用时请求留在队列里，由占用方结束时的 finally/finishCommand 继续消费。
         executeAgentRequestStream(
             request = next.request,
-            modelRequest = next.modelRequest,
+            modelRequest = next.outboundText(),
             currentFile = next.currentFile,
             selectedCode = next.selectedCode,
             projectRoot = next.projectRoot,
@@ -999,6 +1027,7 @@ class AgentRunManager @Inject constructor(
     private val sessionModels = SessionModelStore(context)
 
     fun clearSessionRuntimeState(sessionId: String) {
+        memberActions.forget(sessionId)
         sessionModels.save(sessionId, null)
         clearContextUsage(sessionId)
         streamingAssistantStore.clearSession(sessionId)
@@ -1128,6 +1157,7 @@ class AgentRunManager @Inject constructor(
                 }
                 setAgentState(sessionId, AgentUIState.Streaming)
                 val session = checkNotNull(sessionUseCase.getSessionById(sessionId)) { context.getString(R.string.chat_workspace_unavailable) }
+                val team = session.workflowId == TEAM_WORKFLOW
                 val runContext = checkNotNull(resolveRunContext(session)) { context.getString(R.string.chat_workspace_unavailable) }
                 val cwd = runContext.workspacePath
                 check(runContext.backend.id == ExecutionBackendRegistry.BUILTIN_LOCAL_PROOT_ID &&
@@ -1178,6 +1208,7 @@ class AgentRunManager @Inject constructor(
                     effort = (selection?.effort ?: agentEngineSettings.effort()).ifBlank { null },
                     providerOverride = selection.providerOverride,
                     rootEnabled = rootEnabled,
+                    team = team,
                     subagentMaxRunning = generalSettingsRepository.subagentMaxRunning(),
                     compactPercent = generalSettingsRepository.compactionThresholdPercent(),
                     goalTokens = generalSettingsRepository.goalMaxTokens(),
@@ -1203,12 +1234,28 @@ class AgentRunManager @Inject constructor(
                 fun routedItemId(threadId: String, itemId: String) =
                     if (threadId == codex.threadId) itemId else "child_${threadId}_$itemId"
 
+                val reports = TeamReportIds(assistantId)
                 suspend fun publishChild(child: CodexChildProgress.Update) {
-                    val id = "${assistantId}_child_${child.threadId}_turn"
+                    val id = reports.id(child.threadId, child.turnId)
                     messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL, child.body,
                         id = id, toolCallId = id, toolName = "codex.agents",
                         isError = child.failed, isContextExcluded = true)
                     persistedToolMessage = true
+                }
+
+                suspend fun persistMemberLogs(entries: List<Pair<String, CodexTeamLog>>) {
+                    for ((key, entry) in entries) {
+                        val report = reports.id(entry.threadId, entry.turnId)
+                        messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL,
+                            Json.encodeToString(entry.copy(reportId = report)), id = "${assistantId}_team_$key",
+                            toolName = "codex.team.log", toolArgs = entry.threadId, isContextExcluded = true)
+                    }
+                }
+
+                suspend fun finishMembers() = withContext(NonCancellable) {
+                    val snapshots = childProgress.finish()
+                    if (team) persistMemberLogs(childProgress.drainLogs())
+                    snapshots.forEach { publishChild(it) }
                 }
 
                 fun itemTypeOf(item: JsonObject): String =
@@ -1367,7 +1414,7 @@ class AgentRunManager @Inject constructor(
                 }
                 val lastProgress = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
                 val pendingApprovals = java.util.concurrent.atomic.AtomicInteger(0)
-                var sandboxFailed = false
+                val sandboxFailures = CodexSandboxFailures()
                 fun dispatchTool(requestId: String, operation: Job) {
                     pendingApprovals.incrementAndGet()
                     operation.invokeOnCompletion {
@@ -1432,7 +1479,30 @@ class AgentRunManager @Inject constructor(
                         }
                         lastProgress.set(System.nanoTime())
                         codex.threadId?.let { parent ->
-                            childProgress.observe(ev, parent)?.let { publishChild(it) }
+                            val update = childProgress.observe(ev, parent)
+                            val retired = childProgress.takeRetired()
+                            val logs = if (team) childProgress.log(ev, parent) else emptyList()
+                            if (update != null || retired != null || logs.isNotEmpty()) withContext(NonCancellable) {
+                                persistMemberLogs(logs)
+                                if (retired != null) publishChild(retired)
+                                if (update != null) publishChild(update)
+                            }
+                        }
+                        if (team && eventThreadId != codex.threadId) {
+                            when (ev) {
+                                is CodexEvent.Progress, is CodexEvent.ItemStarted, is CodexEvent.CommandOutputDelta -> return@eventHandler
+                                is CodexEvent.ItemCompleted -> {
+                                    if (itemTypeOf(ev.item) == "commandExecution" && (itemFailed(ev.item) ||
+                                            (strOf(ev.item, "exitCode").toIntOrNull() ?: 0) != 0)) {
+                                        sandboxFailures.record(ev, strOf(ev.item, "aggregatedOutput").ifBlank { strOf(ev.item, "output") })
+                                    }
+                                    if (itemTypeOf(ev.item) == "fileChange" && itemSucceeded(ev.item)) {
+                                        generatedPaths.addAll(changePaths(ev.item["changes"]))
+                                    }
+                                    return@eventHandler
+                                }
+                                else -> Unit
+                            }
                         }
                         when (ev) {
                             is CodexEvent.Progress -> {
@@ -1622,9 +1692,7 @@ class AgentRunManager @Inject constructor(
                                             exitCode?.let { "exit code: $it" }.orEmpty()
                                         }
                                         val failed = itemFailed(item) || (exitCode != null && exitCode != 0)
-                                        if (failed && output.contains("cannot establish app-server socket mount isolation")) {
-                                            sandboxFailed = true
-                                        }
+                                        if (failed) sandboxFailures.record(ev, output)
                                         if (itemSucceeded(item) && (exitCode == null || exitCode == 0)) commandSucceeded = true
                                         messagePersistenceUseCase.persist(
                                             sessionId,
@@ -1902,7 +1970,7 @@ class AgentRunManager @Inject constructor(
                                     return@eventHandler
                                 }
                                 pendingApprovals.incrementAndGet()
-                                val needsManualApproval = sandboxFailed
+                                val needsManualApproval = sandboxFailures.requiresReview(req)
                                 launch {
                                     var response = req.declined()
                                     try {
@@ -1969,8 +2037,8 @@ class AgentRunManager @Inject constructor(
                                         val files = req.inputAttachments
                                         check(images.isEmpty() || codexBackend.supportsImageInput(sessionId, codex) != false)
                                         checkAttachments(files, images)
-                                        val text = if (files.isEmpty()) req.modelRequest else withContext(Dispatchers.IO) {
-                                            req.modelRequest + codexDocumentInput(files, cwd)
+                                        val text = if (files.isEmpty()) req.outboundText() else withContext(Dispatchers.IO) {
+                                            req.outboundText() + codexDocumentInput(files, cwd)
                                         }
                                         currentCoroutineContext().ensureActive()
                                         check(!done.isCompleted && codex.activeTurnId == turnId)
@@ -2040,7 +2108,7 @@ class AgentRunManager @Inject constructor(
                     if (end == null) withTimeoutOrNull(2_000L) { codex.interrupt() }
                     collector.join()
                     codex.retireTurn(turnId)
-                    childProgress.finish().forEach { publishChild(it) }
+                    finishMembers()
                     flushDiffs(force = true)
                     finalizeActiveTools()
                     val completed = end as? CodexEvent.TurnCompleted
@@ -2119,7 +2187,7 @@ class AgentRunManager @Inject constructor(
                             codex.retireTurn(expectedTurn.await())
                         }
                         collector.join()
-                        childProgress.finish().forEach { publishChild(it) }
+                        finishMembers()
                         if (expectedTurn.isCompleted && expectedTurn.await().isNotEmpty()) {
                             recordCodexUsage(sessionId, codex, expectedTurn.await(), usageStatus, startedAt)
                         }

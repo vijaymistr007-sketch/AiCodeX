@@ -71,13 +71,15 @@ internal object CodexMcpBridge {
     }
 }
 
+internal const val CODEX_THREAD_LIMIT = "features.multi_agent_v2.max_concurrent_threads_per_session"
+
 internal fun nativeSubagentConfigArgs(maxSubagents: Int): List<String> {
     val totalThreads = maxSubagents.coerceAtLeast(1) + 1
     return listOf(
         "-c", "agents.enabled=true",
         "-c", "features.multi_agent_v2.enabled=true",
         "-c", "features.multi_agent_v2.disable_native_tools=false",
-        "-c", "features.multi_agent_v2.max_concurrent_threads_per_session=$totalThreads"
+        "-c", "$CODEX_THREAD_LIMIT=$totalThreads"
     )
 }
 
@@ -133,6 +135,7 @@ class CodexBackend(
     private companion object {
         const val TAG = "CodexBackend"
         const val ROOT_MARKER = "root-enabled"
+        const val TEAM_THREAD_READ = "thread/read"
         val threadScope = Regex("[0-9a-f]{64}(?::(?:$ROOT_MARKER:)?[0-9a-f]{64})?")
     }
 
@@ -149,12 +152,12 @@ class CodexBackend(
     private val clientMutex = Mutex()
     private var client: CodexAppServerClient? = null
     private var session: CodexSession? = null
-    private data class ChatRun(val session: CodexSession, val client: CodexAppServerClient)
+    private data class ChatRun(val session: CodexSession, val client: CodexAppServerClient, val team: Boolean)
     // 从 open 返回到 turn/start 之间也必须保留客户端，此时还没有 turnId。
     private val chatRuns = ConcurrentHashMap<String, ChatRun>()
     private data class SessionConfig(
         val project: String?, val cwd: String?, val model: String?, val effort: String?,
-        val approval: String, val sandbox: String, val revision: String?, val sessionId: String?,
+        val approval: String, val sandbox: String, val revision: String?, val sessionId: String?, val team: Boolean,
         val pluginTools: List<JsonObject>, val providerOverride: Pair<Boolean, String?>,
         val instructions: String?, val rootEnabled: Boolean, val runtimeArgs: List<String>
     )
@@ -212,6 +215,7 @@ class CodexBackend(
         approvalPolicy: String = "on-request",
         sandboxMode: String = "workspace-write",
         sessionId: String? = null,
+        team: Boolean = false,
         pluginTools: List<JsonObject> = emptyList(),
         providerOverride: Pair<Boolean, String?> = false to null,
         baseInstructions: String? = null,
@@ -241,7 +245,7 @@ class CodexBackend(
                 ?.substringAfter('=')?.removeSurrounding("\"")
             val runtimeArgs = nativeSubagentArgs + codexRuntimeArgs(compactPercent, goalTokens, customProvider, networkRetries)
             val config = SessionConfig(projectPath, cwd, modelId, cliEffort,
-                approvalPolicy, sandboxMode, launch?.revision, sessionId, pluginTools.toList(), selection,
+                approvalPolicy, sandboxMode, launch?.revision, sessionId, team, pluginTools.toList(), selection,
                 baseInstructions, rootEnabled, runtimeArgs)
             val configuredArgs = args + runtimeArgs
             val owner = sessionId?.takeIf { it.isNotBlank() }
@@ -257,7 +261,7 @@ class CodexBackend(
                 if (sessionConfig == config && currentClient?.runningIn(profile) == true) {
                     if (deepSeek && !currentClient.dynamicTools.mcpLoaded) currentClient.loadMcpDynamicTools()
                     if (owner == null || binding(currentClient).resumeId == existing.threadId) {
-                        if (owner != null) chatRuns[owner] = ChatRun(existing, currentClient)
+                        if (owner != null) chatRuns[owner] = ChatRun(existing, currentClient, team)
                         return@withLock existing
                     }
                 }
@@ -286,7 +290,7 @@ class CodexBackend(
                     val candidate = CodexSession(created, cwd = cwd, model = config.model, baseInstructions = baseInstructions,
                         effort = config.effort, approvalPolicy = approvalPolicy, sandboxMode = sandboxMode,
                         resumeId = plan.resumeId, expectedProvider = provider, historyFallback = plan.history,
-                        imageInput = launch?.profiles?.get(modelId.orEmpty())?.imageInput)
+                        imageInput = launch?.profiles?.get(modelId.orEmpty())?.imageInput, team = team)
                     val id = candidate.start()
                     val scope = if (saved == null && deepSeek) binding(created).scope else plan.scope
                     if (owner != null && saved != (scope to id)) saveThread(owner, scope, id)
@@ -312,7 +316,7 @@ class CodexBackend(
                 _compactTarget.value = CompactTarget(sessionId, threadId)
             }
             clientRevision = launch?.revision
-            if (owner != null) chatRuns[owner] = ChatRun(s, created)
+            if (owner != null) chatRuns[owner] = ChatRun(s, created, team)
             s
         }
     }
@@ -878,6 +882,83 @@ class CodexBackend(
         return runCatching {
             c.request("fuzzyFileSearch", buildJsonObject { put("query", query) })
         }.getOrNull()
+    }
+
+    private suspend fun readTeamThread(sessionId: String, threadId: String): Pair<ChatRun, CodexTeamThread> {
+        require(sessionId.isNotBlank() && threadId.isNotBlank())
+        val run = checkNotNull(chatRuns[sessionId]?.takeIf { it.team })
+        val parentThreadId = checkNotNull(run.session.threadId)
+        require(threadId != parentThreadId)
+        val parent = run.client.request(
+            TEAM_THREAD_READ,
+            buildJsonObject {
+                put("threadId", parentThreadId)
+                put("includeTurns", false)
+            },
+            closeOnFailure = false
+        )
+        val parentThread = parent["thread"] as? JsonObject
+            ?: throw CodexException(message = "thread/read 未返回主线程")
+        check((parentThread["id"] as? JsonPrimitive)?.content == parentThreadId) {
+            "Codex 主线程归属不匹配"
+        }
+        val protocolSessionId = (parentThread["sessionId"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?.takeIf { it.isNotBlank() }
+            ?: throw CodexException(message = "thread/read 未返回主线程 sessionId")
+        val result = run.client.request(
+            TEAM_THREAD_READ,
+            buildJsonObject {
+                put("threadId", threadId)
+                put("includeTurns", true)
+            },
+            closeOnFailure = false
+        )
+        check(chatRuns[sessionId] === run && run.session.threadId == parentThreadId) {
+            "Codex 主会话已变化"
+        }
+        return run to CodexTeamThread.fromReadResponse(result, protocolSessionId, threadId, parentThreadId)
+    }
+
+    internal suspend fun teamThread(sessionId: String, threadId: String): CodexTeamThread =
+        readTeamThread(sessionId, threadId).second
+
+    internal suspend fun teamSteer(sessionId: String, threadId: String, turnId: String, text: String) {
+        require(turnId.isNotBlank() && text.isNotBlank())
+        val (run, thread) = readTeamThread(sessionId, threadId)
+        check(thread.status == "active" && thread.acceptsInput && thread.turnId == turnId) {
+            "Codex 子线程当前不接受定向消息"
+        }
+        val result = run.client.request(
+            CodexMethods.TURN_STEER,
+            buildJsonObject {
+                put("threadId", threadId)
+                put("expectedTurnId", turnId)
+                put("input", kotlinx.serialization.json.buildJsonArray {
+                    add(buildJsonObject {
+                        put("type", "text")
+                        put("text", text)
+                    })
+                })
+            },
+            closeOnFailure = false
+        )
+        check((result["turnId"] as? JsonPrimitive)?.content == turnId) {
+            "Codex 子线程回合已变化"
+        }
+    }
+
+    internal suspend fun teamInterrupt(sessionId: String, threadId: String, turnId: String) {
+        require(turnId.isNotBlank())
+        val (run, thread) = readTeamThread(sessionId, threadId)
+        check(thread.turnId == turnId && thread.status == "active") { "Codex 子线程当前没有指定活动回合" }
+        run.client.request(
+            CodexMethods.TURN_INTERRUPT,
+            buildJsonObject {
+                put("threadId", threadId)
+                put("turnId", turnId)
+            },
+            closeOnFailure = false
+        )
     }
 
     /** 中断当前 turn（停止按钮）。 */

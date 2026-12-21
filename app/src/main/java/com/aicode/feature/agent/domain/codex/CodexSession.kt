@@ -46,13 +46,12 @@ internal fun codexImageInput(image: AgentImage): JsonObject {
 
 internal fun deepSeekConfig() = buildJsonObject {
     put("web_search", "disabled")
-    put("agents", buildJsonObject { put("enabled", true) })
-    put("features", buildJsonObject {
-        put("apps", false)
-        put("plugins", false)
-        put("tool_search", false)
-        put("multi_agent_v2", true)
-    })
+    // 整表覆盖 features 会丢掉启动参数里的子代理并发上限。
+    put("agents.enabled", true)
+    put("features.apps", false)
+    put("features.plugins", false)
+    put("features.tool_search", false)
+    put("features.multi_agent_v2.enabled", true)
 }
 
 /**
@@ -72,7 +71,8 @@ class CodexSession(
     private val resumeId: String? = null,
     private val expectedProvider: String? = null,
     private var historyFallback: String? = null,
-    internal val imageInput: Boolean? = null
+    internal val imageInput: Boolean? = null,
+    private val team: Boolean = false
 ) {
 
     private companion object {
@@ -153,7 +153,7 @@ class CodexSession(
     private fun observeChildThreads(sender: String, item: JsonObject) {
         // v2 可能只在父线程上报活动项，不单独通知子线程 thread/started。
         if (item.routeId("type") == "subAgentActivity") {
-            if (item.routeId("kind") == "started") {
+            if (item.routeId("kind") == "started" || (team && item.routeId("kind") == "interacted")) {
                 registerChildThread(item.routeId("agentThreadId") ?: return, sender)
             }
             return
@@ -169,7 +169,10 @@ class CodexSession(
         threadId?.let { return it }
         client.initialize()
         val isDeepSeek = model?.contains("deepseek", ignoreCase = true) == true
-        val overrides = if (isDeepSeek) deepSeekConfig() else null
+        val overrides = if (isDeepSeek || team) buildJsonObject {
+            if (isDeepSeek) deepSeekConfig().forEach { (name, value) -> put(name, value) }
+            if (team) put("features.multi_agent_v2.multi_agent_mode_hint_text", TEAM_INSTRUCTIONS)
+        } else null
         fun params(id: String?) = buildJsonObject {
             overrides?.let { put("config", it) }
             baseInstructions?.let { put("baseInstructions", it) }
@@ -179,6 +182,7 @@ class CodexSession(
             // 只有 thread/start 接受 dynamicTools；旧线程的工具集合由 Codex rollout 固定。
             if (id == null) {
                 // 第三方 Responses 过滤层只保留 custom/function；宿主 browser 与插件都属于这两类。
+                if (team) put("experimentalRawEvents", true)
                 put("dynamicTools", client.dynamicTools.specs)
             }
             put("approvalPolicy", approvalPolicy)

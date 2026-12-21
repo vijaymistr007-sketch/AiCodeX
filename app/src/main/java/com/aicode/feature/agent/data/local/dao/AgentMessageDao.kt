@@ -7,6 +7,9 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.aicode.feature.agent.data.local.entity.AgentMessageEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 @Dao
 interface AgentMessageDao {
@@ -27,12 +30,19 @@ interface AgentMessageDao {
      * getString 会抛 "Couldn't read row N, col 0 from CursorWindow"。
      */
     @Transaction
-    @Query("SELECT * FROM (SELECT * FROM agent_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT :limit) ORDER BY timestamp ASC")
+    @Query("SELECT * FROM (SELECT * FROM agent_messages WHERE sessionId = :sessionId AND (toolName IS NULL OR toolName != 'codex.team.log') ORDER BY timestamp DESC LIMIT :limit) ORDER BY timestamp ASC")
     fun getMessagesBySessionPaged(sessionId: String, limit: Int): Flow<List<AgentMessageEntity>>
 
     @Transaction
     @Query("SELECT content FROM agent_messages WHERE sessionId = :sessionId AND role = 'TOOL' AND toolName = 'codex.agents' ORDER BY timestamp ASC, id ASC")
     fun observeCodexAgents(sessionId: String): Flow<List<String>>
+
+    @Query("SELECT content FROM agent_messages WHERE sessionId = :sessionId AND id = :reportId AND role = 'TOOL' AND toolName = 'codex.agents'")
+    fun observeTeamReport(sessionId: String, reportId: String): Flow<String?>
+
+    @Transaction
+    @Query("SELECT content FROM agent_messages WHERE sessionId = :sessionId AND toolName = 'codex.team.log' AND toolArgs = :threadId ORDER BY timestamp, id")
+    fun observeTeamLog(sessionId: String, threadId: String): Flow<List<String>>
 
     /** 一次性读取（非 Flow），用于跨请求重建上下文历史。 */
     @Query("SELECT * FROM agent_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
@@ -46,6 +56,7 @@ interface AgentMessageDao {
         """
         SELECT * FROM agent_messages
         WHERE sessionId = :sessionId
+          AND (toolName IS NULL OR toolName != 'codex.team.log')
           AND (:before IS NULL OR timestamp < :before)
           AND (:after IS NULL OR timestamp > :after)
         ORDER BY timestamp DESC
@@ -187,9 +198,58 @@ interface AgentMessageDao {
     """)
     suspend fun discardRunMarkers(pattern: String)
 
+    data class CodexRecoveryRow(val rowKey: Long, val id: String, val content: String) {
+        fun recoveredContent(): String? {
+            val snapshot = try {
+                Json.parseToJsonElement(content)
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+            if (snapshot !is JsonObject) return null
+            val agents = snapshot["agents"] as? JsonObject ?: return null
+
+            fun recoverStatus(value: JsonObject) =
+                when ((value["status"] as? JsonPrimitive)?.content?.lowercase()) {
+                    "running", "active", "inprogress", "in_progress", "pending", "pendinginit", "pending_init" -> {
+                        val unknown = JsonPrimitive("unknown")
+                        JsonObject(value + ("status" to unknown))
+                    }
+                    else -> value
+                }
+
+            val root = recoverStatus(snapshot)
+            val members = agents.mapValues { (_, member) ->
+                if (member is JsonObject) recoverStatus(member) else member
+            }
+            if (root === snapshot && members == agents) return null
+            val recoveredAgents = JsonObject(members)
+            return JsonObject(root + ("agents" to recoveredAgents)).toString()
+        }
+    }
+
+    @Query("""
+        SELECT rowid AS rowKey, id, content FROM agent_messages
+        WHERE rowid > :afterRowId AND role = 'TOOL' AND toolName = 'codex.agents'
+          AND (content LIKE '%"running"%' OR content LIKE '%"active"%' OR content LIKE '%"pending%'
+               OR content LIKE '%"inProgress"%' OR content LIKE '%"in_progress"%')
+        ORDER BY rowid LIMIT 32
+    """)
+    suspend fun codexRecoveryPage(afterRowId: Long): List<CodexRecoveryRow>
+
     @Transaction
     suspend fun recoverInterruptedRuns(pattern: String, notice: String, marker: String, legacyMarker: String, toolText: String) {
         markPendingToolsInterrupted(marker, legacyMarker, toolText)
+        // 子线程快照可能没有回合标记；只更新正文，保留插入顺序和真实时间。
+        var afterRowId = 0L
+        while (true) {
+            val page = codexRecoveryPage(afterRowId)
+            if (page.isEmpty()) break
+            for (row in page) {
+                val content = row.recoveredContent() ?: continue
+                updateMessageContent(row.id, content)
+            }
+            afterRowId = page.last().rowKey
+        }
         revealInterruptedRuns(pattern, notice)
         discardRunMarkers(pattern)
     }
@@ -331,7 +391,7 @@ interface AgentMessageDao {
     fun getSessionMessageCountsFlow(): Flow<List<SessionMessageCount>>
 
     /** 指定会话中时间戳不早于 [timestamp] 的消息条数（含并列时间戳），供定位时确定所需分页上限。 */
-    @Query("SELECT COUNT(*) FROM agent_messages WHERE sessionId = :sessionId AND timestamp >= :timestamp")
+    @Query("SELECT COUNT(*) FROM agent_messages WHERE sessionId = :sessionId AND timestamp >= :timestamp AND (toolName IS NULL OR toolName != 'codex.team.log')")
     suspend fun countMessagesFromTimestamp(sessionId: String, timestamp: Long): Int
 
     /**

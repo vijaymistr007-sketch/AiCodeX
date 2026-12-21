@@ -761,6 +761,11 @@ fun AppNavigation(
                 }
                 if (modalDrawerOpen) scope.launch { drawerState.close() }
             },
+            onOpenChannel = { team ->
+                revealChatOnPhone()
+                agentViewModel.openChannel(team)
+                if (modalDrawerOpen) scope.launch { drawerState.close() }
+            },
             onNewSessionInWorkspace = { group ->
                 requestWorkspaceNavigation(
                     WorkspaceNavigation(group.ref, group.path, newSession = true)
@@ -768,7 +773,10 @@ fun AppNavigation(
                 if (modalDrawerOpen) scope.launch { drawerState.close() }
             },
             onWorkspaceDialog = { workspaceSidebarDialog = it },
-            onWorkspacesCollapsedChange = { refs, collapsed -> workspaceViewModel.setWorkspacesCollapsed(refs, collapsed) },
+            onSelectWorkspace = { group ->
+                val recent = group.sessions.maxByOrNull { it.updatedAt }
+                requestWorkspaceNavigation(WorkspaceNavigation(group.ref, group.path, sessionId = recent?.id))
+            },
             onWorkspaceOrderChange = { refs -> workspaceViewModel.setWorkspaceOrder(refs) },
             onDelete = { agentViewModel.deleteSession(it.id) },
             onDeleteSessions = { agentViewModel.deleteSessions(it) },
@@ -1305,6 +1313,13 @@ fun AppNavigation(
                 tools = tools,
                 pluginToolsMap = toolsMap,
                 listState = projectToolsListState,
+                onOpenMember = { sessionId, threadId ->
+                    scope.launch {
+                        rightDrawerState.close()
+                        revealChatOnPhone()
+                        agentViewModel.openTeamMember(sessionId, threadId)
+                    }
+                },
                 onWorkbenchAction = { action ->
                     scope.launch {
                         rightDrawerState.close()

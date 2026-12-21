@@ -15,6 +15,16 @@ class AgentRunManagerInterjectionTest {
         id, text, currentFile = null, selectedCode = null, projectRoot = "project"
     )
 
+    @Test fun editedMentionReplacesTargetAndKeepsAttachmentsWithoutReusingOldRouting() {
+        val request = queued("q", "@review check").copy(modelRequest = "@review check\n\nfile.kt", teamTarget = "thread-A")
+        val changed = request.edited("@tests run", "thread-B")
+        assertEquals("@tests run\n\nfile.kt\n\n[群聊转达目标：thread-B]", changed.outboundText())
+        val file = changed.edited("@app/src/file.kt inspect", null)
+        assertEquals("@app/src/file.kt inspect\n\nfile.kt", file.outboundText())
+        assertEquals(null, file.teamTarget)
+        assertEquals("ordinary\n\nfile.kt", file.edited("ordinary", null).outboundText())
+    }
+
     @Test fun startupBuffersSeparateClicksInOrderAndIgnoresDoubleTaps() {
         val inbox = Channel<QueuedRequest>(Channel.UNLIMITED)
         val other = listOf(queued("other"))

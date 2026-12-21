@@ -130,6 +130,10 @@ internal fun providerIdleMillis(args: List<String>): Long = args.lastOrNull {
     it.startsWith("model_providers.") && it.substringBefore('=').endsWith(".stream_idle_timeout_ms")
 }?.substringAfter('=')?.toLongOrNull()?.coerceIn(1L, Int.MAX_VALUE.toLong()) ?: 90_000L
 
+internal fun providerConnectionLimit(args: List<String>): Int = args.lastOrNull {
+    it.startsWith("$CODEX_THREAD_LIMIT=")
+}?.substringAfter('=')?.toIntOrNull()?.coerceIn(16, 101) ?: 16
+
 internal class CodexResponsesFilter(
     private val base: String,
     private val key: String,
@@ -151,13 +155,14 @@ internal class CodexResponsesFilter(
     fun start(args: List<String>, env: Map<String, String>): Pair<List<String>, Map<String, String>> {
         val index = args.indexOfFirst { it.startsWith("model_providers.") && it.contains(".base_url=") && it.substringBefore('=').endsWith(".base_url") }
         require(index >= 0)
+        val connectionLimit = providerConnectionLimit(args)
         val local = args.toMutableList()
         local[index] = args[index].substringBefore('=') + "=\"http://127.0.0.1:${listener.localPort}\""
         thread(isDaemon = true, name = "CodexResponses") {
             while (!listener.isClosed) {
                 val socket = runCatching { listener.accept() }.getOrNull() ?: break
                 peers.add(socket)
-                if (listener.isClosed || peers.size > 16) {
+                if (listener.isClosed || peers.size > connectionLimit) {
                     peers.remove(socket)
                     socket.close()
                     continue

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_member_back">Back to group chat</string>
+    <string name="team_member_duration">Elapsed: %1$s</string>
+    <string name="team_member_tokens">%1$,d tokens</string>
+    <string name="team_member_files">Files: %1$d</string>
+    <string name="team_member_empty">No member activity yet</string>
+    <string name="team_member_task">Task</string>
+    <string name="team_member_message">Member reply</string>
+    <string name="team_member_tool">Tool call</string>
+    <string name="team_member_summary">Public summary</string>
+    <string name="team_member_error">Error</string>
+    <string name="team_member_user">My follow-up</string>
+    <string name="team_member_instruction">Add instructions</string>
+    <string name="team_member_relay">Ask the main agent to relay this</string>
+    <string name="team_member_stop_prompt">Stop the current task for %1$s? Changes already made will be kept.</string>
+    <string name="team_member_stop_confirm">Confirm stop</string>
+</resources>

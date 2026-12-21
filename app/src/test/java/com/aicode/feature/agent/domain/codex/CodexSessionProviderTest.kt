@@ -221,12 +221,14 @@ class CodexSessionProviderTest {
         assertEquals(global.revision, store.launchConfig()!!.revision)
     }
 
-    @Test fun deepSeekEnablesNativeSubagentsAndDisablesOtherNamespaces() {
+    @Test fun deepSeekOverridesOnlyLeavesAndPreservesNativeConcurrency() {
+        val config = deepSeekConfig()
         assertEquals(Json.parseToJsonElement("""{
-            "web_search":"disabled",
-            "agents":{"enabled":true},
-            "features":{"apps":false,"plugins":false,"tool_search":false,"multi_agent_v2":true}
-        }"""), deepSeekConfig())
+            "web_search":"disabled", "agents.enabled":true,
+            "features.apps":false, "features.plugins":false, "features.tool_search":false,
+            "features.multi_agent_v2.enabled":true
+        }"""), config)
+        assertFalse(config.keys.any { CODEX_THREAD_LIMIT == it || CODEX_THREAD_LIMIT.startsWith("$it.") })
     }
 
     @Test fun nativeSubagentConfigMapsChildLimitToV2SessionSlots() {

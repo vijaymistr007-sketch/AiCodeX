@@ -41,6 +41,8 @@ enum class GoalStatus {
     EXHAUSTED  // 轮次或 token 预算耗尽
 }
 
+internal const val TEAM_WORKFLOW = "builtin.team"
+
 /**
  * 一次独立的聊天会话。消息通过 sessionId 归属到会话，切换会话即切换聊天历史。
  */

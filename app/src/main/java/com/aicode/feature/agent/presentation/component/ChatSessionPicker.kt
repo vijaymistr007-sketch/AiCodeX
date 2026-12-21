@@ -37,6 +37,11 @@ import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.semanticColors
 import com.aicode.feature.agent.domain.model.ChatSession
 import compose.icons.FeatherIcons
+import compose.icons.feathericons.Users
+import com.aicode.feature.agent.domain.model.TEAM_WORKFLOW
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.stringResource
+import com.aicode.R
 
 /**
  * 单条会话行：短按选中，长按弹出功能菜单（置顶/重命名/导出/删除）。供侧边栏历史记录列表复用。
@@ -110,6 +115,11 @@ fun ChatSessionRow(
                     .background(MaterialTheme.semanticColors.success)
             )
             Spacer(Modifier.width(Spacing.md))
+        }
+        if (session.workflowId == TEAM_WORKFLOW) {
+            Icon(FeatherIcons.Users, stringResource(R.string.team_group), Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(Spacing.sm))
         }
         Text(
             text = session.title,

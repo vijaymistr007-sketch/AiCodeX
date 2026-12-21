@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_member_back">返回群聊</string>
+    <string name="team_member_duration">耗时 %1$s</string>
+    <string name="team_member_tokens">%1$,d tokens</string>
+    <string name="team_member_files">文件数：%1$d</string>
+    <string name="team_member_empty">暂无成员记录</string>
+    <string name="team_member_task">任务</string>
+    <string name="team_member_message">成员回复</string>
+    <string name="team_member_tool">工具调用</string>
+    <string name="team_member_summary">公开摘要</string>
+    <string name="team_member_error">错误</string>
+    <string name="team_member_user">我的追加指令</string>
+    <string name="team_member_instruction">追加指令</string>
+    <string name="team_member_relay">发给主代理，请其转达</string>
+    <string name="team_member_stop_prompt">停止 %1$s 的当前任务？已执行的改动会保留。</string>
+    <string name="team_member_stop_confirm">确认停止</string>
+</resources>

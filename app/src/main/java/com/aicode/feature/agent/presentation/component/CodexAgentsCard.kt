@@ -24,10 +24,17 @@ import kotlinx.serialization.json.Json
 internal data class AgentSnapshot(val tool: String, val status: String, val agents: Map<String, AgentOutput>)
 
 @Serializable
-internal data class AgentOutput(val status: String, val message: String, val name: String = "")
+internal data class AgentOutput(
+    val status: String = "", val message: String = "", val name: String = "",
+    val model: String = "", val startedAt: Long = 0, val endedAt: Long = 0,
+    val tokens: Long = 0, val files: List<String> = emptyList(), val activity: String = "",
+    val turnId: String = ""
+)
+
+private val agentSnapshotJson = Json { ignoreUnknownKeys = true }
 
 internal fun parseAgentSnapshot(raw: String): AgentSnapshot? = try {
-    val snapshot = Json.decodeFromString<AgentSnapshot>(raw)
+    val snapshot = agentSnapshotJson.decodeFromString<AgentSnapshot>(raw)
     if (!snapshot.status.startsWith("failed · ")) snapshot else snapshot.copy(
         status = "failed",
         agents = snapshot.agents.mapValues { (_, output) ->
@@ -38,6 +45,13 @@ internal fun parseAgentSnapshot(raw: String): AgentSnapshot? = try {
     null
 }
 
+private fun AgentOutput.sameTurnAs(previous: AgentOutput): Boolean {
+    if (turnId.isNotBlank() && previous.turnId.isNotBlank()) return turnId == previous.turnId
+    if (startedAt > 0 && previous.startedAt > 0) return startedAt == previous.startedAt
+    if (turnId.isNotBlank()) return false
+    return !active() || previous.status.isBlank() || previous.active()
+}
+
 internal fun mergeAgentSnapshots(rows: List<String>): List<Pair<String, AgentOutput>> {
     val agents = linkedMapOf<String, AgentOutput>()
     for (row in rows) {
@@ -45,10 +59,18 @@ internal fun mergeAgentSnapshots(rows: List<String>): List<Pair<String, AgentOut
         for ((id, output) in snapshot.agents) {
             if (id.isBlank()) continue
             val previous = agents.remove(id)
-            agents[id] = AgentOutput(
-                status = output.status.ifBlank { previous?.status.orEmpty() },
-                message = output.message.ifBlank { previous?.message.orEmpty() },
-                name = output.name.ifBlank { previous?.name.orEmpty() }
+            val sameTurn = previous?.takeIf { output.sameTurnAs(it) }
+            agents[id] = output.copy(
+                name = output.name.ifBlank { previous?.name.orEmpty() },
+                model = output.model.ifBlank { previous?.model.orEmpty() },
+                turnId = output.turnId.ifBlank { sameTurn?.turnId.orEmpty() },
+                status = output.status.ifBlank { sameTurn?.status.orEmpty() },
+                message = output.message.ifBlank { sameTurn?.message.orEmpty() },
+                startedAt = if (output.startedAt > 0) output.startedAt else sameTurn?.startedAt ?: 0L,
+                endedAt = if (output.endedAt > 0) output.endedAt else sameTurn?.endedAt ?: 0L,
+                tokens = if (output.tokens > 0) output.tokens else sameTurn?.tokens ?: 0L,
+                files = (sameTurn?.files.orEmpty() + output.files).distinct(),
+                activity = output.activity.ifBlank { sameTurn?.activity.orEmpty() }
             )
         }
     }
@@ -56,7 +78,7 @@ internal fun mergeAgentSnapshots(rows: List<String>): List<Pair<String, AgentOut
 }
 
 @Composable
-private fun statusLabel(value: String) = stringResource(when (value.lowercase()) {
+internal fun statusLabel(value: String) = stringResource(when (value.lowercase()) {
     "pendinginit", "pending_init" -> R.string.subagent_card_status_dispatched
     "running", "inprogress" -> R.string.subagent_card_status_running
     "completed" -> R.string.subagent_card_status_completed

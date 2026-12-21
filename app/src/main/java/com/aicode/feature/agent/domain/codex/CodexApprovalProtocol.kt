@@ -49,6 +49,30 @@ private fun CodexServerRequest.encode(response: CodexResponse): JsonObject = bui
     }
 }
 
+internal class CodexSandboxFailures {
+    private val failedTurns = mutableSetOf<Pair<String, String>>()
+
+    fun record(event: CodexEvent.ItemCompleted, output: String) {
+        val turn = event.turnId ?: return
+        if (output.contains("cannot establish app-server socket mount isolation")) {
+            failedTurns.add(event.threadId to turn)
+        }
+    }
+
+    fun requiresReview(request: CodexServerRequest): Boolean {
+        if (failedTurns.isEmpty()) return false
+        val params = request.params
+        val thread = params.text("threadId") ?: return true
+        val turn = params.text("turnId") ?: return true
+        if ((thread to turn) in failedTurns) return true
+        // An explicit escalation in a sibling may not have produced a failed command of its own.
+        return request.method == CodexMethods.PERMISSIONS_APPROVAL ||
+            listOf("approvalId", "reason", "additionalPermissions", "networkApprovalContext").any {
+                params[it]?.let { value -> value != JsonNull } == true
+            }
+    }
+}
+
 fun CodexServerRequest.declined(): JsonObject = encode(CodexResponse(CodexApprovalDecision.DECLINE))
 
 suspend fun CodexApprovalManager.reply(
