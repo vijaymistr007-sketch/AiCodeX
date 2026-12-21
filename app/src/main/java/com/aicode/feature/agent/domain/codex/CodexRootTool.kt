@@ -16,7 +16,7 @@ internal object CodexRootTool {
         put("name", NAME)
         put(
             "description",
-            "Execute a command on the Android host as superuser after the user has enabled Root access in AiCodex settings. Use this only for host paths and Android system operations that are unavailable inside the Linux container, such as directly listing or reading /storage/emulated/0. Every call requires a separate user approval. Pass one shell command string."
+            "Execute a command on the Android host as superuser after the user has enabled Root access in AiCodex settings. Use this only for host paths and Android system operations that are unavailable inside the Linux container. AiCodex can be set to confirm every call, automatically allow statically verified read-only commands inside the current workspace, or allow any Root command without a prompt. Follow the active permission mode. Pass one shell command string."
         )
         put("inputSchema", buildJsonObject {
             put("type", "object")

@@ -1,8 +1,12 @@
 package com.aicode.feature.settings.presentation.component
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +40,7 @@ import com.aicode.core.ui.SwipeToDeleteRow
 import com.aicode.feature.agent.domain.permission.PermissionDecision
 import com.aicode.feature.agent.domain.permission.PermissionRule
 import com.aicode.feature.agent.domain.shizuku.RootAccessState
+import com.aicode.feature.agent.domain.shizuku.RootExecutionMode
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.CheckCircle
 import compose.icons.feathericons.ChevronRight
@@ -57,13 +62,19 @@ internal fun PermissionsSection(
     autoApprove: Boolean,
     onAutoApproveChange: (Boolean) -> Unit,
     rootAccessState: RootAccessState,
+    rootExecutionMode: RootExecutionMode,
     onRootAccessChange: (Boolean) -> Unit,
+    onRootExecutionModeChange: (RootExecutionMode) -> Unit,
     onDeleteProject: (PermissionRule) -> Unit,
     onPromote: (PermissionRule) -> Unit,
     onDeleteGlobal: (PermissionRule) -> Unit
 ) {
     var projectExpanded by rememberSaveable { mutableStateOf(true) }
     var globalExpanded by rememberSaveable { mutableStateOf(true) }
+    var rootModeMenu by rememberSaveable { mutableStateOf(false) }
+    var confirmFullAccess by rememberSaveable { mutableStateOf(false) }
+    var fullAccessAcknowledged by rememberSaveable { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -102,7 +113,90 @@ internal fun PermissionsSection(
                     )
                 }
             )
+            if (rootAccessState == RootAccessState.GRANTED) {
+                SettingsDivider()
+                SettingsRow(
+                    icon = FeatherIcons.Shield,
+                    title = stringResource(R.string.root_mode_title),
+                    subtitle = stringResource(when (rootExecutionMode) {
+                        RootExecutionMode.CONFIRM_EACH -> R.string.root_mode_confirm_desc
+                        RootExecutionMode.WORKSPACE_ONLY -> R.string.root_mode_workspace_desc
+                        RootExecutionMode.FULL_ACCESS -> R.string.root_mode_full_desc
+                    }),
+                    trailing = {
+                        Box {
+                            Text(
+                                stringResource(when (rootExecutionMode) {
+                                    RootExecutionMode.CONFIRM_EACH -> R.string.root_mode_confirm
+                                    RootExecutionMode.WORKSPACE_ONLY -> R.string.root_mode_workspace
+                                    RootExecutionMode.FULL_ACCESS -> R.string.root_mode_full
+                                }),
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clickable {
+                                    rootModeMenu = true
+                                    fullAccessAcknowledged = false
+                                }.padding(Spacing.sm)
+                            )
+                            DropdownMenu(expanded = rootModeMenu, onDismissRequest = { rootModeMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.root_mode_confirm)) },
+                                    onClick = {
+                                        rootModeMenu = false
+                                        onRootExecutionModeChange(RootExecutionMode.CONFIRM_EACH)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.root_mode_workspace)) },
+                                    onClick = {
+                                        rootModeMenu = false
+                                        onRootExecutionModeChange(RootExecutionMode.WORKSPACE_ONLY)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.root_mode_full)) },
+                                    onClick = { rootModeMenu = false; confirmFullAccess = true }
+                                )
+                            }
+                        }
+                    }
+                )
+            }
         }
+
+        if (confirmFullAccess) AlertDialog(
+            onDismissRequest = { confirmFullAccess = false },
+            title = { Text(stringResource(R.string.root_full_confirm_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Text(stringResource(R.string.root_full_confirm_detail))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.Checkbox(
+                            checked = fullAccessAcknowledged,
+                            onCheckedChange = { fullAccessAcknowledged = it }
+                        )
+                        Text(stringResource(R.string.root_full_confirm_check))
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = fullAccessAcknowledged,
+                    onClick = {
+                        confirmFullAccess = false
+                        onRootExecutionModeChange(RootExecutionMode.FULL_ACCESS)
+                    }
+                ) { Text(stringResource(R.string.common_confirm)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmFullAccess = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
 
         CollapsibleGroupHeader(
             text = if (projectName != null) {

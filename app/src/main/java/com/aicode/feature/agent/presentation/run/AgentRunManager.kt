@@ -39,6 +39,8 @@ import com.aicode.feature.agent.domain.codex.CodexRootTool
 import com.aicode.feature.agent.domain.codex.CodexWorkspaceRead
 import com.aicode.feature.agent.domain.codex.CodexMcpBridge
 import com.aicode.feature.agent.domain.shizuku.RootAccessManager
+import com.aicode.feature.agent.domain.shizuku.RootExecutionMode
+import com.aicode.feature.agent.domain.shizuku.RootWorkspaceCommandPolicy
 import com.aicode.feature.agent.domain.permission.PermissionDecision
 import com.aicode.feature.agent.domain.permission.PermissionRulesRepository
 import com.aicode.feature.agent.domain.codex.declined
@@ -1188,6 +1190,7 @@ class AgentRunManager @Inject constructor(
                 }
                 val selection = sessionModels.read(sessionId)
                 val rootEnabled = rootAccessManager.isEnabled()
+                val rootExecutionMode = rootAccessManager.executionMode()
                 val recent = agentMessageDao.getMessagesPageDescending(sessionId, null, null, 40)
                     .filter { it.id != userMsgId && !it.isError && !it.isContextExcluded && !it.isCompacted &&
                         (it.role == MessageRole.USER.name || it.role == MessageRole.ASSISTANT.name) && it.content.isNotBlank() }
@@ -1890,21 +1893,46 @@ class AgentRunManager @Inject constructor(
                                 )
                                 setRunningTool(sessionId, state.msgId,
                                     RunningToolOutput(state.msgId, "", CodexRootTool.NAME, display))
+                                val mode = rootExecutionMode
+                                val workspaceRoot = cwd
                                 val operation = launch(start = CoroutineStart.LAZY) {
                                     var responseText = context.getString(R.string.root_command_unexecuted)
                                     var success = false
                                     try {
                                         val enabled = rootAccessManager.isEnabled()
-                                        val approved = enabled && codexApprovalManager.awaitApproval(PendingCodexApproval(
-                                            id = JsonPrimitive(-System.nanoTime()),
-                                            sessionId = sessionId,
-                                            method = "androidRoot/command/execute",
-                                            title = context.getString(R.string.root_command_approval_title),
-                                            detail = context.getString(R.string.root_command_approval_detail, ev.command.take(2_000)),
-                                            decisions = setOf(CodexApprovalDecision.ACCEPT, CodexApprovalDecision.DECLINE, CodexApprovalDecision.CANCEL)
-                                        )) == CodexApprovalDecision.ACCEPT
-                                        if (approved && codex.ownsTurn(ev.threadId, ev.turnId) && rootAccessManager.isEnabled()) {
-                                            val result = rootAccessManager.execute(ev.command)
+                                        val workspaceAllowed = mode == RootExecutionMode.WORKSPACE_ONLY &&
+                                            workspaceRepository.resolveWorkspace(runContext.workspace.ref)?.let {
+                                                it.available && it.path == workspaceRoot && java.io.File(workspaceRoot).isDirectory
+                                            } == true && RootWorkspaceCommandPolicy.allows(ev.command, workspaceRoot)
+                                        val fullAccess = mode == RootExecutionMode.FULL_ACCESS
+                                        val approved = when {
+                                            !enabled -> false
+                                            fullAccess || workspaceAllowed -> true
+                                            else -> codexApprovalManager.awaitApproval(PendingCodexApproval(
+                                                id = JsonPrimitive(-System.nanoTime()),
+                                                sessionId = sessionId,
+                                                method = "androidRoot/command/execute",
+                                                title = context.getString(R.string.root_command_approval_title),
+                                                detail = context.getString(R.string.root_command_approval_detail) +
+                                                    if (mode == RootExecutionMode.WORKSPACE_ONLY) {
+                                                        "\n" + context.getString(R.string.root_command_workspace_scope)
+                                                    } else "",
+                                                decisions = setOf(CodexApprovalDecision.ACCEPT, CodexApprovalDecision.DECLINE, CodexApprovalDecision.CANCEL),
+                                                command = codexDisplayText(ev.command),
+                                                threadId = ev.threadId
+                                            )) == CodexApprovalDecision.ACCEPT
+                                        }
+                                        val currentWorkspaceAllowed = workspaceAllowed &&
+                                            workspaceRepository.resolveWorkspace(runContext.workspace.ref)?.let {
+                                                it.available && it.path == workspaceRoot && java.io.File(workspaceRoot).isDirectory
+                                            } == true && RootWorkspaceCommandPolicy.allows(ev.command, workspaceRoot)
+                                        if (approved && (!workspaceAllowed || currentWorkspaceAllowed) &&
+                                            codex.ownsTurn(ev.threadId, ev.turnId) && rootAccessManager.isEnabled() &&
+                                            rootAccessManager.executionMode() == mode) {
+                                            val command = if (workspaceAllowed) {
+                                                RootWorkspaceCommandPolicy.workingDirectoryCommand(ev.command, workspaceRoot)
+                                            } else ev.command
+                                            val result = rootAccessManager.execute(command, mode)
                                             responseText = buildString {
                                                 append(context.getString(R.string.root_command_exit_code, result.exitCode))
                                                 if (result.timedOut) {
@@ -1918,6 +1946,10 @@ class AgentRunManager @Inject constructor(
                                         } else {
                                             responseText = when {
                                                 !rootAccessManager.isEnabled() -> context.getString(R.string.root_command_access_disabled)
+                                                !enabled -> context.getString(R.string.root_command_access_disabled)
+                                                rootAccessManager.executionMode() != mode -> context.getString(R.string.root_command_mode_changed)
+                                                !workspaceAllowed && mode == RootExecutionMode.WORKSPACE_ONLY ->
+                                                    context.getString(R.string.root_command_workspace_scope)
                                                 else -> context.getString(R.string.root_command_denied)
                                             }
                                         }
@@ -2011,10 +2043,12 @@ class AgentRunManager @Inject constructor(
                         progress("codex.model", notice)
                         "\n\n$notice 请勿声称已看到图片内容。"
                     }
-                    val rootContext = context.getString(
-                        if (rootEnabled) R.string.root_session_instruction_enabled
-                        else R.string.root_session_instruction_disabled
-                    )
+                    val rootContext = context.getString(when {
+                        !rootEnabled -> R.string.root_session_instruction_disabled
+                        rootExecutionMode == RootExecutionMode.WORKSPACE_ONLY -> R.string.root_session_instruction_workspace
+                        rootExecutionMode == RootExecutionMode.FULL_ACCESS -> R.string.root_session_instruction_full
+                        else -> R.string.root_session_instruction_enabled
+                    })
                     val outboundText = if (!includesFiles && modelRequest.takeWhile { !it.isWhitespace() } == "/goal") {
                         modelRequest
                     } else modelRequest + "\n\n" + rootContext + documents + imageNotice

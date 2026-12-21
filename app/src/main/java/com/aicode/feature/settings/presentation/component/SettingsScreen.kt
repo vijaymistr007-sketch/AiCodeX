@@ -914,6 +914,7 @@ internal fun SettingsScreen(
                     val rootAccessViewModel: RootAccessViewModel =
                         androidx.hilt.navigation.compose.hiltViewModel()
                     val rootAccessState by rootAccessViewModel.state.collectAsStateWithLifecycle()
+                    val rootExecutionMode by rootAccessViewModel.executionMode.collectAsStateWithLifecycle()
                     PermissionsSection(
                         projectName = currentProjectName,
                         projectRules = projectRules,
@@ -921,7 +922,9 @@ internal fun SettingsScreen(
                         autoApprove = autoApprove,
                         onAutoApproveChange = agentEngineViewModel::setAutoApprove,
                         rootAccessState = rootAccessState,
+                        rootExecutionMode = rootExecutionMode,
                         onRootAccessChange = rootAccessViewModel::setEnabled,
+                        onRootExecutionModeChange = rootAccessViewModel::setExecutionMode,
                         onDeleteProject = { viewModel.deleteProjectRule(it) },
                         onPromote = { viewModel.promoteRuleToGlobal(it) },
                         onDeleteGlobal = { viewModel.deleteGlobalRule(it) }
