@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"gemini-server/pkg/commands"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -39,12 +40,18 @@ const startTimeout = 45 * time.Second
 
 // Manager owns the OpenCode server process and serves /api/opencode/.
 type Manager struct {
+	commands     commands.Tracker
 	HomeDir      string
 	WorkspaceDir string
 	// BinPath is the --opencode-bin flag ("" = look it up).
 	BinPath string
 
+	// Remember a bounded set of exits to reject late tool results. Guarded by mu.
+	recentExits [64]string
+	exitIndex   int
+
 	mu        sync.Mutex
+	toolNames map[string]map[toolInputKey]string // session → pending input names, guarded by mu
 	cmd       *exec.Cmd
 	exited    chan struct{}
 	address   string
@@ -395,6 +402,9 @@ func (m *Manager) start() error {
 	}()
 
 	m.mu.Lock()
+	m.toolNames = nil
+	m.recentExits = [64]string{}
+	m.commands.Disconnect(true)
 	m.cmd, m.exited, m.address, m.password, m.startedAt = cmd, exited, addr.String(), password, time.Now()
 	m.mu.Unlock()
 
@@ -509,6 +519,8 @@ func (m *Manager) Call(ctx context.Context, method, path string, body interface{
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/opencode")
 	switch {
+	case path == "/commands" && r.Method == http.MethodGet:
+		m.commands.ServeHTTP(w, r)
 	case path == "/x" || strings.HasPrefix(path, "/x/"):
 		m.proxy(w, r, strings.TrimPrefix(path, "/x"))
 	case path == "/status" && r.Method == http.MethodGet:

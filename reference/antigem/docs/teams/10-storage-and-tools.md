@@ -31,7 +31,7 @@ Markdown go through one helper (temp file + rename) and are journaled in `growth
 | Table | Key columns |
 |---|---|
 | `chats` | id, kind (dm/group/team/side), title, memberIds, hostId, teamId, mutedUntil, notifyMode, createdAt |
-| `lines` | seq, chatId, speaker, text, replyTo, mentions, digest, taskRef, reactions, level, createdAt |
+| `lines` | seq, chatId, speaker, text, replyTo, mentions, digest, taskRef, reactions, level, round, createdAt, workSession, workMs |
 | `letters` | id, to, kind, chatId, taskId, from, text, refs, priority, rootId, createdAt, deliveredAt, settledAt |
 | `sessions` | id, memberId, agent, nativeChatId, dmModel?, dmEffort?, place, chatId, taskId, lastLineSeq, lastLifeSeq, setupHash, contextTokens, freshFrom, freshCount, archived, createdAt, lastTurnAt |
 | `turns` | id, sessionId, memberId, startedAt, endedAt, outcome, finalText, evidence (json), usage (json) |
@@ -46,6 +46,8 @@ Markdown go through one helper (temp file + rename) and are journaled in `growth
 | `allow` | memberId, key (command prefix / tool), createdAt |
 
 Schema versioned in `company.json`; migrations are code, tested offline.
+
+Schema v8 links each new member reply to its session and duration. Redacted step previews are stored separately in the app’s no-backup directory in `team-work.db`, keyed by chat, session, line and step position. The group transcript, member prompts and history tools omit these details. Deleting the chat clears its previews.
 
 ## Member tools on `team_mcp`
 

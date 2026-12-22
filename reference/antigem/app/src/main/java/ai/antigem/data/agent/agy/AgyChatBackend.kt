@@ -41,6 +41,9 @@ import ai.antigem.data.agent.queue.QueueDelivery
 import ai.antigem.data.agent.queue.PendingMessage
 import ai.antigem.data.agent.queue.QueueTurn
 import ai.antigem.data.agent.AgentChatBackend
+import ai.antigem.data.agent.RunningCommand
+import ai.antigem.data.agent.RunningCommandKillScope
+import ai.antigem.data.agent.canStop
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.ui.chat.PendingToolApproval
@@ -63,6 +66,15 @@ class AgyChatBackend(
 ) : AgentChatBackend {
 
     override val kind = AgentKind.AGY
+    private val liveCommands = AgyCommands()
+    override val runningCommands = liveCommands.commands
+
+    override suspend fun killRunningCommand(command: RunningCommand): Boolean {
+        val index = command.stepIndex ?: return false
+        if (!canStop(command, RunningCommandKillScope.COMMAND) ||
+            activeStreamConversationId != command.conversationId) return false
+        return agyHubClient.cancelCascadeSteps(command.conversationId, listOf(index)).isSuccess
+    }
 
     private val _conversations = store.conversations
     override val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
@@ -1454,6 +1466,7 @@ class AgyChatBackend(
         persistentStreamJob?.cancel()
         persistentStreamJob = null
         activeStreamConversationId = null
+        liveCommands.select(null)
         _isReconnecting.value = false
         _readFailed.value = false
         _streamRun.value = null
@@ -1640,6 +1653,7 @@ class AgyChatBackend(
         if (readFailed.value && _messages.value.isNotEmpty()) _isReconnecting.value = true
         _readFailed.value = false
         activeStreamConversationId = conversationId
+        liveCommands.select(conversationId)
         currentTurnStartStep = 0
         totalStepsCount = 0
 
@@ -1698,17 +1712,19 @@ class AgyChatBackend(
                 kotlinx.coroutines.coroutineScope {
                     val collector = launch {
                         try {
-                            agyHubClient.streamAgentStateUpdates(conversationId, hubUrl, page.steps, probeNoRehydrate, page.executors).collect { resp ->
+                            val subscriber = UUID.randomUUID().toString()
+                            agyHubClient.streamAgentStateUpdates(conversationId, hubUrl, page.steps, probeNoRehydrate, page.executors, subscriber).collect { resp ->
                                 val update = resp.update ?: return@collect
                                 currentCoroutineContext().ensureActive()
                                 val previousFrame = lastFrame.getAndSet(-1L)
                                 val history = previousFrame == 0L
                                 val wasRunning = trajectoryEngine.isRunning
+                                val trajectory = update.main_trajectory_update
+                                val su = trajectory?.steps_update
+                                val meta = trajectory?.executor_metadatas_update
+                                val n = meta?.total_length ?: 0
+                                if (n > 0) executorHint = conversationId to n
                                 if (history) {
-                                    val su = update.main_trajectory_update?.steps_update
-                                    val meta = update.main_trajectory_update?.executor_metadatas_update
-                                    val n = meta?.total_length ?: 0
-                                    if (n > 0) executorHint = conversationId to n
                                     retryPage = page.adjust(
                                         su?.total_length ?: 0,
                                         if (su == null || su.steps.isEmpty()) -1 else su.indices.lastOrNull() ?: su.steps.lastIndex,
@@ -1718,9 +1734,26 @@ class AgyChatBackend(
                                     val first = su?.indices?.firstOrNull() ?: 0
                                     loadedFrom[conversationId] = first
                                     ignoredPage = if (page.steps.start_index > 0 && first == 0) conversationId else null
+                                } else if (trajectory != null && page.clipped(trajectory)) {
+                                    // Do not publish a false end of turn. Keep the last good list
+                                    // visible while the same read loop obtains a complete tail.
+                                    page = AgyHistoryRequest(
+                                        maxOf(su?.total_length ?: 0, trajectoryEngine.totalStepsLength), tail,
+                                        executorHint?.takeIf { it.first == conversationId }?.second ?: 0
+                                    )
+                                    retryPage = true
+                                    throw CancellationException("AGY live page exhausted")
                                 }
                                 applyStreamFrame(conversationId, hubUrl, resp, update, history, page)
                                 established = true
+                                if (history) {
+                                    val request = page.livePage(conversationId, subscriber)
+                                    launch {
+                                        // Keep reading during the RPC. A late response can only
+                                        // affect this subscription, never a later page or chat.
+                                        withTimeoutOrNull(3_000L) { agyHubClient.updateAgentStatePage(request) }
+                                    }
+                                }
                                 // Status-only heartbeats cannot hide a missing tail.
                                 val progressed = history || wasRunning != trajectoryEngine.isRunning ||
                                     !update.main_trajectory_update?.steps_update?.steps.isNullOrEmpty()
@@ -1749,18 +1782,22 @@ class AgyChatBackend(
                                 continue
                             }
                             val run = _streamRun.value?.takeIf { it.conversationId == conversationId } ?: continue
-                            val summary = _conversations.value.find { it.id == conversationId } ?: continue
-                            val healthy = if (summary.isCloud) cloudSyncHealthy else summariesLive
-                            val steps = trajectoryEngine.totalStepsLength
+                            val summary = _conversations.value.find { it.id == conversationId }
+                                ?.takeIf { if (it.isCloud) cloudSyncHealthy else summariesLive }
+                            val steps = trajectoryEngine.receivedStepsLength
+                            // Cloud summaries can omit step_count. The stream's own total
+                            // still tells us about a missing tail, even without a sidebar.
+                            val expected = maxOf(trajectoryEngine.totalStepsLength, summary?.stepCount ?: 0)
+                            val running = summary?.isRunning ?: run.loopRunning
                             // The sidebar may still be waiting for a just-sent prompt. Once it
                             // advances, recover even before the optimistic send timer expires.
-                            if (!healthy || (hasPendingSend(conversationId) && !summary.isRunning && summary.stepCount <= steps)) {
+                            if (expected <= steps && (summary == null || (hasPendingSend(conversationId) && !running))) {
                                 watchdog.resetTimer()
                                 continue
                             }
-                            if (watchdog.shouldRefresh(now, now - frameAt, run.loopRunning, steps, summary.isRunning, summary.stepCount)
+                            if (watchdog.shouldRefresh(now, now - frameAt, run.loopRunning, steps, running, expected)
                                 && lastFrame.get() == frameAt) {
-                                Log.w("CHAT_OPEN_DEBUG", "Refreshing stale AGY chat $conversationId: steps $steps/${summary.stepCount}, running ${run.loopRunning}/${summary.isRunning}")
+                                Log.w("CHAT_OPEN_DEBUG", "Refreshing stale AGY chat $conversationId: steps $steps/$expected, running ${run.loopRunning}/$running")
                                 stale = true
                                 collector.cancel()
                                 break
@@ -1773,6 +1810,7 @@ class AgyChatBackend(
                 currentCoroutineContext().ensureActive()
                 if (activeStreamConversationId != conversationId || !isSelectedChat(conversationId)) break
                 if (retryPage) continue
+                liveCommands.disconnected(conversationId)
                 val error = failure
                 val received = lastFrame.get() > 0L
                 // Compatibility for older hubs. A transport outage must not disable metadata paging.
@@ -1857,6 +1895,13 @@ class AgyChatBackend(
             // the chat may have been left while this frame waited: not this engine's any more
             if (activeStreamConversationId != conversationId) return@withLock null
             currentCoroutineContext().ensureActive()
+            liveCommands.accept(conversationId, update, historyChunk)?.let { token ->
+                backendScope.launch(Dispatchers.IO) {
+                    agyHubClient.listBackgroundTasks(conversationId).onSuccess { tasks ->
+                        liveCommands.snapshot(conversationId, token, tasks)
+                    }
+                }
+            }
             trajectoryEngine.ingestAgentStateUpdate(update, initialPage = historyChunk)
             if (historyChunk) ai.antigem.ui.chat.ChatPerf.mark("history applied", "", conversationId)
             ai.antigem.ui.chat.ChatPerf.emit { trajectoryEngine.toChatMessages(conversationId) } to messagesVersion.incrementAndGet()
@@ -2623,6 +2668,7 @@ class AgyChatBackend(
             _conversations.value = _conversations.value.filter { it.id != conv.id }
             knownDaemonCascadeIds.remove(conv.id)
             activeStreamConversationId = null
+            liveCommands.select(null)
             val modelToUse = if (_selectedModelId.value.isNotBlank()) {
                 ai.antigem.data.remote.AgyHubClient.resolveModelEnum(_selectedModelId.value)
             } else {

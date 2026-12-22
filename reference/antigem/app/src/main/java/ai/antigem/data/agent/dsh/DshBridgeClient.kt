@@ -611,6 +611,11 @@ class DshBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.in
         checked(execute(post("/cancel", buildJsonObject { put("session_id", sessionId) })), L.agent.dshBridgeClient.couldNotStop)["result"] ?: JsonNull
     }
 
+    internal suspend fun listJobs(sessionId: String): Result<List<JsonObject>> = runCatching {
+        val reply = checked(execute(get("/jobs?session_id=${enc(sessionId)}")), "Could not read jobs")
+        (reply["jobs"] as? JsonArray ?: error("Missing jobs")).mapNotNull { it.obj() }
+    }
+
     suspend fun killJob(sessionId: String, jobId: String): Result<Unit> = runCatching {
         checked(execute(post("/kill-job", buildJsonObject { put("session_id", sessionId); put("job_id", jobId) })), L.agent.dshBridgeClient.couldNotStopTheCommand)
     }
@@ -662,6 +667,11 @@ class DshBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.in
         }
         if (!r.success) error(r.error ?: "Could not read the chat")
         r.transcript ?: DshTranscriptPage(session = sessionId)
+    }
+
+    internal suspend fun boundedEvent(sessionId: String, seq: Long): JsonObject {
+        val page = client.memoryPage<JsonObject>(get("/event?session=" + enc(sessionId) + "&seq=" + seq), DshJson)
+        return checkNotNull(page.o("event"))
     }
 
     /** One event of a chat's log, whole (an opened card whose page carried a preview). */

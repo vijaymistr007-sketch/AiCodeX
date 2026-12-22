@@ -1,9 +1,14 @@
 package ai.antigem.data.agent.codex
 
 import ai.antigem.data.agent.queue.QueueDelivery
+import ai.antigem.data.agent.queue.QueueDeliveryResult
 import ai.antigem.data.agent.queue.PendingMessage
 import ai.antigem.data.agent.queue.QueueTurn
 import ai.antigem.data.agent.AgentChatBackend
+import ai.antigem.data.agent.RunningCommand
+import ai.antigem.data.agent.CommandState
+import ai.antigem.data.agent.RunningCommandKillScope
+import ai.antigem.data.agent.canStop
 import ai.antigem.data.agent.AttachedFileBlocks
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.PromptText
@@ -105,6 +110,7 @@ data class CodexPending(
 
 /** Platform-owned callbacks so [CodexChatBackend] stays free of Android singletons and Context. */
 interface CodexBackendHost : CodexTranscriptHost {
+    val supportsAsyncQuestions: Boolean get() = false
     /** A journal-backed host must retain the entire delivery if any file cannot be sent. */
     val durableComposer: Boolean get() = false
     fun logWarn(tag: String, message: String) {}
@@ -149,6 +155,22 @@ class CodexChatBackend(
 ) : AgentChatBackend {
 
     override val kind = AgentKind.CODEX
+    private val commands = MutableStateFlow<List<RunningCommand>>(emptyList())
+    override val runningCommands = commands.asStateFlow()
+    private var commandsConnected = false
+    private val processes = CodexProcesses()
+
+    override suspend fun killRunningCommand(command: RunningCommand): Boolean = withContext(worker) {
+        val id = command.conversationId
+        val turn = command.turnId ?: return@withContext false
+        if (!commandsConnected || !isSelected(id) || attachedId != id || transcript.activeTurnId != turn ||
+            !canStop(command, RunningCommandKillScope.TURN) || pendingAll.values.any { it.threadId == id } ||
+            command !in transcript.runningCommands(emptySet())) return@withContext false
+        client.rpc("turn/interrupt", buildJsonObject {
+            put("threadId", id)
+            put("turnId", turn)
+        }).isSuccess
+    }
 
     private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
     override val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
@@ -162,6 +184,10 @@ class CodexChatBackend(
     // Queue interrupts are unavailable during approvals. Stop still targets the exact active turn.
     internal val activeTurn = MutableStateFlow<QueueTurn?>(null)
     internal val pendingQuestion = MutableStateFlow<CodexPending?>(null)
+    private val _asyncQuestion = MutableStateFlow<CodexTranscript.AsyncQuestion?>(null)
+    val asyncQuestion: StateFlow<CodexTranscript.AsyncQuestion?> = _asyncQuestion.asStateFlow()
+    private val dismissedAsyncItems = linkedSetOf<String>()
+    private val answeringAsync = mutableSetOf<String>()
     private val _queueTurn = MutableStateFlow<QueueTurn?>(null)
     override val queueTurn: StateFlow<QueueTurn?> = _queueTurn.asStateFlow()
     private val _isLoadingConversation = MutableStateFlow(false)
@@ -421,6 +447,8 @@ class CodexChatBackend(
                         is CodexSocketEvent.Opened -> backoff = 1_000L
                         is CodexSocketEvent.Frame -> handleFrame(ev.frame)
                         is CodexSocketEvent.Closed -> {
+                            commandsConnected = false
+                            commands.value = commands.value.map { it.copy(state = CommandState.UNCONFIRMED) }
                             if (ev.disabled) { _state.value = CodexState.DISABLED; off = true }
                             if (ev.outdated) { _state.value = CodexState.OUTDATED; off = true }
                             if (!off && _state.value == CodexState.READY) {
@@ -452,6 +480,7 @@ class CodexChatBackend(
         _isLoadingConversation.value = false
         activeTurn.value = null
         pendingQuestion.value = null
+        _asyncQuestion.value = null
         _pendingApprovals.value = emptyList()
         _queuedMessages.value = emptyList()
         _notice.value = null
@@ -945,6 +974,7 @@ class CodexChatBackend(
         _isStreaming.value = false
         activeTurn.value = null
         pendingQuestion.value = null
+        _asyncQuestion.value = null
         _pendingApprovals.value = emptyList()
         _queuedMessages.value = emptyList()
         _notice.value = null
@@ -978,6 +1008,7 @@ class CodexChatBackend(
         _isStreaming.value = conv.isRunning
         activeTurn.value = null
         pendingQuestion.value = null
+        _asyncQuestion.value = null
         _pendingApprovals.value = emptyList()
         _queuedMessages.value = emptyList()
         _notice.value = null
@@ -1318,6 +1349,7 @@ class CodexChatBackend(
         _queueTurn.value = null
         loadingHistorySeq = 0L
         val left = attachedId
+        if (left != id) commands.value = emptyList()
         if (left != null && left != id && transcript.isTurnActive && !left.startsWith("codex-new-")) shadows[left] = transcript
         transcript = id?.let { shadows.remove(it) } ?: CodexTranscript(id.orEmpty(), host)
         transcript.threadId = id.orEmpty()
@@ -1547,6 +1579,47 @@ class CodexChatBackend(
             client.rpc(if (archived) "thread/archive" else "thread/unarchive", buildJsonObject { put("threadId", id) })
                 .onSuccess { refreshThreads() }
                 .onFailure { _toasts.tryEmit("Could not ${if (archived) "archive" else "unarchive"} the chat: ${it.message}") }
+        }
+    }
+
+    /** Detached, preview-only read. No shared transcript, selection or loadOlder state. */
+    internal suspend fun previewPage(id: String, cursor: String?, detail: String?): Pair<List<ChatMessage>, String?> {
+        var limit = 4
+        while (true) {
+            val response = client.rpcSized("thread/turns/list", buildJsonObject {
+                put("threadId", id)
+                put("limit", limit)
+                put("itemsView", "full")
+                put("sortDirection", "desc")
+                cursor?.let { put("cursor", it) }
+            }, preview = true, bounded = true)
+            if (response.exceptionOrNull() is MemoryPageTooLarge && limit > 1) {
+                limit /= 2
+                continue
+            }
+            val page = response.getOrThrow().first.obj()
+            val transcript = CodexTranscript(id, host)
+            transcript.loadHistory(checkNotNull(page.a("data")).map { checkNotNull(it.obj()) }.asReversed(), active = false)
+            if (detail != null) {
+                val (turnId, itemId) = checkNotNull(transcript.itemOf(detail))
+                var next: String? = null
+                var attempts = 0
+                do {
+                    val items = client.rpcSized("thread/items/list", buildJsonObject {
+                        put("threadId", id)
+                        put("turnId", turnId)
+                        put("limit", 8)
+                        next?.let { put("cursor", it) }
+                    }, bounded = true).getOrThrow().first.obj()
+                    val item = items.a("data").orEmpty().mapNotNull { it.obj()?.o("item") }.firstOrNull { it.str("id") == itemId }
+                    if (item != null) {
+                        transcript.applyFullItem(turnId, item)
+                        break
+                    }
+                    next = items.str("nextCursor")?.takeIf { it.isNotBlank() }
+                } while (next != null && ++attempts < 20)
+            }
+            return transcript.toChatMessages(id, emptySet(), null) to page.str("nextCursor")?.takeIf { it.isNotBlank() }
         }
     }
 
@@ -2038,6 +2111,10 @@ class CodexChatBackend(
 
     fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>, expected: CodexPending? = null) {
         backendScope.launch(worker) {
+            if (toolCall.interactionType == CodexTranscript.ASYNC_QUESTION) {
+                answerAsyncQuestion(toolCall, responses)
+                return@launch
+            }
             val p = pendingAll.values.firstOrNull { it.isQuestion && CodexTranscript.questionToolId(it.key) == toolCall.id } ?: return@launch
             if (!matchesRequest(p, expected)) return@launch
             val questions = p.params.a("questions").orEmpty().mapNotNull { it.obj() }
@@ -2059,10 +2136,61 @@ class CodexChatBackend(
 
     fun cancelChoices(toolCall: ToolCall, expected: CodexPending? = null) {
         backendScope.launch(worker) {
+            if (toolCall.interactionType == CodexTranscript.ASYNC_QUESTION) {
+                answerAsyncQuestion(toolCall, null)
+                return@launch
+            }
             val p = pendingAll.values.firstOrNull { it.isQuestion && CodexTranscript.questionToolId(it.key) == toolCall.id } ?: return@launch
             if (!matchesRequest(p, expected)) return@launch
             answer(p, buildJsonObject { put("answers", JsonObject(emptyMap())) })
         }
+    }
+
+    // Async messages have no RPC request to resolve. Dismiss locally, or send the answers as user input.
+    private suspend fun answerAsyncQuestion(call: ToolCall, responses: List<AskQuestionResponseItemDto>?) {
+        val q = _asyncQuestion.value ?: return
+        val id = q.threadId
+        if (call != q.call || !isCurrentQuestion(q) || !answeringAsync.add(call.id)) return
+        try {
+            if (responses != null) {
+                val text = asyncAnswerText(responses)
+                if (text.isBlank()) return
+                if (!sendAsyncAnswer(q, text)) {
+                    _toasts.tryEmit(L.agent.codexChatBackend.codexDidNotTakeTheMessage)
+                    return
+                }
+            }
+            dismissedAsyncItems.addAll(q.itemIds)
+            while (dismissedAsyncItems.size > 256) dismissedAsyncItems.remove(dismissedAsyncItems.first())
+            if (attachedId == id) emitNow()
+        } finally {
+            answeringAsync.remove(call.id)
+        }
+    }
+
+    private fun isCurrentQuestion(q: CodexTranscript.AsyncQuestion): Boolean =
+        attachedId == q.threadId && isSelected(q.threadId) && store.currentConversation.value?.readOnly == false &&
+            pendingAll.values.none { it.threadId == q.threadId } && transcript.asyncQuestion(dismissedAsyncItems) == q
+
+    private suspend fun sendAsyncAnswer(q: CodexTranscript.AsyncQuestion, text: String): Boolean {
+        val id = q.threadId
+        if (transcript.isTurnActive) {
+            if (transcript.activeTurnId != q.turnId) return false
+            val result = steerTurn(QueueTurn(id, q.turnId), JsonArray(listOf(textInput(text))), "agm_" + UUID.randomUUID())
+            if (result.isSuccess) return true
+            // The turn can end during Submit. Only retry an explicit rejection, never an uncertain delivery.
+            val error = result.exceptionOrNull() as? CodexRpcException ?: return false
+            if (error.code != -32600 || error.message != "no active turn to steer" || !isCurrentQuestion(q)) return false
+            if (transcript.isTurnActive && !reload(id, latestOnly = true)) return false
+            if (transcript.isTurnActive || !isCurrentQuestion(q)) return false
+        }
+        // Use the normal turn path with its own empty attachment list. Leave the editor draft untouched.
+        val delivery = QueueDelivery(PendingMessage(text, emptyList()), immediate = true)
+        withContext(mainDispatcher) {
+            if (isSelected(id) && _asyncQuestion.value == q) sendMessage(text, delivery)
+            else delivery.rejected()
+        }
+        return delivery.result.await() == QueueDeliveryResult.ACCEPTED
     }
 
     // ------------------------------------------------------------------ queue
@@ -2160,6 +2288,7 @@ class CodexChatBackend(
         when (f.str("type")) {
             "bridge_state" -> {
                 val st = f.o("state")
+                commandsConnected = st.bool("running") != false && f.str("event") != "exited"
                 pendingAll.clear()
                 st.a("pending").orEmpty().mapNotNull { it.obj() }.forEach { r ->
                     val key = r.str("key") ?: return@forEach
@@ -2174,6 +2303,10 @@ class CodexChatBackend(
                         if (_state.value != CodexState.READY) backendScope.launch { refreshStatus() }
                     }
                     "exited" -> {
+                        commands.value = emptyList()
+                        processes.clear()
+                        shadows.clear()
+                        transcript.settleAll()
                         // every running turn ended with the process
                         running.clear()
                         publishConversations()
@@ -2223,6 +2356,7 @@ class CodexChatBackend(
             if (method == "turn/completed") titleRuns[tid]?.complete(titleAnswers.remove(tid))
             return
         }
+        if (tid != null) processes.accept(tid, method, p)
         when (method) {
             "serverRequest/resolved" -> if (key != null) {
                 val expired = pendingAll.remove(key)
@@ -2291,7 +2425,8 @@ class CodexChatBackend(
             }
             return
         }
-        if (changed) emitSoon()
+        // A late exit may be absent from a reloaded completed turn.
+        if (changed || (method == "item/completed" && p.o("item").str("type") == "commandExecution")) emitSoon()
     }
 
     /** Every model Codex offers, hidden ones included (the title model can be hidden). */
@@ -2401,6 +2536,7 @@ class CodexChatBackend(
 
     /** Everything that may have been missed while the event stream was down (on [worker]). */
     private suspend fun resync() {
+        processes.clear()
         scheduleRefresh()
         attachedId?.takeIf { it in createdSnapshot() }?.let { reload(it, latestOnly = true) }
     }
@@ -2429,6 +2565,9 @@ class CodexChatBackend(
         if (loadingHistory) return
         val mine = pendingAll.values.filter { it.threadId == id }
         val awaiting = mine.filter { !it.isQuestion }.mapNotNull { it.itemId }.toSet()
+        commands.value = (transcript.runningCommands(awaiting) + processes.background(id)).map {
+            if (commandsConnected) it else it.copy(state = CommandState.UNCONFIRMED)
+        }
         val question = mine.firstOrNull { it.isQuestion }?.let { q ->
             CodexTranscript.Question(q.key, q.turnId, q.params.a("questions").orEmpty().mapNotNull { it.obj() })
         }
@@ -2439,6 +2578,9 @@ class CodexChatBackend(
         }
         if (!isSelected(id)) return
         _messages.value = messages
+        if (host.supportsAsyncQuestions && !skipQuestions) {
+            _asyncQuestion.value = transcript.asyncQuestion(dismissedAsyncItems)
+        }
         if (host.durableComposer) {
             pendingQuestion.value = mine.firstOrNull { it.isQuestion }
             activeTurn.value = transcript.activeTurnId?.let { QueueTurn(id, it) }
@@ -2485,6 +2627,15 @@ class CodexChatBackend(
         private const val TITLE_MODEL = "gpt-5.6-luna"
         /** Lowest effort tried first when naming a chat with a model other than [TITLE_MODEL]. */
         private val TITLE_EFFORT_ORDER = listOf("none", "minimal", "low", "medium")
+
+        internal fun asyncAnswerText(responses: List<AskQuestionResponseItemDto>): String =
+            responses.mapNotNull { r ->
+                if (r.skipped == true) return@mapNotNull null
+                val answer = r.writeInResponse?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: r.selectedOptionIds.orEmpty().joinToString(", ").takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                "• ${r.question} — $answer"
+            }.joinToString("\n")
 
         internal fun buildCollaborationMode(model: String, effort: String, planMode: Boolean): JsonObject = buildJsonObject {
             put("mode", if (planMode) "plan" else "default")

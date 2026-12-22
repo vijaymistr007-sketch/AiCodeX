@@ -6,6 +6,10 @@ import ai.antigem.data.agent.queue.QueueDelivery
 import ai.antigem.data.agent.queue.PendingMessage
 import ai.antigem.data.agent.queue.QueueTurn
 import ai.antigem.data.agent.AgentChatBackend
+import ai.antigem.data.agent.RunningCommand
+import ai.antigem.data.agent.RunningCommandKillScope
+import ai.antigem.data.agent.bridgeCommands
+import ai.antigem.data.agent.canStop
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.memory.MAX_CHAT_PAGE_BYTES
 import ai.antigem.data.memory.MemoryPageTooLarge
@@ -100,6 +104,7 @@ class OpenCodeChatBackend(
     override val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
     private val _queueTurn = MutableStateFlow<QueueTurn?>(null)
     override val queueTurn: StateFlow<QueueTurn?> = _queueTurn.asStateFlow()
+    override val runningCommands = bridgeCommands(backendScope, client::commands)
     private val _isLoadingConversation = MutableStateFlow(false)
     override val isLoadingConversation: StateFlow<Boolean> = _isLoadingConversation.asStateFlow()
 
@@ -1167,6 +1172,24 @@ class OpenCodeChatBackend(
     /** Stops a chat's turn, open or not. */
     suspend fun interrupt(id: String): Result<Unit> = client.post("/session/$id/interrupt").map { }
 
+    override suspend fun killRunningCommand(command: RunningCommand): Boolean = withContext(worker) {
+        val id = command.conversationId
+        if (command.killScope == RunningCommandKillScope.COMMAND) {
+            if (attachedId != id || !canStop(command, RunningCommandKillScope.COMMAND)) return@withContext false
+            val path = "/shell/${command.id}"
+            val shell = client.get(path).getOrNull().obj().o("data") ?: return@withContext false
+            if (shell.str("status") != "running" || shell.o("metadata").str("sessionID") != id ||
+                !canStop(command, RunningCommandKillScope.COMMAND)) return@withContext false
+            return@withContext client.api("DELETE", path).isSuccess
+        }
+        val turn = command.turnId ?: return@withContext false
+        if (!canStop(command, RunningCommandKillScope.TURN) || command.isBackground || attachedId != id ||
+            queueTurn.value != QueueTurn(id, turn) || !transcript.isLiveShell(command.toolCallId)) return@withContext false
+        if (activeTurns[id]?.startedAt?.toString() != turn || transcript.compacting ||
+            transcript.pendingPermissions.isNotEmpty() || transcript.pendingForms.isNotEmpty()) return@withContext false
+        interrupt(id).isSuccess
+    }
+
     override suspend fun interruptForQueue(turn: QueueTurn, message: PendingMessage): Boolean = withContext(worker) {
         if (attachedId != turn.chat || store.currentConversation.value?.id != turn.chat ||
             transcript.pendingPermissions.isNotEmpty() || transcript.pendingForms.isNotEmpty() ||
@@ -1282,6 +1305,29 @@ class OpenCodeChatBackend(
             client.api("PATCH", "/session/$id", buildJsonObject { put("archived", archived) })
                 .onSuccess { refreshSessions() }
                 .onFailure { _toasts.tryEmit("Could not ${if (archived) "archive" else "unarchive"} the chat: ${it.message}") }
+        }
+    }
+
+    /** Detached, preview-only read. No shared transcript, selection or loadOlder state. */
+    internal suspend fun previewPage(id: String, cursor: String?, detail: String?): Pair<List<ChatMessage>, String?> {
+        var limit = 32
+        val query = cursor?.let { "cursor=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "order=desc"
+        while (true) {
+            val page = try {
+                client.memoryMessages("/session/$id/message?limit=$limit&$query&antigem_preview=1") {}
+            } catch (e: MemoryPageTooLarge) {
+                if (limit == 1) throw e
+                limit /= 2
+                continue
+            }
+            val transcript = OpenCodeTranscript(id)
+            transcript.loadHistory(checkNotNull(page.a("data")).map { checkNotNull(it.obj()) }, active = false)
+            if (detail != null) {
+                val msg = checkNotNull(transcript.messageOfTool(detail))
+                val data = client.messagePage("/session/$id/message/$msg").getOrThrow().first
+                transcript.applyFullMessage(checkNotNull(data.o("data")))
+            }
+            return transcript.toChatMessages(id) to page.o("cursor").str("next")?.takeIf { it.isNotBlank() }
         }
     }
 

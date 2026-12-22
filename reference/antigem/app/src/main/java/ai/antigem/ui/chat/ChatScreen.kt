@@ -2000,17 +2000,14 @@ fun ChatScreen(
             // `/plu:` browses custom AntiGem plugins and their skills; custom commands join the normal list
             val customCommands = ai.antigem.data.remote.CustomSlashCommands.commands.toList()
             val installedPlugins = ai.antigem.ui.browser.BrowserExtensionManager.instance.extensions.toList()
-            val slashSuggestions = remember(scopeKey, slashQuery, effectiveSlashCommands, isSlashActive, customCommands, installedPlugins) {
-                if (!isSlashActive) emptyList()
-                else if (slashQuery.startsWith("plu:", ignoreCase = true)) ai.antigem.data.remote.PromptExpansion.pluginSuggestions(slashQuery.substring(4))
-                else {
-                    (ai.antigem.data.remote.PromptExpansion.baseSlashItems() + effectiveSlashCommands).filter { item ->
-                        slashQuery.isBlank() ||
-                        item.name.contains(slashQuery, ignoreCase = true) ||
-                        item.command.removePrefix("/").contains(slashQuery, ignoreCase = true) ||
-                        item.description.contains(slashQuery, ignoreCase = true)
-                    }
+            val slashSuggestions = remember(scopeKey, slashQuery, effectiveSlashCommands, isSlashActive, slash?.nothingBefore, customCommands, installedPlugins) {
+                if (!isSlashActive) return@remember emptyList()
+                val candidates = if (slashQuery.startsWith("plu:", ignoreCase = true)) {
+                    ai.antigem.data.remote.PromptExpansion.pluginSuggestions(slashQuery.substring(4))
+                } else {
+                    ai.antigem.data.remote.PromptExpansion.baseSlashItems(slash?.nothingBefore == true) + effectiveSlashCommands
                 }
+                slashMatches(candidates, slashQuery)
             }
 
             // a Claude command that needs no argument runs on tap (when nothing else is typed and no turn runs);
@@ -2388,11 +2385,12 @@ fun ChatScreen(
             )
         }
 
-        val pendingQuestion = remember(messages, isClaudeChat, isOpenCodeChat, isCodexChat) {
-            ai.antigem.ui.agents.findPendingQuestion(
-                currentConv?.agent ?: ai.antigem.domain.model.AgentKind.AGY,
-                messages
-            )
+        val asyncQuestion = if (isCodexChat && !isReadOnlyChat) {
+            viewModel.codexBackend.asyncQuestion.collectAsState().value?.takeIf { it.threadId == currentConv?.id }
+        } else null
+        val pendingQuestion = remember(messages, currentConv?.agent, asyncQuestion) {
+            ai.antigem.ui.agents.findPendingQuestion(currentConv?.agent ?: AgentKind.AGY, messages)
+                ?: asyncQuestion?.let { ai.antigem.ui.agents.PendingQuestion(AgentKind.CODEX, it.call, it.turnId) }
         }
         if (talkBackOn) {
             ChatTalkBackAnnouncer(
@@ -3447,6 +3445,11 @@ fun ChatScreen(
             ChatJumpButton(listState, inputExpanded, onBottomAreaTopChanged,
                 promptNavigation = { placement ->
                     PromptNavigator(listState, feedItems, arrowsModifier = placement)
+                },
+                commands = { config ->
+                    if (windowVisible && !isReadOnlyChat && !drawerState.revealed) {
+                        RunningCommandButton(viewModel, convKey, config)
+                    }
                 }
             ) {
                 PromptJumpHold.release(listState)
