@@ -1,0 +1,62 @@
+name: Build AntiGem APK
+
+# 手动触发：从 reference/antigem 构建 AntiGem 的 debug APK（arm64），上传为 artifact。
+# 不参与 push 触发的 CI/Beta，避免影响 AiCodeX 自己的构建。
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build AntiGem debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # reference/antigem 里的两个 Termux 子模块是空目录，按原仓库锁定的提交拉下来
+      - name: Fetch Termux submodules
+        run: |
+          git init reference/antigem/termux-am
+          git -C reference/antigem/termux-am remote add origin https://github.com/termux/TermuxAm.git
+          git -C reference/antigem/termux-am fetch --depth 1 origin fdc83ef1f3c70b04a19c04e5acd159609a7e5a1d
+          git -C reference/antigem/termux-am checkout FETCH_HEAD
+          git init reference/antigem/termux-terminal-emulator
+          git -C reference/antigem/termux-terminal-emulator remote add origin https://github.com/termux/termux-app.git
+          git -C reference/antigem/termux-terminal-emulator fetch --depth 1 origin 43317b78c920a48254f8846f5e14b5f873faa271
+          git -C reference/antigem/termux-terminal-emulator checkout FETCH_HEAD
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: reference/antigem/agy_ide_bridge/go.mod
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK platform and NDK
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKMANAGER" ] || SDKMANAGER="$(command -v sdkmanager)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.2" "ndk;27.1.12297006" "platform-tools"
+
+      - name: Build debug APK
+        working-directory: reference/antigem
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: antigem-debug-apk
+          path: reference/antigem/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
