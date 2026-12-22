@@ -3,6 +3,8 @@ name: Build AntiGem APK
 # 手动触发：从 reference/antigem 构建 AntiGem 的 debug APK（arm64），上传为 artifact。
 # 不参与 push 触发的 CI/Beta，避免影响 AiCodeX 自己的构建。
 on:
+  push:
+    branches: [ antigem ]
   workflow_dispatch:
 
 jobs:
