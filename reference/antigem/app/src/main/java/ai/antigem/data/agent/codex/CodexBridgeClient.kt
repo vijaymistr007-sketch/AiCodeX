@@ -1,6 +1,7 @@
 package ai.antigem.data.agent.codex
 
 import ai.antigem.data.memory.readChatPage
+import ai.antigem.data.agent.opencode.a
 import ai.antigem.data.agent.opencode.bool
 import ai.antigem.data.agent.opencode.long
 import ai.antigem.data.agent.opencode.o
@@ -16,11 +17,13 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -346,6 +349,24 @@ class CodexBridgeClient(
         CodexJson.decodeFromString<CodexProviderResponse>(execute(post("/providers/import-config", buildJsonObject {
             put("id", id); put("chatgpt_default", chatgptDefault)
         })))
+    }
+
+    /** The provider's full keys (Export keys). */
+    suspend fun exportProviderKeys(id: String): Result<List<String>> = runCatching {
+        val o = CodexJson.parseToJsonElement(execute(Request.Builder().url(url("/providers/$id/keys")).get().build())).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not read the keys")
+        o.a("keys")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+    }
+
+    /** Adds keys to the provider's pool (Add key / Import keys). */
+    suspend fun addProviderKeys(id: String, keys: List<String>): Result<CodexProviderResponse> = runCatching {
+        val body = buildJsonObject { put("keys", JsonArray(keys.map { JsonPrimitive(it) })) }
+        CodexJson.decodeFromString<CodexProviderResponse>(execute(post("/providers/$id/keys", body)))
+    }
+
+    /** Removes the key at [index] from the provider's pool. */
+    suspend fun removeProviderKey(id: String, index: Int): Result<CodexProviderResponse> = runCatching {
+        CodexJson.decodeFromString<CodexProviderResponse>(execute(Request.Builder().url(url("/providers/$id/keys/$index")).delete().build()))
     }
 
     /** Moves chat [threadId] to the provider of [model] (a copy of the chat on it; the old one is archived). */

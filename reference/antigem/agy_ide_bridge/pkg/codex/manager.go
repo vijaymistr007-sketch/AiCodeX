@@ -759,6 +759,9 @@ func (m *Manager) onNotification(p *process, msg wireMessage, line []byte) {
 		}
 	}
 	m.attnNotificationLocked(msg.Method, tid, msg.Params, key)
+	if text := quotaErrorText(msg.Method, msg.Params); text != "" && tid != "" {
+		go m.switchKeyAfterQuota(tid, text)
+	}
 	if strings.HasPrefix(msg.Method, "thread/realtime/") {
 		m.dispatchRealtime(tid, msg.Method, msg.Params)
 		// high-volume / signaling-only frames are consumed directly by voice.go and should not evict chat history

@@ -765,6 +765,34 @@ class CodexChatBackend(
         }
     }
 
+    /** The provider's full keys (Export keys). */
+    fun exportProviderKeys(id: String, onDone: (List<String>?, String?) -> Unit) {
+        backendScope.launch {
+            val res = client.exportProviderKeys(id)
+            withContext(mainDispatcher) { res.fold({ onDone(it, null) }, { onDone(null, it.message ?: L.codex.providers.failed) }) }
+        }
+    }
+
+    /** Adds keys to the provider's pool; [onDone] gets the updated provider or the error. */
+    fun addProviderKeys(id: String, keys: List<String>, onDone: (CodexProvider?, String?) -> Unit) {
+        backendScope.launch {
+            val res = client.addProviderKeys(id, keys)
+            val err = res.fold({ if (it.success) null else it.error ?: L.codex.providers.theServerRefused }, { it.message ?: L.codex.providers.failed })
+            if (err == null) refreshProviders()
+            withContext(mainDispatcher) { onDone(res.getOrNull()?.provider, err) }
+        }
+    }
+
+    /** Removes the key at [index] from the provider's pool. */
+    fun removeProviderKey(id: String, index: Int, onDone: (CodexProvider?, String?) -> Unit) {
+        backendScope.launch {
+            val res = client.removeProviderKey(id, index)
+            val err = res.fold({ if (it.success) null else it.error ?: L.codex.providers.theServerRefused }, { it.message ?: L.codex.providers.failed })
+            if (err == null) refreshProviders()
+            withContext(mainDispatcher) { onDone(res.getOrNull()?.provider, err) }
+        }
+    }
+
     fun testProvider(provider: CodexProvider, model: String, onDone: (CodexProviderTestResult) -> Unit) {
         backendScope.launch {
             val res = client.testProvider(provider, model).getOrElse { CodexProviderTestResult(error = it.message ?: L.codex.providers.failed) }

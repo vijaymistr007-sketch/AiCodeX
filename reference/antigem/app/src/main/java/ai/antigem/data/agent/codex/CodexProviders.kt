@@ -34,12 +34,20 @@ data class CodexProvider(
     /** Only sent when saving; blank keeps the saved key. */
     val api_key: String? = null,
     val api_key_hint: String? = null,
+    /** The pool of keys; [api_key_hint] is the active one. */
+    val api_key_hints: List<String> = emptyList(),
+    /** Keys added in the editor for a new provider (sent on save). */
+    val api_keys: List<String> = emptyList(),
+    /** "" = off, "next" = switch to the next key when the active one runs out of balance, "delete" = also remove the used-up key. */
+    val key_switch: String = "",
     /** The key is read by Codex from this environment variable on the server instead. */
     val env_key: String = "",
     val headers: Map<String, String> = emptyMap(),
     val query_params: Map<String, String> = emptyMap(),
     /** Send the Codex CLI's client name ("codex_cli_rs") instead of "antigem", for relays that only take official clients. */
     val official_client: Boolean = false,
+    /** Send Codex's hosted web_search tool to this provider. Off by default: most third-party endpoints reject it. */
+    val web_search: Boolean = false,
     /** 0 = Codex's default, -1 = never retry, otherwise 1..10. */
     val max_retries: Int = 0,
     /** A reply whose stream sends nothing for this long ends (0 = Codex's default). */

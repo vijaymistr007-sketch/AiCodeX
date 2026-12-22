@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -59,6 +60,11 @@ type Provider struct {
 	Name    string `json:"name"`
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"api_key,omitempty"`
+	// APIKeys is the pool of keys for this provider; APIKey is the active one.
+	APIKeys []string `json:"api_keys,omitempty"`
+	// KeySwitch: "" = off, "next" = switch to the next key when the active one runs out of balance,
+	// "delete" = also remove the used-up key.
+	KeySwitch string `json:"key_switch,omitempty"`
 	// EnvKey: the key is read by Codex from this environment variable instead (imported from config.toml).
 	EnvKey  string            `json:"env_key,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
@@ -67,6 +73,9 @@ type Provider struct {
 	// OfficialClient sends the Codex CLI's own client name (originator and User-Agent "codex_cli_rs") to this
 	// provider instead of "antigem", for relays that only let official Codex clients in.
 	OfficialClient bool `json:"official_client,omitempty"`
+	// WebSearch sends Codex's hosted web_search tool to this provider. Off by default: most third-party
+	// endpoints reject it (DeepSeek: "Tool type 'namespace', 'web_search' is not supported for this model").
+	WebSearch bool `json:"web_search,omitempty"`
 	// MaxRetries: 0 = Codex's default, -1 = never retry, otherwise 1..10.
 	MaxRetries int `json:"max_retries,omitempty"`
 	// IdleTimeoutSec ends a reply whose stream sent nothing for this long (0 = Codex's default).
@@ -625,6 +634,9 @@ func (m *Manager) rewriteRequest(ctx context.Context, p *process, method string,
 		}
 	}
 	cfg["model_providers"] = mustJSON(provs)
+	if target != nil && !target.WebSearch {
+		cfg["web_search"] = mustJSON("disabled")
+	}
 	if target != nil && !noCatalog && len(target.Models) > 0 {
 		if path, err := m.ensureCatalog(*target); err == nil {
 			cfg["model_catalog_json"] = mustJSON(path)
@@ -753,18 +765,30 @@ func (m *Manager) defaultProvider(ctx context.Context, p *process) string {
 
 // ---------------------------------------------------------------- HTTP
 
-// providerView is a provider as the app sees it: the key is never sent back.
+// providerView is a provider as the app sees it: the keys are never sent back.
 type providerView struct {
 	Provider
-	APIKeyHint string `json:"api_key_hint,omitempty"`
+	APIKeyHint  string   `json:"api_key_hint,omitempty"`
+	APIKeyHints []string `json:"api_key_hints,omitempty"`
+}
+
+func keyHint(k string) string {
+	if k == "" {
+		return ""
+	}
+	return "…" + k[max(0, len(k)-4):]
 }
 
 func viewOf(p Provider) providerView {
 	v := providerView{Provider: p}
-	if k := p.APIKey; k != "" {
-		v.APIKeyHint = "…" + k[max(0, len(k)-4):]
+	v.APIKeyHint = keyHint(p.APIKey)
+	for _, k := range p.APIKeys {
+		if h := keyHint(k); h != "" {
+			v.APIKeyHints = append(v.APIKeyHints, h)
+		}
 	}
 	v.APIKey = ""
+	v.APIKeys = nil
 	if v.Models == nil {
 		v.Models = []ProviderModel{}
 	}
@@ -916,6 +940,12 @@ func (m *Manager) handleProviders(w http.ResponseWriter, r *http.Request, rest s
 			return
 		}
 		m.saveProvider(w, id, p)
+	case action == "keys" && r.Method == http.MethodGet:
+		m.exportKeys(w, id)
+	case action == "keys" && r.Method == http.MethodPost:
+		m.addKeys(w, r, id)
+	case strings.HasPrefix(action, "keys/") && r.Method == http.MethodDelete:
+		m.removeKey(w, id, strings.TrimPrefix(action, "keys/"))
 	case action == "" && r.Method == http.MethodDelete:
 		m.provMu.Lock()
 		cur := m.loadProvidersLocked()
@@ -943,12 +973,50 @@ func (m *Manager) handleProviders(w http.ResponseWriter, r *http.Request, rest s
 func (m *Manager) formProvider(p Provider) Provider {
 	p.BaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 	p.APIKey = strings.TrimSpace(p.APIKey)
+	p.APIKeys = cleanKeys(p.APIKeys)
 	if p.APIKey == "" && p.ID != "" {
 		if saved, ok := findProvider(m.providers(), p.ID); ok {
 			p.APIKey = saved.APIKey
 		}
 	}
+	syncKeys(&p)
 	return p
+}
+
+// cleanKeys trims, drops empty and duplicate keys, keeping the order.
+func cleanKeys(keys []string) []string {
+	out := make([]string, 0, len(keys))
+	seen := map[string]bool{}
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	return out
+}
+
+func containsKey(keys []string, k string) bool {
+	for _, x := range keys {
+		if x == k {
+			return true
+		}
+	}
+	return false
+}
+
+// syncKeys keeps the active key (APIKey) inside the pool (APIKeys): the pool holds every key, the active one first.
+func syncKeys(p *Provider) {
+	p.APIKeys = cleanKeys(p.APIKeys)
+	if p.APIKey != "" {
+		if !containsKey(p.APIKeys, p.APIKey) {
+			p.APIKeys = append([]string{p.APIKey}, p.APIKeys...)
+		}
+	} else if len(p.APIKeys) > 0 {
+		p.APIKey = p.APIKeys[0]
+	}
 }
 
 // normalizeProvider validates and cleans p (not its models).
@@ -965,6 +1033,12 @@ func normalizeProvider(p *Provider) error {
 	p.MaxRetries = max(min(p.MaxRetries, 10), -1)
 	p.IdleTimeoutSec = max(p.IdleTimeoutSec, 0)
 	p.DefaultContext = max(p.DefaultContext, 0)
+	switch p.KeySwitch {
+	case "", "next", "delete":
+	default:
+		return fmt.Errorf("invalid key_switch %q", p.KeySwitch)
+	}
+	p.APIKeys = cleanKeys(p.APIKeys)
 	headers := map[string]string{}
 	for k, v := range p.Headers {
 		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
@@ -1079,10 +1153,15 @@ func (m *Manager) saveProvider(w http.ResponseWriter, id string, p Provider) {
 		if p.APIKey == "" {
 			p.APIKey = next.Providers[idx].APIKey
 		}
+		if len(p.APIKeys) == 0 {
+			p.APIKeys = next.Providers[idx].APIKeys
+		}
 		p.ConfigID = next.Providers[idx].ConfigID
+		syncKeys(&p)
 		next.Providers[idx] = p
 	} else {
 		p.ID = uniqueProviderID(next.Providers, p.Name)
+		syncKeys(&p)
 		next.Providers = append(next.Providers, p)
 	}
 	if err := m.saveProvidersLocked(&next); err != nil {
@@ -1090,6 +1169,264 @@ func (m *Manager) saveProvider(w http.ResponseWriter, id string, p Provider) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "provider": viewOf(p)})
+}
+
+// exportKeys returns the provider's full keys (the editor's Export keys button).
+func (m *Manager) exportKeys(w http.ResponseWriter, id string) {
+	p, ok := findProvider(m.providers(), id)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "unknown provider"})
+		return
+	}
+	keys := p.APIKeys
+	if len(keys) == 0 && p.APIKey != "" {
+		keys = []string{p.APIKey}
+	}
+	if keys == nil {
+		keys = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "keys": keys})
+}
+
+// parseKeys reads a key list sent as a JSON array or as text with one key per line (or separated by commas).
+func parseKeys(raw json.RawMessage) []string {
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		return cleanKeys(list)
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return cleanKeys(strings.FieldsFunc(text, func(r rune) bool {
+			return r == '\n' || r == '\r' || r == ',' || r == ' ' || r == '\t'
+		}))
+	}
+	return nil
+}
+
+// addKeys appends keys to the provider's pool (the editor's Add key / Import keys).
+func (m *Manager) addKeys(w http.ResponseWriter, r *http.Request, id string) {
+	var body struct {
+		Keys json.RawMessage `json:"keys"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "expected {\"keys\": [...]}"})
+		return
+	}
+	keys := parseKeys(body.Keys)
+	if len(keys) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "no keys"})
+		return
+	}
+	m.provMu.Lock()
+	cur := m.loadProvidersLocked()
+	next := *cur
+	next.Providers = append([]Provider(nil), cur.Providers...)
+	idx := -1
+	for i, p := range next.Providers {
+		if p.ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.provMu.Unlock()
+		writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "unknown provider"})
+		return
+	}
+	p := &next.Providers[idx]
+	p.APIKeys = append(p.APIKeys, keys...)
+	syncKeys(p)
+	err := m.saveProvidersLocked(&next)
+	view := viewOf(*p)
+	m.provMu.Unlock()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{"success": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "provider": view})
+}
+
+// removeKey drops the key at index i from the provider's pool (the editor's remove button).
+func (m *Manager) removeKey(w http.ResponseWriter, id, indexText string) {
+	i, err := strconv.Atoi(indexText)
+	if err != nil || i < 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "bad key index"})
+		return
+	}
+	m.provMu.Lock()
+	cur := m.loadProvidersLocked()
+	next := *cur
+	next.Providers = append([]Provider(nil), cur.Providers...)
+	idx := -1
+	for j, p := range next.Providers {
+		if p.ID == id {
+			idx = j
+			break
+		}
+	}
+	if idx < 0 {
+		m.provMu.Unlock()
+		writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "unknown provider"})
+		return
+	}
+	p := &next.Providers[idx]
+	if i >= len(p.APIKeys) {
+		m.provMu.Unlock()
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "bad key index"})
+		return
+	}
+	removed := p.APIKeys[i]
+	p.APIKeys = append(append([]string(nil), p.APIKeys[:i]...), p.APIKeys[i+1:]...)
+	if p.APIKey == removed {
+		if len(p.APIKeys) > 0 {
+			p.APIKey = p.APIKeys[0]
+		} else {
+			p.APIKey = ""
+		}
+	}
+	syncKeys(p)
+	err = m.saveProvidersLocked(&next)
+	view := viewOf(*p)
+	m.provMu.Unlock()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{"success": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "provider": view})
+}
+
+// ---------------------------------------------------------------- key switching
+
+// turnError is the error object of an app-server error / turn/completed notification.
+type turnError struct {
+	Message           string          `json:"message"`
+	AdditionalDetails string          `json:"additionalDetails"`
+	CodexErrorInfo    json.RawMessage `json:"codexErrorInfo"`
+}
+
+func (e *turnError) infoKind() string {
+	var s string
+	if json.Unmarshal(e.CodexErrorInfo, &s) == nil {
+		return s
+	}
+	var o map[string]json.RawMessage
+	if json.Unmarshal(e.CodexErrorInfo, &o) == nil {
+		for k := range o {
+			return k
+		}
+	}
+	return ""
+}
+
+var quotaMarkers = []string{
+	"insufficient balance", "insufficient_quota", "quota exceeded", "exceeded your current quota",
+	"credit balance is too low", "balance is insufficient", "insufficient credit", "out of credit",
+	"payment required", "余额不足",
+}
+
+func isQuotaError(text string) bool {
+	t := strings.ToLower(text)
+	for _, m := range quotaMarkers {
+		if strings.Contains(t, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// quotaErrorText returns the error text when a notification says the provider's key ran out of balance/quota.
+func quotaErrorText(method string, params json.RawMessage) string {
+	if method != "error" && method != "turn/completed" {
+		return ""
+	}
+	var p struct {
+		WillRetry bool       `json:"willRetry"`
+		Error     *turnError `json:"error"`
+		Turn      *struct {
+			Error *turnError `json:"error"`
+		} `json:"turn"`
+	}
+	if json.Unmarshal(params, &p) != nil || p.WillRetry {
+		return ""
+	}
+	e := p.Error
+	if e == nil && p.Turn != nil {
+		e = p.Turn.Error
+	}
+	if e == nil {
+		return ""
+	}
+	text := e.Message + " " + e.AdditionalDetails
+	if isQuotaError(text) || e.infoKind() == "usageLimitExceeded" {
+		return text
+	}
+	return ""
+}
+
+// switchKeyAfterQuota moves the provider of thread tid to its next key after the active one ran out of
+// balance (KeySwitch "next" keeps the used key, "delete" removes it), then unsubscribes the thread so its
+// next turn resumes with the new key.
+func (m *Manager) switchKeyAfterQuota(tid, text string) {
+	m.provMu.Lock()
+	pid, known := m.threadProv[tid]
+	if !known || pid == "" {
+		m.provMu.Unlock()
+		return
+	}
+	cur := m.loadProvidersLocked()
+	next := *cur
+	next.Providers = append([]Provider(nil), cur.Providers...)
+	idx := -1
+	for i := range next.Providers {
+		if next.Providers[i].ID == pid {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.provMu.Unlock()
+		return
+	}
+	p := &next.Providers[idx]
+	if len(p.APIKeys) < 2 || p.KeySwitch == "" {
+		m.provMu.Unlock()
+		return
+	}
+	at := 0
+	for i, k := range p.APIKeys {
+		if k == p.APIKey {
+			at = i
+			break
+		}
+	}
+	nextKey := p.APIKeys[(at+1)%len(p.APIKeys)]
+	if p.KeySwitch == "delete" {
+		keys := make([]string, 0, len(p.APIKeys)-1)
+		for i, k := range p.APIKeys {
+			if i != at {
+				keys = append(keys, k)
+			}
+		}
+		p.APIKeys = keys
+	}
+	p.APIKey = nextKey
+	err := m.saveProvidersLocked(&next)
+	name, left := p.Name, len(p.APIKeys)
+	m.provMu.Unlock()
+	if err != nil {
+		m.addLog("custom providers: could not switch the key: " + err.Error())
+		return
+	}
+	m.addLog(fmt.Sprintf("custom providers: %s ran out of balance (%s), switched to the next key (%d left)", name, truncate(text, 120), left))
+	if proc := m.liveProc(); proc != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := m.call(ctx, proc, "thread/unsubscribe", map[string]interface{}{"threadId": tid}); err == nil {
+			m.evMu.Lock()
+			delete(m.threads, tid)
+			m.evMu.Unlock()
+		}
+	}
 }
 
 func uniqueProviderID(existing []Provider, name string) string {
@@ -1506,6 +1843,7 @@ func (m *Manager) importConfigProvider(w http.ResponseWriter, r *http.Request, i
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
 		return
 	}
+	syncKeys(&p)
 	p.Models, _ = normalizeModels(p.Models)
 
 	m.provMu.Lock()

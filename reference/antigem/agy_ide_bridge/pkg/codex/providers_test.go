@@ -58,6 +58,33 @@ func TestRewriteThreadStartOnCustomProvider(t *testing.T) {
 	}
 }
 
+func TestRewriteThreadStartWebSearchDisabledByDefault(t *testing.T) {
+	m := testManager(t)
+	in := json.RawMessage(`{"model":"@sail/deepseek/v4","cwd":"/x"}`)
+	out, err := m.rewriteRequest(context.Background(), nil, "thread/start", in, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := decode(t, out)["config"].(map[string]interface{})
+	if cfg["web_search"] != "disabled" {
+		t.Fatalf("web_search not disabled: %v", cfg["web_search"])
+	}
+}
+
+func TestRewriteThreadStartWebSearchOn(t *testing.T) {
+	m := testManager(t)
+	m.provCache.Providers[0].WebSearch = true
+	in := json.RawMessage(`{"model":"@sail/deepseek/v4","cwd":"/x"}`)
+	out, err := m.rewriteRequest(context.Background(), nil, "thread/start", in, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := decode(t, out)["config"].(map[string]interface{})
+	if _, set := cfg["web_search"]; set {
+		t.Fatalf("web_search should be left to Codex: %v", cfg["web_search"])
+	}
+}
+
 func TestRewriteThreadStartOfficialUntouched(t *testing.T) {
 	m := testManager(t)
 	in := json.RawMessage(`{"model":"gpt-6","cwd":"/x"}`)
@@ -183,5 +210,74 @@ func TestDefaultIdleTimeoutFallbackAndOverride(t *testing.T) {
 	}
 	if got := providerDef(Provider{Name: "B", BaseURL: "https://b/v1", IdleTimeoutSec: 120}, 600, "")["stream_idle_timeout_ms"]; got != 120000 {
 		t.Fatalf("expected override 120000, got %v", got)
+	}
+}
+
+func TestQuotaErrorText(t *testing.T) {
+	yes := []struct{ method, raw string }{
+		{"error", `{"threadId":"t","error":{"message":"{\"error\":{\"message\":\"Insufficient Balance\"}}"}}`},
+		{"turn/completed", `{"threadId":"t","turn":{"error":{"message":"You exceeded your current quota"}}}`},
+		{"error", `{"threadId":"t","error":{"message":"x","codexErrorInfo":"usageLimitExceeded"}}`},
+	}
+	for _, c := range yes {
+		if quotaErrorText(c.method, json.RawMessage(c.raw)) == "" {
+			t.Fatalf("not detected: %s", c.raw)
+		}
+	}
+	no := []string{
+		`{"threadId":"t","error":{"message":"Tool type 'namespace' is not supported"}}`,
+		`{"threadId":"t","error":{"message":"Insufficient Balance","willRetry":true}}`,
+	}
+	for _, raw := range no {
+		if quotaErrorText("error", json.RawMessage(raw)) != "" {
+			t.Fatalf("false positive: %s", raw)
+		}
+	}
+}
+
+func TestSwitchKeyAfterQuotaNextAndDelete(t *testing.T) {
+	m := testManager(t)
+	m.provCache.Providers[0].APIKeys = []string{"sk-a", "sk-b", "sk-c"}
+	m.provCache.Providers[0].APIKey = "sk-a"
+	m.provCache.Providers[0].KeySwitch = "next"
+	m.learnThread("t1", "sail")
+	m.switchKeyAfterQuota("t1", "Insufficient Balance")
+	p, _ := findProvider(m.providers(), "sail")
+	if p.APIKey != "sk-b" || len(p.APIKeys) != 3 {
+		t.Fatalf("next: key=%q keys=%v", p.APIKey, p.APIKeys)
+	}
+	m.provMu.Lock()
+	m.provCache.Providers[0].KeySwitch = "delete"
+	m.provMu.Unlock()
+	m.switchKeyAfterQuota("t1", "Insufficient Balance")
+	p, _ = findProvider(m.providers(), "sail")
+	if p.APIKey != "sk-c" || len(p.APIKeys) != 2 || p.APIKeys[0] != "sk-b" {
+		t.Fatalf("delete: key=%q keys=%v", p.APIKey, p.APIKeys)
+	}
+}
+
+func TestProviderKeysEndpoints(t *testing.T) {
+	m := testManager(t)
+	m.provCache.Providers[0].APIKeys = []string{"sk-a"}
+	m.provCache.Providers[0].APIKey = "sk-a"
+	rec := httptest.NewRecorder()
+	m.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/codex/providers/sail/keys", strings.NewReader(`{"keys":"sk-b\nsk-c"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "api_key_hints") {
+		t.Fatalf("add keys: %d %s", rec.Code, rec.Body.String())
+	}
+	p, _ := findProvider(m.providers(), "sail")
+	if len(p.APIKeys) != 3 || p.APIKey != "sk-a" {
+		t.Fatalf("after add: key=%q keys=%v", p.APIKey, p.APIKeys)
+	}
+	rec = httptest.NewRecorder()
+	m.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/codex/providers/sail/keys", nil))
+	if !strings.Contains(rec.Body.String(), "sk-b") {
+		t.Fatalf("export: %s", rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	m.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/codex/providers/sail/keys/1", nil))
+	p, _ = findProvider(m.providers(), "sail")
+	if len(p.APIKeys) != 2 || p.APIKeys[0] != "sk-a" || p.APIKeys[1] != "sk-c" {
+		t.Fatalf("after remove: %v", p.APIKeys)
 	}
 }

@@ -362,6 +362,7 @@ private fun ProviderCard(
                 p.env_key.isNotBlank() -> Badge(L.codex.providers.keyFromValue(p.env_key))
                 else -> Badge(L.codex.providers.noKey)
             }
+            if (p.api_key_hints.size > 1) Badge(L.codex.providers.keyCount(p.api_key_hints.size))
             if (p.headers.isNotEmpty()) Badge(L.codex.providers.countHeaders(p.headers.size))
             if (p.official_client) Badge(L.codex.providers.officialClientBadge)
             if (p.query_params.isNotEmpty()) Badge("?" + p.query_params.keys.joinToString("&"))
@@ -467,15 +468,22 @@ private fun ProviderEditor(
     onSave: (CodexProvider, (String?) -> Unit) -> Unit
 ) {
     val isNew = initial.id.isBlank()
+    val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     var name by remember { mutableStateOf(initial.name) }
     var baseUrl by remember { mutableStateOf(initial.base_url) }
-    var key by remember { mutableStateOf("") }
+    var keyHints by remember { mutableStateOf(initial.api_key_hints) }
+    var newKeys by remember { mutableStateOf(emptyList<String>()) }
+    var newKey by remember { mutableStateOf("") }
+    var keySwitch by remember { mutableStateOf(initial.key_switch) }
+    var importOpen by remember { mutableStateOf(false) }
+    var exportText by remember { mutableStateOf<String?>(null) }
     var envKey by remember { mutableStateOf(initial.env_key) }
     var models by remember { mutableStateOf(initial.models) }
     var headers by remember { mutableStateOf(pairsText(initial.headers, ": ")) }
     var query by remember { mutableStateOf(pairsText(initial.query_params, "=")) }
     var officialClient by remember { mutableStateOf(initial.official_client) }
+    var webSearch by remember { mutableStateOf(initial.web_search) }
     // blank = Codex's default, 0 = never retry, 1..10
     var retriesText by remember { mutableStateOf(if (initial.max_retries > 0) initial.max_retries.toString() else if (initial.max_retries < 0) "0" else "") }
     var idleText by remember { mutableStateOf(if (initial.idle_timeout_sec > 0) initial.idle_timeout_sec.toString() else "") }
@@ -507,8 +515,9 @@ private fun ProviderEditor(
         val idle = if (idleText.isBlank()) 0 else idleText.trim().toIntOrNull() ?: return null to L.codex.providers.theTimeoutMustBeANumber
         val defCtx = parseTokens(defaultCtxText) ?: return null to L.codex.providers.theContextWindowMustBeANumber
         return initial.copy(
-            name = name.trim(), base_url = baseUrl.trim(), api_key = key.trim().ifBlank { null }, env_key = envKey.trim(),
-            headers = h, query_params = q, official_client = officialClient, max_retries = retries, idle_timeout_sec = idle, default_context = defCtx, models = models
+            name = name.trim(), base_url = baseUrl.trim(), api_key = null,
+            api_keys = if (isNew) newKeys else emptyList(), key_switch = keySwitch,
+            env_key = envKey.trim(), headers = h, query_params = q, official_client = officialClient, web_search = webSearch, max_retries = retries, idle_timeout_sec = idle, default_context = defCtx, models = models
         ) to null
     }
 
@@ -541,10 +550,40 @@ private fun ProviderEditor(
         }
     }
 
+    fun maskKey(k: String) = if (k.length <= 4) "…" else "…" + k.takeLast(4)
+
+    fun addKeys(keys: List<String>) {
+        val clean = keys.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return
+        if (isNew) {
+            newKeys = (newKeys + clean).distinct()
+        } else {
+            backend.addProviderKeys(initial.id, clean) { p, err ->
+                if (err != null) error = err else if (p != null) keyHints = p.api_key_hints
+            }
+        }
+    }
+
+    fun removeKeyAt(i: Int) {
+        if (isNew) {
+            newKeys = newKeys.filterIndexed { j, _ -> j != i }
+        } else {
+            backend.removeProviderKey(initial.id, i) { p, err ->
+                if (err != null) error = err else if (p != null) keyHints = p.api_key_hints
+            }
+        }
+    }
+
+    fun exportKeys() {
+        backend.exportProviderKeys(initial.id) { keys, err ->
+            if (err != null) error = err else exportText = keys.orEmpty().joinToString("\n")
+        }
+    }
+
     var part by remember { mutableStateOf(ProviderPart.CONNECTION) }
     // Retain only in composition. This list can contain keys and private request headers.
     val inputs = listOf(
-        name, baseUrl, key, envKey, models, headers, query, officialClient, retriesText, idleText,
+        name, baseUrl, newKeys, keySwitch, envKey, models, headers, query, officialClient, webSearch, retriesText, idleText,
         defaultCtxText, newModel
     )
     val baseline = remember { inputs }
@@ -593,12 +632,43 @@ private fun ProviderEditor(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             supportingText = { Text(L.codex.providers.codexCallsBaseUrlResponses) }
                         )
-                        OutlinedTextField(
-                            key, { key = it }, label = { Text(L.common.apiKey) }, singleLine = true,
-                            placeholder = { Text(if (initial.api_key_hint != null) L.codex.providers.keyUnchanged(initial.api_key_hint) else "sk-…") },
-                            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-                            supportingText = { Text(L.codex.providers.leaveTheKeyEmptyForALocalServer) }
-                        )
+                        Text(L.codex.providers.apiKeys, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(L.codex.providers.apiKeysNote, fontSize = 11.sp, color = muted)
+                        val shownKeys = if (isNew) newKeys.map { maskKey(it) } else keyHints
+                        shownKeys.forEachIndexed { i, hint ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(hint, modifier = Modifier.weight(1f), fontSize = 12.5.sp, fontFamily = FontFamily.Monospace)
+                                if (!isNew && hint == initial.api_key_hint) {
+                                    Text(L.codex.providers.activeKey, fontSize = 10.5.sp, color = CodexAccent, fontWeight = FontWeight.SemiBold)
+                                }
+                                IconButton(onClick = { removeKeyAt(i) }, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)) {
+                                    Icon(Icons.Outlined.Close, L.codex.providers.removeKey, Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                newKey, { newKey = it }, label = { Text(L.common.apiKey) }, singleLine = true,
+                                placeholder = { Text("sk-…") }, visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(enabled = newKey.isNotBlank(), onClick = { addKeys(listOf(newKey)); newKey = "" }) { Text(L.common.add) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { importOpen = true }) { Text(L.codex.providers.importKeys) }
+                            OutlinedButton(enabled = !isNew && keyHints.isNotEmpty(), onClick = { exportKeys() }) { Text(L.codex.providers.exportKeys) }
+                        }
+                        Text(L.codex.providers.keySwitchTitle, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                "" to L.codex.providers.keySwitchOff,
+                                "next" to L.codex.providers.keySwitchNext,
+                                "delete" to L.codex.providers.keySwitchDelete
+                            ).forEach { (k, label) ->
+                                FilterChip(selected = keySwitch == k, onClick = { keySwitch = k }, label = { Text(label) })
+                            }
+                        }
+                        Text(L.codex.providers.keySwitchNote, fontSize = 11.sp, color = muted)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(enabled = !testing && baseUrl.isNotBlank(), onClick = { runTest(models.firstOrNull()?.id ?: newModel.trim()) }) {
                                 Icon(Icons.Outlined.NetworkCheck, null, Modifier.size(16.dp))
@@ -683,6 +753,13 @@ private fun ProviderEditor(
                             }
                             Switch(checked = officialClient, onCheckedChange = { officialClient = it }, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary), modifier = Modifier.mergedIntoRow())
                         }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.toggleRowSemantics(webSearch, { webSearch = it })) {
+                            Column(Modifier.weight(1f)) {
+                                Text(L.codex.providers.webSearch, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(L.codex.providers.webSearchNote, fontSize = 11.sp, color = muted)
+                            }
+                            Switch(checked = webSearch, onCheckedChange = { webSearch = it }, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary), modifier = Modifier.mergedIntoRow())
+                        }
                         OutlinedTextField(
                             query, { query = it }, label = { Text(L.codex.providers.queryParametersOnePerLine) }, minLines = 1, maxLines = 4,
                             placeholder = { Text("api-version=2025-04-01-preview") },
@@ -733,6 +810,48 @@ private fun ProviderEditor(
             } + picked.filter { p -> models.none { it.id == p.id } }
             fetched = null
         }
+    }
+
+    if (importOpen) {
+        var text by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { importOpen = false },
+            title = { Text(L.codex.providers.importKeys) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(L.codex.providers.oneKeyPerLine, fontSize = 12.sp, color = muted)
+                    OutlinedTextField(text, { text = it }, minLines = 4, maxLines = 10, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = text.isNotBlank(), onClick = {
+                    val keys = text.split('\n', '\r', ',', ' ', '\t').map { it.trim() }.filter { it.isNotEmpty() }
+                    importOpen = false
+                    addKeys(keys)
+                }) { Text(L.common.add) }
+            },
+            dismissButton = { TextButton(onClick = { importOpen = false }) { Text(L.common.cancel) } }
+        )
+    }
+
+    exportText?.let { text ->
+        AlertDialog(
+            onDismissRequest = { exportText = null },
+            title = { Text(L.codex.providers.exportKeys) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(text, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    ai.antigem.data.clipboard.SafeClipboard.copy(context, "AntiGem API keys", text)
+                    exportText = null
+                    toast(context, L.codex.providers.keysCopied)
+                }) { Text(L.common.copy) }
+            },
+            dismissButton = { TextButton(onClick = { exportText = null }) { Text(L.common.close) } }
+        )
     }
 }
 
