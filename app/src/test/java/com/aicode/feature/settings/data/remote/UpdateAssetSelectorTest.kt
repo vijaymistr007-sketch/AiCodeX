@@ -25,6 +25,14 @@ class UpdateAssetSelectorTest {
     }
 
     @Test
+    fun acceptsTwoPartReleaseTagsOnlyWithMatchingAssetNames() {
+        val arm = asset("arm64", "v1.6")
+        assertEquals(arm, selectUpdateAsset(listOf(arm), "v1.6", "arm64"))
+        assertNull(selectUpdateAsset(listOf(arm), "v1.6.0", "arm64"))
+        assertNull(selectUpdateAsset(listOf(asset("arm64", "v1")), "v1", "arm64"))
+    }
+
+    @Test
     fun onlySameTagUniversalCanSubstitute() {
         val wrong = listOf(asset("x86_64"), asset("arm64", "v1.12.0"), asset("universal", "beta-123abcd"),
             asset("universal", "v1.12.0-rc3"), asset("arm64").copy(name = "mapping.txt.gz"))

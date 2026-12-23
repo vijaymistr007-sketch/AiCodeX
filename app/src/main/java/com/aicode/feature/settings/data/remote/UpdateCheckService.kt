@@ -84,13 +84,17 @@ class UpdateCheckService @Inject constructor(
                         ReleaseInfo(
                             version = version,
                             rawTag = tag,
+                            publishedAt = obj.get("published_at")?.takeUnless { it.isJsonNull }?.asString,
                             notes = obj.get("body")?.takeUnless { it.isJsonNull }?.asString.orEmpty(),
                             prerelease = obj.get("prerelease")?.asBoolean ?: false,
                             assets = parseAssets(obj)
                         )
                     }
 
+                    // 版本号重新起算后，排除在当前版本之前发布的旧包。GitHub 时间统一为 UTC。
+                    val installedAt = releases.firstOrNull { it.version == currentVersion }?.publishedAt
                     val updates = releases
+                        .filter { installedAt == null || it.publishedAt == null || it.publishedAt >= installedAt }
                         .filter { if (channel == UpdateChannel.STABLE) !it.prerelease else true }
                         .filter { compareVersions(it.version, currentVersion) > 0 }
                         .sortedWith { a, b -> compareVersions(b.version, a.version) }
@@ -140,6 +144,7 @@ class UpdateCheckService @Inject constructor(
     private data class ReleaseInfo(
         val version: String,
         val rawTag: String,
+        val publishedAt: String?,
         val notes: String,
         val prerelease: Boolean,
         val assets: List<UpdateAsset>
@@ -189,7 +194,7 @@ internal fun preferredAbiToken(supportedAbis: List<String>): String? =
 private const val REPOSITORY = "vijaymistr007-sketch/AiCodeX"
 internal const val GITHUB_RELEASES_API = "https://api.github.com/repos/$REPOSITORY/releases"
 internal const val GITHUB_RELEASES_URL = "https://github.com/$REPOSITORY/releases"
-private val RELEASE_TAG = Regex("""v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?""")
+private val RELEASE_TAG = Regex("""v[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[A-Za-z0-9.-]+)?""")
 
 /** android-release.yml 的正式资产保留 aicode 前缀，必须同时核对仓库和完整标签。 */
 internal fun selectUpdateAsset(assets: List<UpdateAsset>, rawTag: String, abiToken: String?): UpdateAsset? {
