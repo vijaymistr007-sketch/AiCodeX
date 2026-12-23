@@ -8,7 +8,10 @@ import com.aicode.feature.agent.domain.model.CONTEXT_COMPACTION_MARKER
 import com.aicode.feature.agent.domain.model.CONTEXT_SUMMARY_LEGACY_PREFIX
 import com.aicode.feature.agent.domain.tool.ToolCall
 import com.aicode.feature.agent.presentation.AgentAttachment
+import com.aicode.feature.agent.presentation.INTERJECTION_PREFIX
 import com.aicode.feature.agent.presentation.MessageRole
+import com.aicode.feature.agent.presentation.QueuedRequest
+import com.aicode.feature.agent.presentation.StreamingAssistantMessage
 import com.aicode.feature.plugin.runtime.PluginObservationEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -109,32 +112,50 @@ class MessagePersistenceUseCase @Inject constructor(
         isContextExcluded: Boolean = false
     ) {
         val workspaceRef = pluginObservations.captureWorkspaceRef()
-        agentMessageDao.insert(
-            AgentMessageEntity(
-                id = id,
-                sessionId = sessionId,
-                role = role.name,
-                content = sanitizeContent(content),
-                timestamp = nextTimestamp(),
-                toolCallsJson = if (toolCalls.isNotEmpty()) capBytes(json.encodeToString(toolCalls), MAX_SNAPSHOT_BYTES) else null,
-                toolCallId = toolCallId,
-                toolName = toolName,
-                toolArgs = toolArgs?.let { capBytes(it, MAX_TOOL_ARGS_BYTES) },
-                isError = isError,
-                reasoning = reasoning?.let { sanitizeContent(it) },
-                signature = signature?.let { capBytes(it, MAX_SNAPSHOT_BYTES) },
-                thinkingBlocksJson = thinkingBlocksJson?.let { capBytes(it, MAX_SNAPSHOT_BYTES) },
-                attachmentsJson = if (attachments.isNotEmpty()) capBytes(json.encodeToString(attachments), MAX_ATTACHMENTS_BYTES) else null,
-                inputTokens = inputTokens,
-                outputTokens = outputTokens,
-                cachedInputTokens = cachedInputTokens,
-                ttfbMillis = ttfbMillis,
-                generationWindowMillis = generationWindowMillis,
-                isCompacted = isCompacted,
-                isContextExcluded = isContextExcluded
-            )
+        val message = AgentMessageEntity(
+            id = id,
+            sessionId = sessionId,
+            role = role.name,
+            content = sanitizeContent(content),
+            timestamp = nextTimestamp(),
+            toolCallsJson = if (toolCalls.isNotEmpty()) capBytes(json.encodeToString(toolCalls), MAX_SNAPSHOT_BYTES) else null,
+            toolCallId = toolCallId,
+            toolName = toolName,
+            toolArgs = toolArgs?.let { capBytes(it, MAX_TOOL_ARGS_BYTES) },
+            isError = isError,
+            reasoning = reasoning?.let { sanitizeContent(it) },
+            signature = signature?.let { capBytes(it, MAX_SNAPSHOT_BYTES) },
+            thinkingBlocksJson = thinkingBlocksJson?.let { capBytes(it, MAX_SNAPSHOT_BYTES) },
+            attachmentsJson = if (attachments.isNotEmpty()) capBytes(json.encodeToString(attachments), MAX_ATTACHMENTS_BYTES) else null,
+            inputTokens = inputTokens,
+            outputTokens = outputTokens,
+            cachedInputTokens = cachedInputTokens,
+            ttfbMillis = ttfbMillis,
+            generationWindowMillis = generationWindowMillis,
+            isCompacted = isCompacted,
+            isContextExcluded = isContextExcluded
         )
+        if (role == MessageRole.TOOL) agentMessageDao.saveTool(message) else agentMessageDao.insert(message)
         if (role == MessageRole.USER && !isCompacted) sessionUseCase.fillSessionTitle(sessionId)
+        if (workspaceRef != null) pluginObservations.messagesChanged(sessionId, workspaceRef)
+    }
+
+    suspend fun persistInterjection(sessionId: String, request: QueuedRequest, preceding: StreamingAssistantMessage?) {
+        val workspaceRef = pluginObservations.captureWorkspaceRef()
+        val rows = buildList {
+            if (preceding != null) add(AgentMessageEntity(
+                preceding.messageId, sessionId, MessageRole.ASSISTANT.name, sanitizeContent(preceding.content), nextTimestamp(),
+                reasoning = preceding.reasoning.takeIf { it.isNotBlank() }?.let { sanitizeContent(it) },
+                isContextExcluded = true
+            ))
+            add(AgentMessageEntity(
+                INTERJECTION_PREFIX + request.id, sessionId, MessageRole.USER.name, sanitizeContent(request.request), nextTimestamp(),
+                attachmentsJson = request.inputAttachments.takeIf { it.isNotEmpty() }?.let {
+                    capBytes(json.encodeToString(it), MAX_ATTACHMENTS_BYTES)
+                }
+            ))
+        }
+        agentMessageDao.insertAll(rows)
         if (workspaceRef != null) pluginObservations.messagesChanged(sessionId, workspaceRef)
     }
 

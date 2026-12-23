@@ -45,6 +45,25 @@ class ToolGroupExpansionTest {
     private fun List<ChatRenderItem>.groupItems(): List<ChatRenderItem> =
         flatMap { it.turnProcess }.filter { it.toolGroup != null }
 
+    @Test fun interjectionsKeepOneTurnAndFollowTheOutputAlreadyShown() {
+        val messages = listOf(user("u"), tool("t1"), assistant("first"), user("interjection:a"),
+            tool("t2"), assistant("second"), user("interjection:b"), assistant("final"))
+        val running = flattenChatProcesses(items(messages.dropLast(1), activeTurnKey = "turn:u"))
+        assertTrue(running.single { it.turnHeader != null }.turnHeader!!.running)
+        assertEquals(messages.dropLast(1), running.filter { it.turnHeader == null }.map { it.message })
+        val interrupted = flattenChatProcesses(items(messages.dropLast(1), turnOverrides = mapOf("turn:u" to true)))
+        assertTrue(interrupted.single { it.turnHeader != null }.turnHeader!!.incomplete)
+        assertEquals("interjection:b", interrupted.last().key)
+        val collapsed = flattenChatProcesses(items(messages))
+        assertFalse(collapsed.single { it.turnHeader != null }.turnHeader!!.incomplete)
+        assertEquals(messages.filterNot { it.role == MessageRole.TOOL },
+            collapsed.filter { it.turnHeader == null }.map { it.message })
+        val expanded = flattenChatProcesses(items(messages, turnOverrides = mapOf("turn:u" to true)))
+        assertEquals(messages, expanded.filter { it.turnHeader == null }.map { it.message })
+        val timed = messages.mapIndexed { i, row -> row.copy(timestamp = i * 1000L) }
+        assertEquals(mapOf("final" to 7000L), computeTaskDurations(timed, lastTurnFinished = true))
+    }
+
     @Test fun nativeAgentRowRemainsVisibleOnceWhenToolsAndTurnAreCollapsed() {
         val child = tool("answer_child_abc_turn").copy(toolName = "codex.agents")
         val messages = listOf(user("u"), tool("t1"), child, tool("t2"), assistant("answer"))

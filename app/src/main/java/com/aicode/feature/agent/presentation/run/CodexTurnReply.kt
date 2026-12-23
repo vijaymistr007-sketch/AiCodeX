@@ -13,7 +13,16 @@ internal class CodexTurnReply {
     private var phase: String? = null
     private val body = StringBuilder()
     private var afterTool = false
+    private var savedItemId: String? = null
+    private var savedText = ""
     val length get() = body.length
+
+    fun markInterjection(text: String = body.toString()) {
+        savedItemId = itemId
+        savedText = text
+    }
+
+    private fun remaining(id: String?, text: String) = if (id == savedItemId) text.removePrefix(savedText) else text
 
     fun toolStarted() {
         afterTool = true
@@ -39,13 +48,15 @@ internal class CodexTurnReply {
         item.string("text")?.takeIf { it.hasVisibleContent() }?.let { body.clear().append(it) }
     }
 
-    fun result(): String? = if (afterTool || phase == "commentary" || phase == "partial_answer") null
-        else body.toString().trim().takeIf { it.hasVisibleContent() }
+    fun result(stream: CodexTurnReply = this): String? {
+        if (afterTool || phase == "commentary" || phase == "partial_answer") return null
+        return stream.remaining(itemId, body.toString()).trim().takeIf { it.hasVisibleContent() }
+    }
 
-    override fun toString() = body.toString()
+    override fun toString() = remaining(itemId, body.toString())
 }
 
-internal fun completedTurnReply(turn: JsonObject?, expectedId: String): String? {
+internal fun completedTurnReply(turn: JsonObject?, expectedId: String, stream: CodexTurnReply? = null): String? {
     if (turn == null || expectedId.isBlank() || turn.string("id") != expectedId || turn.string("status") != "completed") return null
     val items = turn["items"] as? JsonArray ?: return null
     val reply = CodexTurnReply()
@@ -59,7 +70,7 @@ internal fun completedTurnReply(turn: JsonObject?, expectedId: String): String? 
             "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch" -> reply.toolStarted()
         }
     }
-    return reply.result()
+    return reply.result(stream ?: reply)
 }
 
 internal class CodexStreamRefresh {

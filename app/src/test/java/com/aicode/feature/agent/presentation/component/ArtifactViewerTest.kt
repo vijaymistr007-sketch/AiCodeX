@@ -52,12 +52,27 @@ class ArtifactViewerTest {
         assertTrue(page.select("script,b").isEmpty())
         val doc = org.jsoup.Jsoup.parse(frame.attr("srcdoc"))
         assertTrue(doc.select("iframe,script[src],meta[http-equiv=refresh]").isEmpty())
-        assertTrue(doc.select("script").single().data().contains("requestAnimationFrame(start)"))
+        val scripts = doc.select("script")
+        assertEquals(2, scripts.size)
+        assertTrue(scripts.last()!!.data().contains("requestAnimationFrame(start)"))
         assertEquals("start()", doc.select("button").single().attr("onclick"))
         val csp = doc.select("meta[http-equiv=Content-Security-Policy]").single().attr("content")
         for (rule in listOf("default-src 'none'", "connect-src 'none'", "form-action 'none'", "frame-src 'none'")) {
             assertTrue(rule, csp.contains(rule))
         }
+    }
+
+    @Test fun htmlPreviewStartsFrameFallbackInsideSandboxBeforePageScripts() {
+        val source = """<head><script>requestAnimationFrame(draw)</script></head>
+            <svg viewBox="0 0 80 40"><g id="moving"><path d="M0 0L80 40"/></g></svg>"""
+        val outer = org.jsoup.Jsoup.parse(htmlPreviewDocument(source))
+        assertTrue(outer.select("script").isEmpty())
+        val inner = org.jsoup.Jsoup.parse(outer.select("iframe").single().attr("srcdoc"))
+        val head = inner.head().children()
+        assertEquals("Content-Security-Policy", head[0].attr("http-equiv"))
+        assertTrue(head[1].data().contains("window.cancelAnimationFrame"))
+        assertEquals("requestAnimationFrame(draw)", head[2].data())
+        assertEquals("M0 0L80 40", inner.select("svg #moving path").single().attr("d"))
     }
 
     @Test fun explicitlyOfferOnlyTheUpdatedHtmlAtTheOriginalPath() {

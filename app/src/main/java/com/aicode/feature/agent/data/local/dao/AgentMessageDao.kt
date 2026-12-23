@@ -16,6 +16,15 @@ interface AgentMessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(message: AgentMessageEntity)
 
+    @Query("SELECT timestamp FROM agent_messages WHERE id = :id AND sessionId = :sessionId AND role = 'TOOL'")
+    suspend fun toolTimestamp(sessionId: String, id: String): Long?
+
+    @Transaction
+    suspend fun saveTool(message: AgentMessageEntity) {
+        val started = toolTimestamp(message.sessionId, message.id)
+        insert(if (started == null) message else message.copy(timestamp = started))
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(messages: List<AgentMessageEntity>)
 

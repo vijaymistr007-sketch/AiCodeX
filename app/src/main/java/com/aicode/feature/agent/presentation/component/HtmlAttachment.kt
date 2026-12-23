@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
+import org.jsoup.nodes.DataNode
 
 internal fun AgentAttachment.isLocalHtml() = !hasExternalSource && !isImage && (
     fileName.substringAfterLast('.', "").lowercase() in setOf("html", "htm") ||
@@ -64,12 +65,52 @@ internal fun isAllowedHtmlPreviewRequest(isMainFrame: Boolean, url: String): Boo
 
 private class HtmlSnapshot(val bytes: ByteArray, val source: String, val page: String)
 
+// WebView 首帧可能在挂载期间被挂起。沿用原生帧 ID，收到首个原生帧后恢复浏览器调度。
+private const val PreviewFrameBootstrap = """
+    (() => {
+        document.currentScript.remove();
+        const request = window.requestAnimationFrame;
+        const cancel = window.cancelAnimationFrame;
+        const timers = new Map();
+        let ready = false;
+        function release(id) {
+            clearTimeout(timers.get(id));
+            timers.delete(id);
+            if (ready && !timers.size) {
+                if (window.requestAnimationFrame === schedule) window.requestAnimationFrame = request;
+                if (window.cancelAnimationFrame === stop) window.cancelAnimationFrame = cancel;
+            }
+        }
+        function schedule(callback) {
+            if (ready || typeof callback !== 'function') return request.call(window, callback);
+            const id = request.call(window, time => {
+                if (!timers.has(id)) return;
+                ready = true;
+                release(id);
+                callback.call(window, time);
+            });
+            timers.set(id, setTimeout(() => {
+                stop(id);
+                callback.call(window, performance.now());
+            }, 250));
+            return id;
+        }
+        function stop(id) {
+            release(id);
+            cancel.call(window, id);
+        }
+        window.requestAnimationFrame = schedule;
+        window.cancelAnimationFrame = stop;
+    })();
+"""
+
 internal fun htmlPreviewDocument(source: String): String {
     val doc = Jsoup.parse(source)
     doc.outputSettings().prettyPrint(false)
     doc.select("iframe,frame,object,embed,link,base,meta[http-equiv],portal,script[src]").remove()
     val policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; " +
         "font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    doc.head().prependElement("script").appendChild(DataNode(PreviewFrameBootstrap))
     doc.head().prependElement("meta").attr("http-equiv", "Content-Security-Policy").attr("content", policy)
     // The source must stay inside srcdoc, even if a script contains quotes or closing iframe tags.
     val escaped = doc.outerHtml().replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")

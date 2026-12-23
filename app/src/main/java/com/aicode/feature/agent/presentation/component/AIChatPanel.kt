@@ -90,6 +90,7 @@ import com.aicode.feature.agent.presentation.ChatDisplayViewModel
 import com.aicode.feature.agent.presentation.EnqueueAgentRequestResult
 import com.aicode.feature.agent.presentation.run.RewindContextUsage
 import com.aicode.feature.agent.presentation.MessageRole
+import com.aicode.feature.agent.presentation.isInterjection
 import com.aicode.feature.agent.presentation.QueuedRequest
 import com.aicode.feature.agent.presentation.StreamingAssistantMessage
 import com.aicode.feature.agent.presentation.hasVisibleContent
@@ -494,7 +495,7 @@ fun AIChatPanel(
     ) {
         val cached = messages.sumOf { it.cachedInputTokens }
         val turns = messages.count {
-            it.role == MessageRole.USER && !it.isCompactionMarker && !it.isContextSummary && !it.isBackgroundNotification
+            it.role == MessageRole.USER && !it.isInterjection && !it.isCompactionMarker && !it.isContextSummary && !it.isBackgroundNotification
         }
         val steps = messages.count {
             it.role == MessageRole.ASSISTANT && !it.isCompactionMarker && !it.isContextSummary

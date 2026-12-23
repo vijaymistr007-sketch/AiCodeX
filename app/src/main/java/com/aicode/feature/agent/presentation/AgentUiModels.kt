@@ -310,6 +310,9 @@ fun CharSequence.hasVisibleContent(): Boolean {
 @Immutable
 data class RunningToolOutput(val messageId: String, val text: String, val toolName: String = "", val toolArgs: String = "")
 
+internal const val INTERJECTION_PREFIX = "interjection:"
+internal val AgentUIMessage.isInterjection get() = role == MessageRole.USER && id.startsWith(INTERJECTION_PREFIX)
+
 enum class QueueDelivery { Queued, Inserting, NextTurn, Unconfirmed }
 
 internal fun teamRequestText(text: String, target: String?): String =

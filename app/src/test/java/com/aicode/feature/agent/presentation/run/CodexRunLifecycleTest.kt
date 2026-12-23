@@ -48,6 +48,22 @@ class CodexRunLifecycleTest {
         assertNull(read(page.replace(",{" + "\"type\":\"agentMessage\",\"text\":\"saved\"}", "")))
     }
 
+    @Test fun interjectionsSplitLiveTextAndHistoryOnlyWithinTheSameItem() {
+        val reply = CodexTurnReply()
+        reply.append("a", "first")
+        reply.markInterjection()
+        assertNull(reply.result())
+        reply.append("a", " second")
+        assertEquals(" second", reply.toString())
+        reply.markInterjection()
+        reply.message("a", Json.parseToJsonElement("""{"text":"first second third"}""").jsonObject)
+        assertEquals("third", reply.result())
+        val page = """{"status":"completed","id":"t","items":[{"id":"a","type":"agentMessage","text":"first second third"}]}"""
+        assertEquals("third", completedTurnReply(Json.parseToJsonElement(page).jsonObject, "t", reply))
+        reply.append("b", "first second third")
+        assertEquals("first second third", reply.result())
+    }
+
     @Test fun longStreamRefreshIsBoundedAndFinalTextIsComplete() {
         val tick = CodexStreamRefresh()
         val reply = CodexTurnReply()

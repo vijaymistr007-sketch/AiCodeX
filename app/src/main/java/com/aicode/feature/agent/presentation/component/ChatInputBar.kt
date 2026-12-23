@@ -240,19 +240,6 @@ internal fun ChatInputBar(
                     .padding(bottom = Spacing.md)
                     .padding(bottom = imeInset)
             ) {
-            if (queuedRequests.isNotEmpty()) {
-                QueuedRequestPanel(
-                    queuedRequests = queuedRequests,
-                    sessionId = sessionId,
-                    forceCollapse = blockToolsPanel,
-                    isStopping = isStoppingPreviousRun,
-                    onRemoveQueued = onRemoveQueued,
-                    onMoveQueued = onMoveQueued,
-                    onEditQueued = onEditQueued,
-                    onInterjectQueued = onInterjectQueued
-                )
-            }
-
             if (todoItems.isNotEmpty()) {
                 TodoDashboardBar(
                     items = todoItems,
@@ -377,6 +364,18 @@ internal fun ChatInputBar(
                         onStop = { showToolsPanel = false; onStop() }
                     )
                 }
+            }
+            if (queuedRequests.isNotEmpty()) {
+                QueuedRequestPanel(
+                    queuedRequests = queuedRequests,
+                    sessionId = sessionId,
+                    forceCollapse = blockToolsPanel,
+                    isStopping = isStoppingPreviousRun,
+                    onRemoveQueued = onRemoveQueued,
+                    onMoveQueued = onMoveQueued,
+                    onEditQueued = onEditQueued,
+                    onInterjectQueued = onInterjectQueued
+                )
             }
             }
         }

@@ -63,6 +63,7 @@ import com.aicode.core.ui.ExpandableChevronIcon
 import com.aicode.feature.agent.presentation.AgentUIMessage
 import com.aicode.feature.agent.presentation.hasVisibleContent
 import com.aicode.feature.agent.presentation.MessageRole
+import com.aicode.feature.agent.presentation.isInterjection
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.AlertCircle
 import compose.icons.feathericons.Check
@@ -111,7 +112,7 @@ internal data class TurnUsage(
  */
 private fun splitTurns(messages: List<AgentUIMessage>, lastTurnFinished: Boolean): List<AgentTurn> {
     val turnMessages = messages.filter {
-        !it.isCompactionMarker && !it.isContextSummary && !it.isCompactionFailure
+        !it.isInterjection && !it.isCompactionMarker && !it.isContextSummary && !it.isCompactionFailure
     }
     if (turnMessages.isEmpty()) return emptyList()
     val turns = mutableListOf<AgentTurn>()

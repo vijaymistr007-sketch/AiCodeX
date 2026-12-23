@@ -135,6 +135,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -1226,6 +1228,9 @@ class AgentRunManager @Inject constructor(
                 val reasoning = CodexSummary()
                 val childProgress = CodexChildProgress()
                 val assistantId = UUID.randomUUID().toString()
+                var streamId = assistantId
+                var savedSummary = ""
+                val eventLock = Mutex()
                 var persistedToolMessage = false
                 val activeTools = ConcurrentHashMap<String, CodexToolState>()
                 val snapshot = CodexRewind(userMsgId, cwd)
@@ -1357,12 +1362,14 @@ class AgentRunManager @Inject constructor(
                 }
 
                 val planDraft = StringBuilder()
+                var savedPlan = ""
+                fun draftText() = reply.toString() + planDraft.toString().removePrefix(savedPlan)
                 fun refreshAssistant(force: Boolean = false) {
                     if (!refresh.ready(System.nanoTime() / 1_000_000L, reply.length + planDraft.length, force)) return
-                    val summary = reasoning.toString()
-                    if (summary.isBlank() && reply.length == 0 && planDraft.isEmpty()) return
-                    val content = if (planDraft.isEmpty()) reply.toString() else reply.toString() + planDraft
-                    updateStreamingAssistant(sessionId, assistantId) { it.copy(content = content, reasoning = summary) }
+                    val summary = reasoning.toString().removePrefix(savedSummary)
+                    val content = draftText()
+                    if (summary.isBlank() && content.isEmpty()) return
+                    updateStreamingAssistant(sessionId, streamId) { it.copy(content = content, reasoning = summary) }
                 }
 
                 suspend fun startToolItem(item: JsonObject, toolName: String, toolArgs: String, itemId: String = itemIdOf(item)) {
@@ -1470,7 +1477,7 @@ class AgentRunManager @Inject constructor(
                         is CodexEvent.ApprovalRequested -> (event.request.params["turnId"] as? JsonPrimitive)?.contentOrNull
                         else -> null
                     }
-                    collectCodexEvents(codex.events(), done) eventHandler@{ ev ->
+                    collectCodexEvents(codex.events(), done, eventLock) eventHandler@{ ev ->
                         val eventThreadId = eventThreadId(ev)
                         val eventTurnId = eventTurnId(ev)
                         if (eventThreadId == codex.threadId && !eventTurnId.isNullOrBlank() && eventTurnId != expectedTurn.await()) {
@@ -1610,7 +1617,7 @@ class AgentRunManager @Inject constructor(
                                     reasoning.append(ev)
                                     if (ev.delta.isNotEmpty()) {
                                         val now = System.currentTimeMillis()
-                                        updateStreamingAssistant(sessionId, assistantId) {
+                                        updateStreamingAssistant(sessionId, streamId) {
                                             if (it.reasoningStartMs == null || it.reasoningEndMs != null) {
                                                 it.copy(reasoningStartMs = it.reasoningStartMs ?: now, reasoningEndMs = null)
                                             } else it
@@ -1684,7 +1691,11 @@ class AgentRunManager @Inject constructor(
                                     "plan", "exitedReviewMode" -> {
                                         val content = if (itemTypeOf(item) == "plan") strOf(item, "text").ifBlank { planDraft.toString() } else strOf(item, "review")
                                         planDraft.clear()
-                                        if (content.isNotBlank()) reply.append(itemId, content)
+                                        if (content.isNotBlank()) {
+                                            reply.append(itemId, content)
+                                            if (savedPlan.isNotEmpty() && itemTypeOf(item) == "plan") reply.markInterjection(savedPlan)
+                                        }
+                                        savedPlan = ""
                                         refreshAssistant(force = true)
                                     }
                                     "commandExecution" -> {
@@ -1740,7 +1751,7 @@ class AgentRunManager @Inject constructor(
                                     "reasoning" -> {
                                         reasoning.complete(itemId, item)
                                         val now = System.currentTimeMillis()
-                                        updateStreamingAssistant(sessionId, assistantId) {
+                                        updateStreamingAssistant(sessionId, streamId) {
                                             if (it.reasoningStartMs != null && it.reasoningEndMs == null) {
                                                 it.copy(reasoningEndMs = now)
                                             } else it
@@ -2094,8 +2105,20 @@ class AgentRunManager @Inject constructor(
                                     dequeue = { finishInterjection(sessionId, req, null) },
                                     persist = {
                                         if (req.persistUserMessage && !req.isAutoTrigger) withContext(NonCancellable) {
-                                            messagePersistenceUseCase.persist(sessionId, MessageRole.USER, req.request,
-                                                id = req.id, attachments = req.inputAttachments)
+                                            eventLock.withLock {
+                                                refreshAssistant(force = true)
+                                                val preceding = streamingAssistants.value[sessionId]?.takeIf {
+                                                    it.messageId == streamId && (it.content.hasVisibleContent() || it.reasoning.hasVisibleContent())
+                                                }
+                                                messagePersistenceUseCase.persistInterjection(sessionId, req, preceding)
+                                                if (preceding != null) {
+                                                    reply.markInterjection()
+                                                    savedSummary = reasoning.toString()
+                                                    savedPlan = planDraft.toString()
+                                                    streamId = UUID.randomUUID().toString()
+                                                    updateStreamingAssistant(sessionId, streamId) { it }
+                                                }
+                                            }
                                             messagePersistenceUseCase.invalidateHistory(sessionId)
                                             sessionUseCase.touch(sessionId, messagePersistenceUseCase.nextTimestamp())
                                         }
@@ -2111,6 +2134,7 @@ class AgentRunManager @Inject constructor(
                     var expiredIdle = false
                     var lastProbe = lastProgress.get()
                     var missedProbeAt: Long? = null
+                    var checkedProgress: Long? = null
                     val end = withTimeoutOrNull(30 * 60 * 1000L) {
                         while (!done.isCompleted) {
                             withTimeoutOrNull(15_000L) { done.join() }
@@ -2120,9 +2144,14 @@ class AgentRunManager @Inject constructor(
                                 break
                             }
                             val progressAt = lastProgress.get()
-                            if (pendingApprovals.get() != 0 ||
-                                System.nanoTime() - maxOf(progressAt, lastProbe) < codex.turnIdleMs * 1_000_000L) continue
-                            lastProbe = System.nanoTime()
+                            if (pendingApprovals.get() != 0) continue
+                            val now = System.nanoTime()
+                            val idleMs = (now - maxOf(progressAt, lastProbe)) / 1_000_000L
+                            val expired = idleMs >= codex.turnIdleMs
+                            // 结束通知可能丢失。每段静默提前核对一次，不提前中断仍在运行的任务。
+                            if (!expired && (idleMs < 30_000L || checkedProgress == progressAt || activeTools.isNotEmpty())) continue
+                            checkedProgress = progressAt
+                            if (expired) lastProbe = now
                             val saved = codex.latestTurn(turnId)
                             if (done.isCompleted || lastProgress.get() != progressAt || pendingApprovals.get() != 0) continue
                             val thread = codex.threadId.orEmpty()
@@ -2131,6 +2160,7 @@ class AgentRunManager @Inject constructor(
                                 "failed", "interrupted" -> done.complete(CodexEvent.TurnFailed(thread, turnId,
                                     context.getString(R.string.chat_turn_interrupted)))
                                 else -> {
+                                    if (!expired) continue
                                     if (activeTools.isEmpty() || (saved == null && missedProbeAt == progressAt)) {
                                         expiredIdle = true
                                         break
@@ -2152,8 +2182,8 @@ class AgentRunManager @Inject constructor(
                     finalizeActiveTools()
                     val completed = end as? CodexEvent.TurnCompleted
                     val answer = if (completed?.status == "completed") {
-                        completedTurnReply(completed.turn, turnId) ?: reply.result()
-                            ?: completedTurnReply(codex.latestTurn(turnId), turnId)
+                        completedTurnReply(completed.turn, turnId, reply) ?: reply.result()
+                            ?: completedTurnReply(codex.latestTurn(turnId), turnId, reply)
                     } else null
                     val failure = when {
                         end is CodexEvent.TurnFailed -> codexDisplayText(end.message).ifBlank { context.getString(R.string.chat_turn_interrupted) }
@@ -2177,23 +2207,23 @@ class AgentRunManager @Inject constructor(
                     val content = answer ?: buildString {
                         append(context.getString(R.string.chat_turn_incomplete_detail, failure.orEmpty()))
                         if (artifacts.isNotEmpty()) append("\n\n").append(context.getString(R.string.chat_turn_partial_files))
-                        val partial = (reply.toString() + planDraft).trim()
+                        val partial = draftText().trim()
                         if (partial.isNotBlank()) append("\n\n").append(context.getString(R.string.chat_turn_partial, partial))
                     }
-                    val reasoningText = reasoning.toString().trim()
+                    val reasoningText = reasoning.toString().removePrefix(savedSummary).trim()
                     AILogger.logResponse(sessionId, "Codex CLI", mapOf(
                         "response" to answer.orEmpty(),
                         "reasoning" to reasoningText,
                         "error" to failure
                     ), aiLogSequence)
                     messagePersistenceUseCase.persist(
-                        sessionId, MessageRole.ASSISTANT, content, id = assistantId,
+                        sessionId, MessageRole.ASSISTANT, content, id = streamId,
                         reasoning = reasoningText.ifBlank { null }, attachments = artifacts,
                         isError = failure != null, isContextExcluded = failure != null
                     )
                     messagePersistenceUseCase.invalidateHistory(sessionId)
                     val settledAt = System.currentTimeMillis()
-                    updateStreamingAssistant(sessionId, assistantId) {
+                    updateStreamingAssistant(sessionId, streamId) {
                         it.copy(
                             content = content, reasoning = reasoningText, settled = true, persisted = true,
                             reasoningEndMs = if (it.reasoningStartMs != null && it.reasoningEndMs == null) settledAt else it.reasoningEndMs
@@ -2343,11 +2373,12 @@ internal fun finishCodexRun(
 internal suspend fun collectCodexEvents(
     events: Flow<CodexEvent>,
     done: CompletableDeferred<CodexEvent>,
+    eventLock: Mutex = Mutex(),
     handle: suspend (CodexEvent) -> Unit
 ) = coroutineScope {
     // 审批和工具可能长期挂起，传输断开必须能独立唤醒轮次等待者。
     val queue = Channel<CodexEvent>(256)
-    val consumer = launch { for (event in queue) handle(event) }
+    val consumer = launch { for (event in queue) eventLock.withLock { handle(event) } }
     try {
         events.collect { event ->
             if (event is CodexEvent.TurnFailed && event.threadId.isEmpty() && event.turnId.isEmpty()) {

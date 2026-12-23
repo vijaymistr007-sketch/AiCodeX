@@ -339,6 +339,7 @@ class BrowserManager @Inject constructor(
         var dialogTimeout: Runnable? = null,
         val pendingJsCalls: ConcurrentHashMap<String, CompletableDeferred<String>> = ConcurrentHashMap(),
         @Volatile var preview: Preview? = null,
+        var pageGeneration: Long = 0,
         var loadCount: Long = 0,
         var loadDeferred: CompletableDeferred<Result<String>>? = null
     ) {
@@ -620,6 +621,7 @@ class BrowserManager @Inject constructor(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val tab = tabHolderRef() ?: return
+                tab.pageGeneration++
                 tab.loading = true
                 tab.consoleLogs.clear()
                 tab.url = url.orEmpty()
@@ -1157,9 +1159,10 @@ class BrowserManager @Inject constructor(
         updateContainerView()
     }
 
-    fun detachHiddenHost() {
+    fun detachHiddenHost(host: ViewGroup) {
+        if (hiddenHost !== host) return
         cancelScheduledOffscreenPause()
-        hiddenHost?.removeAllViews()
+        host.removeAllViews()
         hiddenHost = null
         tabs.forEach { it.contextWrapper.baseContext = appContext }
     }
@@ -2046,12 +2049,17 @@ class BrowserManager @Inject constructor(
     suspend fun screenshot(tabId: String? = null): AgentImage? = withContext(Dispatchers.Main) {
         val tab = resolveTab(tabId)
         val wv = tab.webView
+        fun currentView() = findTab(tab.id) === tab && tab.webView === wv && workspace.isCurrent(tab.workspaceToken)
 
         // 导航进行中 WebView 显示的仍是上一个页面，此时绘制会截到旧画面，先等加载结束
         if (!awaitPageLoaded(tab)) {
             FileLogger.w(TAG, "Screenshot skipped: page load did not finish (tab=${tab.id})")
             return@withContext null
         }
+
+        if (!currentView() || tab.error != null) return@withContext null
+        val generation = tab.pageGeneration
+        fun samePage() = currentView() && generation == tab.pageGeneration && !tab.loading && tab.error == null
 
         // 离屏兜底尺寸：若未被系统布局过（w/h <= 0），手动测量布局
         if (wv.width <= 0 || wv.height <= 0) {
@@ -2065,31 +2073,33 @@ class BrowserManager @Inject constructor(
             wv.layout(0, 0, width, height)
         }
         if (wv.width <= 0 || wv.height <= 0) return@withContext null
-        if (!wv.isAttachedToWindow) {
-            FileLogger.w(TAG, "Capturing detached WebView (tab=${tab.id})")
+        if (!wv.isAttachedToWindow) return@withContext null
+        wv.invalidate()
+        if (!waitForVisualState(wv, SCREENSHOT_VISUAL_TIMEOUT_MS) || !samePage() ||
+            !wv.isAttachedToWindow || wv.width <= 0 || wv.height <= 0) {
+            FileLogger.w(TAG, "Screenshot skipped: no current frame (tab=${tab.id})")
+            return@withContext null
         }
 
         val bitmap = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-
-        // 关键：WebView 处于硬件层时，software Canvas 回读不到 GPU 帧缓冲——离屏未挂载、或挂载到窗口（打开过浏览器面板）都会白屏；
-        // 因此截图期间一律临时切为 LAYER_TYPE_SOFTWARE 遍历 display list 真实绘制到 Bitmap，画完还原。
-        val oldLayerType = wv.layerType
         try {
-            wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-            wv.invalidate()
-            if (!waitForVisualState(wv, SCREENSHOT_VISUAL_TIMEOUT_MS)) {
-                FileLogger.w(TAG, "Screenshot visual callback timed out; drawing current WebView state (tab=${tab.id})")
+            // 只在同步绘制期间切换图层，避免等待时标签被替换或另一次截图覆盖图层状态。
+            val oldLayerType = wv.layerType
+            try {
+                wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                wv.draw(Canvas(bitmap))
+            } finally {
+                wv.setLayerType(oldLayerType, null)
             }
-            wv.draw(canvas)
+            val image = withContext(Dispatchers.Default) {
+                val bytes = ByteArrayOutputStream()
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, SCREENSHOT_QUALITY, bytes))
+                AgentImage(mimeType = "image/jpeg", base64Data = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
+            }
+            image.takeIf { samePage() }
         } finally {
-            wv.setLayerType(oldLayerType, null)
+            bitmap.recycle()
         }
-
-        val baos = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, SCREENSHOT_QUALITY, baos)
-        bitmap.recycle()
-        AgentImage(mimeType = "image/jpeg", base64Data = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
     }
 
     /** 页面仍在加载时等待其结束：导航过程中 WebView 呈现的还是上一个页面，直接绘制会截到旧内容。 */

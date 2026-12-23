@@ -2,6 +2,7 @@ package com.aicode.feature.agent.presentation.component
 
 import com.aicode.feature.agent.presentation.AgentUIMessage
 import com.aicode.feature.agent.presentation.MessageRole
+import com.aicode.feature.agent.presentation.isInterjection
 import com.aicode.feature.agent.presentation.hasVisibleContent
 
 /**
@@ -210,7 +211,9 @@ internal fun buildChatItems(
         // 只有它的思考与更早的过程步骤折进折叠头，与完整轮次的呈现一致。
         val running = headKey == activeTurnKey
         val resultId = if (running) null else leading.last().takeIf { it.isResultCandidate() }?.id
-        val process = buildTurnProcessItems(leading, resultId, groupOverrides)
+        val expanded = turnOverrides[headKey] ?: running
+        val inline = expanded && leading.any { it.isInterjection }
+        val process = buildTurnProcessItems(leading, resultId, groupOverrides, inline)
         if (process.isNotEmpty()) {
             items += ChatRenderItem(
                 message = leading.last(),
@@ -221,12 +224,12 @@ internal fun buildChatItems(
                     endMessageId = null,
                     running = running,
                     incomplete = !running && leading.isIncompleteTurn(),
-                    expanded = turnOverrides[headKey] ?: running,
+                    expanded = expanded,
                 ),
                 turnProcess = process,
             )
         }
-        items += buildTurnPersistentItems(leading, resultId)
+        items += buildTurnPersistentItems(leading, resultId, inline)
     }
     for (turn in turns) {
         items += messageRenderItems(turn.userMessage)
@@ -235,10 +238,13 @@ internal fun buildChatItems(
         }
         val stableTurnKey = turnKeys[turn.userMessage.id] ?: turn.key
         val running = stableTurnKey == activeTurnKey
-        val resultId = if (running) null else turn.messages.lastOrNull { it.isResultCandidate() }?.id
+        val resultId = if (running) null else turn.messages.lastOrNull {
+            it.isInterjection || it.isResultCandidate()
+        }?.takeUnless { it.isInterjection }?.id
         // 过程与常显项分开构建，展开时由主列表逐项组合。
-        val process = buildTurnProcessItems(turn.messages, resultId, groupOverrides)
         val expanded = turnOverrides[stableTurnKey] ?: running
+        val inline = expanded && turn.messages.any { it.isInterjection }
+        val process = buildTurnProcessItems(turn.messages, resultId, groupOverrides, inline)
         if (process.isNotEmpty() || running) {
             items += ChatRenderItem(
                 message = turn.userMessage,
@@ -254,14 +260,14 @@ internal fun buildChatItems(
                 turnProcess = process,
             )
         }
-        items += buildTurnPersistentItems(turn.messages, resultId)
+        items += buildTurnPersistentItems(turn.messages, resultId, inline)
     }
     return items
 }
 
 private fun List<AgentUIMessage>.isIncompleteTurn(): Boolean {
-    val end = lastOrNull { !it.isSystemCardInTurn() && (it.role == MessageRole.TOOL || it.isResultCandidate()) }
-    return if (end == null) any { !it.isSystemCardInTurn() } else end.role == MessageRole.TOOL || end.isError
+    val end = lastOrNull { !it.isSystemCardInTurn() && (it.isInterjection || it.role == MessageRole.TOOL || it.isResultCandidate()) }
+    return if (end == null) any { !it.isSystemCardInTurn() } else end.isInterjection || end.role == MessageRole.TOOL || end.isError
 }
 
 internal fun flattenChatProcesses(items: List<ChatRenderItem>): List<ChatRenderItem> = buildList {
@@ -311,7 +317,7 @@ internal fun splitChatTurns(messages: List<AgentUIMessage>): Pair<List<AgentUIMe
     var user: AgentUIMessage? = null
     var body: MutableList<AgentUIMessage>? = null
     for (message in messages) {
-        if (message.role == MessageRole.USER && !message.isBackgroundNotification && !message.isCompactionMarker) {
+        if (message.role == MessageRole.USER && !message.isInterjection && !message.isBackgroundNotification && !message.isCompactionMarker) {
             user?.let { turns += ChatTurn(turnKeyOf(it.id), it, body?.toList().orEmpty()) }
             user = message
             body = ArrayList()
@@ -329,7 +335,7 @@ internal fun splitChatTurns(messages: List<AgentUIMessage>): Pair<List<AgentUIMe
  * 文件可能先于最后一条回复生成，折叠过程时仍需保留附件。
  */
 private fun AgentUIMessage.isPersistentInTurn(): Boolean =
-    !isSystemCardInTurn() && ((role == MessageRole.TOOL || role == MessageRole.ASSISTANT) && attachments.isNotEmpty() ||
+    isInterjection || !isSystemCardInTurn() && ((role == MessageRole.TOOL || role == MessageRole.ASSISTANT) && attachments.isNotEmpty() ||
         (role == MessageRole.TOOL && (toolName == "codex.team.exchange" ||
             (toolName == "codex.agents" && id.endsWith("_turn")))))
 
@@ -369,6 +375,7 @@ private fun buildTurnProcessItems(
     messages: List<AgentUIMessage>,
     resultId: String?,
     groupOverrides: Map<String, Boolean>,
+    inlinePersistent: Boolean,
 ): List<ChatRenderItem> {
     val out = ArrayList<ChatRenderItem>(messages.size)
     var i = 0
@@ -406,7 +413,7 @@ private fun buildTurnProcessItems(
                     )
                 }
             }
-            message.isPersistentInTurn() -> Unit
+            message.isPersistentInTurn() -> if (inlinePersistent) out += messageRenderItems(message)
             message.role == MessageRole.ASSISTANT && !message.isSystemCardInTurn() -> {
                 if (!message.reasoning.isNullOrEmpty()) {
                     out += ChatRenderItem(
@@ -415,7 +422,9 @@ private fun buildTurnProcessItems(
                         contentType = REASONING_CONTENT_TYPE,
                     )
                 }
-                out += messageRenderItems(message).map { it.copy(reasoningVisible = false) }
+                if (message.content.hasVisibleContent() || message.reasoning.isNullOrEmpty()) {
+                    out += messageRenderItems(message).map { it.copy(reasoningVisible = false) }
+                }
             }
             else -> out += messageRenderItems(message)
         }
@@ -428,13 +437,16 @@ private fun buildTurnProcessItems(
 private fun buildTurnPersistentItems(
     messages: List<AgentUIMessage>,
     resultId: String?,
+    inlinePersistent: Boolean,
 ): List<ChatRenderItem> {
     val out = ArrayList<ChatRenderItem>()
-    for (message in messages) {
+    for ((index, message) in messages.withIndex()) {
         if (message.id == resultId) {
             messageRenderItems(message).forEach { out += it.copy(reasoningVisible = false) }
-        } else if (message.isPersistentInTurn()) {
+        } else if (!inlinePersistent && message.isPersistentInTurn()) {
             out += messageRenderItems(message)
+        } else if (!inlinePersistent && message.isResultCandidate() && messages.getOrNull(index + 1)?.isInterjection == true) {
+            out += messageRenderItems(message).map { it.copy(reasoningVisible = false) }
         }
     }
     return out

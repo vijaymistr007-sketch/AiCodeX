@@ -58,6 +58,17 @@ class AgentMessageRecoveryDaoTest {
     )
 
     @Test
+    fun toolCompletionKeepsItsPositionBeforeAnInterjection() = runTest {
+        seed(user)
+        val tool = AgentMessageEntity("tool", "s", "TOOL", "running", 10L, toolName = "codex.exec")
+        val extra = user.copy(id = "extra", timestamp = 11L)
+        dao.saveTool(tool)
+        dao.insert(extra)
+        dao.saveTool(tool.copy(content = "done", timestamp = 12L))
+        assertEquals(listOf(user, tool.copy(content = "done"), extra), dao.getMessagesBySessionOnce("s"))
+    }
+
+    @Test
     fun teamLogsDoNotDisplaceChatMessagesAndStayInTheirOwnThread() = runTest {
         val log = AgentMessageEntity("log", "s", "TOOL", "step", 21L, toolName = "codex.team.log",
             toolArgs = "a", isContextExcluded = true)

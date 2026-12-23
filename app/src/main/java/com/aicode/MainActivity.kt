@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var browserManager: com.aicode.feature.agent.domain.tool.browser.BrowserManager
 
+    private lateinit var hiddenHost: android.widget.FrameLayout
+
     /** 编辑器插件动作的文本修改路由：按发起动作的编辑器会话回写。 */
     @Inject
     lateinit var editorEditSessions: EditorEditSessionRegistry
@@ -197,14 +199,6 @@ class MainActivity : ComponentActivity() {
             savedScreenBrightness = savedInstanceState.getFloat(KEY_SAVED_BRIGHTNESS)
         }
 
-        // 挂载离屏 WebView 隐藏宿主，确保后台/离屏状态下 WebView 也能触发 onAttachedToWindow 完成首帧真实光栅化渲染
-        val hiddenHost = android.widget.FrameLayout(this).apply {
-            layoutParams = android.view.ViewGroup.LayoutParams(1, 1)
-            alpha = 0.001f
-            translationX = -10000f
-        }
-        findViewById<android.view.ViewGroup>(android.R.id.content)?.addView(hiddenHost)
-        browserManager.attachHiddenHost(hiddenHost)
         // 监听语言偏好变化，更新 Application/Activity locale 后重建。
         lifecycleScope.launch {
             languageSettings.languageFlow.drop(1).distinctUntilChanged().collect { tag ->
@@ -380,6 +374,18 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // setContent 会替换 content 的子视图。宿主留在不透明的 Compose 界面背后，移出窗口会让 WebView 停发动画帧。
+        hiddenHost = object : android.widget.FrameLayout(this) {
+            override fun dispatchTouchEvent(event: android.view.MotionEvent) = false
+            override fun dispatchGenericMotionEvent(event: android.view.MotionEvent) = false
+        }.apply {
+            descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        requireNotNull(findViewById<android.view.ViewGroup>(android.R.id.content)).addView(hiddenHost, 0)
+        browserManager.attachHiddenHost(hiddenHost)
+
         // 此时处于前台，启动前台服务一定被允许：若用户曾开启常驻保活，补上通知。
         lifecycleScope.launch {
             if (keepaliveSettings.isEnabled()) {
@@ -510,7 +516,7 @@ class MainActivity : ComponentActivity() {
                 "mask=0x${Integer.toHexString(changingConfigurations)}, bgMs=$bgDurationMs, " +
                 "mem=${AIEditorApp.collectMemorySummary(this)}"
         )
-        browserManager.detachHiddenHost()
+        browserManager.detachHiddenHost(hiddenHost)
         PluginWebViewCache.clear()
         super.onDestroy()
     }
