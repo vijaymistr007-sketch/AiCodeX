@@ -100,15 +100,15 @@
     {
       "id": "alpine-3.25",
       "name": "Alpine Linux",
-      "version": "3.25.0",
+      "version": "3.25.1",
       "eol": "2028-11-01",
       "description": "极简 Linux 发行版，rootfs 仅数 MB",
-      "sizeBytes": 4043683,
+      "sizeBytes": 4048131,
       "distro": "alpine",
-      "path": "alpine/v3.25/releases/{abi}/alpine-minirootfs-3.25.0-{abi}.tar.gz",
+      "path": "alpine/v3.25/releases/{abi}/alpine-minirootfs-3.25.1-{abi}.tar.gz",
       "sha256ByAbi": {
-        "arm64": "d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672",
-        "x86_64": "2ca566adec81d9e0002c2a50366c3a139236bfc9b5763165fd02809613bab568"
+        "arm64": "ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964",
+        "x86_64": "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53"
       },
       "abiNames": {
         "arm64": "aarch64",
@@ -203,7 +203,7 @@
       "versionPath": "job/tianon/job/debuerreotype/job/{abi}/lastSuccessfulBuild/artifact/bookworm/rootfs.debian_version",
       "eol": "2028-06-30",
       "description": "Debian 12 稳定版，Docker 官方镜像同源 rootfs（debuerreotype 构建）",
-      "sizeBytes": 30635848,
+      "sizeBytes": 30640104,
       "distro": "debian",
       "path": "job/tianon/job/debuerreotype/job/{abi}/lastSuccessfulBuild/artifact/bookworm/rootfs.tar.xz",
       "supportEnds": "2026-07-11",
@@ -221,7 +221,7 @@
       "versionPath": "job/tianon/job/debuerreotype/job/{abi}/lastSuccessfulBuild/artifact/trixie/rootfs.debian_version",
       "eol": "2030-06-30",
       "description": "Debian 13 最新稳定版，Docker 官方镜像同源 rootfs（debuerreotype 构建）",
-      "sizeBytes": 30907724,
+      "sizeBytes": 30974028,
       "distro": "debian",
       "path": "job/tianon/job/debuerreotype/job/{abi}/lastSuccessfulBuild/artifact/trixie/rootfs.tar.xz",
       "supportEnds": "2028-08-09",
