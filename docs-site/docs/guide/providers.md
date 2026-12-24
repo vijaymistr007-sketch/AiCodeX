@@ -84,7 +84,7 @@ AiCode 不自带模型。需要先接一个供应商，给它添加模型，再�
 - **Response API (新版) / Interactions API (新版)**：上游格式为 OpenAI 时可开启 Response API，Gemini 时可开启 Interactions API。默认关闭，确认服务支持新协议时再开，否则请求可能失败。
 - **Responses WebSocket**：OpenAI 开启 Response API 后才会出现。默认关闭，需要上游支持；启用后，单次 Agent 运行复用连接，工具调用等后续轮次只提交新增输入，适合长链工具任务。连接关闭或续传状态失效时会用本地完整上下文重建；请求发出后如果连接意外中断，不会自动重发该轮。
 - **自定义请求头**：给该供应商的所有请求追加 Header，完全覆盖同名默认头（例如填 `User-Agent` 就替换掉默认 UA）。值里可以用 `{{SESSION_ID}}`、`{{API_KEY}}` 占位符，仅少数中转网关需要。
-- **使用官方 Codex 客户端身份**：开启后发送 `originator: codex_cli_rs` 和带本机 Codex CLI 版本的 `User-Agent`，用于兼容只接受官方 Codex 客户端身份的中转服务。你手动设置的同名请求头优先。
+- **使用官方 Codex 客户端身份**：在自定义供应商的「配置」页开启并保存，默认关闭。该供应商通过官方 Codex CLI 发起的聊天请求会使用 CLI 的 `originator`，`User-Agent` 标明实际 CLI 版本和 AiCodeX。手动设置的同名请求头优先。拉取模型和测试模型由应用直接发起，不受此开关影响。
 
 **余额/用量面板**
 

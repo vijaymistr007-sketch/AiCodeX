@@ -33,14 +33,7 @@ internal fun needsCodexMetadataFilter(baseUrl: String): Boolean {
 
 data class CodexKeyInfo(val id: String, val label: String, val active: Boolean)
 
-internal fun codexClientHeaders(headers: Map<String, String>, version: String?): Map<String, String> {
-    val result = headers.toMutableMap()
-    val versionNumber = version?.removePrefix("codex-cli ").orEmpty().ifBlank { "0.0.0" }
-    mapOf("originator" to "codex_cli_rs", "User-Agent" to "codex_cli_rs/$versionNumber").forEach { (name, value) ->
-        if (result.keys.none { it.equals(name, ignoreCase = true) }) result[name] = value
-    }
-    return result
-}
+internal const val CLI_USER_AGENT = "AICODE_CODEX_HEADER_CLI_UA"
 
 data class CodexProvider(
     @SerializedName("id") val id: String,
@@ -292,8 +285,7 @@ class CodexProviderStore internal constructor(
 
     suspend fun launchConfig(
         providerOverride: Pair<Boolean, String?> = false to null,
-        modelOverride: String? = null,
-        codexVersion: String? = null
+        modelOverride: String? = null
     ): CodexLaunchConfig? = withContext(Dispatchers.IO) {
         val (explicit, requested) = providerOverride
         if (explicit && requested == null) return@withContext null
@@ -309,13 +301,21 @@ class CodexProviderStore internal constructor(
             if (needsCodexMetadataFilter(provider.baseUrl)) {
                 env["AICODE_CODEX_FILTER_BASE"] = provider.baseUrl
             }
-            val providerHeaders = if (provider.officialClient) {
-                codexClientHeaders(entry.headers.orEmpty(), codexVersion)
-            } else entry.headers.orEmpty()
-            val mappings = validateHeaders(providerHeaders).entries.mapIndexed { index, (name, value) ->
+            val headers = validateHeaders(entry.headers.orEmpty())
+            val mappings = headers.entries.mapIndexedTo(mutableListOf()) { index, (name, value) ->
                 val variable = "AICODE_CODEX_HEADER_$index"
                 env[variable] = value
                 "\"$name\"=\"$variable\""
+            }
+            if (provider.officialClient) {
+                if (headers.keys.none { it.equals("originator", ignoreCase = true) }) {
+                    env["AICODE_CODEX_HEADER_ORIGINATOR"] = "codex_cli_rs"
+                    mappings.add("\"originator\"=\"AICODE_CODEX_HEADER_ORIGINATOR\"")
+                }
+                if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                    env[CLI_USER_AGENT] = "codex_cli_rs"
+                    mappings.add("\"User-Agent\"=\"$CLI_USER_AGENT\"")
+                }
             }
             val headerArgs = if (mappings.isEmpty()) emptyList() else listOf(
                 "-c", "$prefix.env_http_headers={${mappings.joinToString(", ")}}"

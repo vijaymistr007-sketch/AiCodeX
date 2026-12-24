@@ -64,30 +64,36 @@ class CodexProviderHeadersTest {
     }
 
     @Test fun officialClientIdentityIsPersistedAndMappedIntoLaunchHeaders() = runBlocking {
-        val store = store()
-        store.save(null, "Test", url, "model", "key", officialClient = true)
-        val launch = store.launchConfig(codexVersion = "codex-cli 1.2.3")!!
+        store().save(null, "Test", url, "model", "key", officialClient = true)
+        val restored = store()
+        val provider = restored.providers.value.single()
+        assertTrue(provider.officialClient)
+        val launch = restored.launchConfig()!!
         val mapping = launch.args.single { ".env_http_headers=" in it }
-        val headerValues = launch.env.filterKeys { it.startsWith("AICODE_CODEX_HEADER_") }.values
-        assertEquals(true, store.providers.value.single().officialClient)
-        assertTrue("originator" in mapping)
-        assertTrue("User-Agent" in mapping)
-        assertTrue("codex_cli_rs" in headerValues)
-        assertTrue("codex_cli_rs/1.2.3" in headerValues)
-
-        store.save(store.providers.value.single().id, "Test", url, "model", "", officialClient = false)
-        assertFalse(store.launchConfig()!!.args.any { "env_http_headers" in it })
+        assertTrue("\"originator\"=\"AICODE_CODEX_HEADER_ORIGINATOR\"" in mapping)
+        assertTrue("\"User-Agent\"=\"$CLI_USER_AGENT\"" in mapping)
+        val env = codexLaunchEnvironment(launch.env, "/builtin-codex/codex-1.2.3")
+        assertEquals("codex_cli_rs", env["AICODE_CODEX_HEADER_ORIGINATOR"])
+        assertEquals("codex_cli_rs/1.2.3 (AiCodeX)", env[CLI_USER_AGENT])
+        val bundled = codexLaunchEnvironment(launch.env, "/builtin-codex/codex")
+        assertTrue(bundled.getValue(CLI_USER_AGENT).matches(Regex("""codex_cli_rs/\d+\.\d+\.\d+ \(AiCodeX\)""")))
+        assertFalse("0.0.0" in bundled.getValue(CLI_USER_AGENT))
+        assertTrue(restored.requestCredentials(provider.id, url, "", null).second.isEmpty())
+        restored.save(provider.id, "Test", url, "model", "", officialClient = false)
+        assertFalse(store().launchConfig()!!.args.any { "env_http_headers" in it })
     }
 
-    @Test fun officialClientIdentityAddsHeadersAndPreservesManualOverrides() {
-        assertEquals(
-            mapOf("X-Token" to "fixture-secret", "originator" to "codex_cli_rs", "User-Agent" to "codex_cli_rs/1.2.3"),
-            codexClientHeaders(mapOf("X-Token" to "fixture-secret"), "codex-cli 1.2.3")
-        )
-        assertEquals(
-            mapOf("Originator" to "custom-origin", "user-agent" to "custom-agent"),
-            codexClientHeaders(mapOf("Originator" to "custom-origin", "user-agent" to "custom-agent"), null)
-        )
+    @Test fun officialClientIdentityPreservesManualOverridesAndIsScopedToProvider() = runBlocking {
+        val store = store()
+        val manual = linkedMapOf("Originator" to "custom-origin", "user-agent" to "custom-agent")
+        store.save(null, "A", url, "model", "key", headers = manual, officialClient = true)
+        val id = store.providers.value.single().id
+        store.save(null, "B", url, "model", "other")
+        assertFalse(store.providers.value.last().officialClient)
+        assertFalse(store.launchConfig()!!.args.any { "env_http_headers" in it })
+        val launch = store.launchConfig(true to id)!!
+        val env = codexLaunchEnvironment(launch.env, "/builtin-codex/codex")
+        assertEquals(manual.values.toList(), env.filterKeys { it.startsWith("AICODE_CODEX_HEADER_") }.values.toList())
     }
 
     @Test fun invalidHeadersAreRejectedWithoutEchoingValues() = runBlocking {

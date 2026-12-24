@@ -144,6 +144,11 @@ class CodexCliUpdater @Inject internal constructor(private val installer: Contai
 }
 
 internal object BuiltinCodex {
+    fun versionForProgram(program: String): String {
+        val name = program.substringAfterLast('/')
+        return if (name == "codex") BUNDLED else name.removePrefix("codex-").also { require(stable.matches(it)) }
+    }
+
     suspend fun prepare(assets: AssetManager, installer: ContainerInstaller, force: Boolean): String =
         withContext(Dispatchers.IO) {
             mutex.withLock {

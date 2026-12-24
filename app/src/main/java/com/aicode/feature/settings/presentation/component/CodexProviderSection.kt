@@ -45,6 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -720,15 +721,21 @@ private fun CodexProviderEditor(
                 isError = badTimeout
             )
             if (badTimeout) CodexFieldError(R.string.cxprovider_invalid)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            EditorHint(R.string.cxprovider_scope)
+            Row(
+                Modifier.fillMaxWidth().toggleable(officialClient, enabled = !busy, role = Role.Switch) {
+                    officialClient = it
+                }.padding(vertical = Spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     Text(stringResource(R.string.cxprovider_official_client), style = MaterialTheme.typography.labelLarge)
                     Text(stringResource(R.string.cxprovider_official_client_hint),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.semanticColors.subtleText)
                 }
-                AppSwitch(officialClient, { officialClient = it })
+                AppSwitch(officialClient, onCheckedChange = null, enabled = !busy)
             }
-            EditorHint(R.string.cxprovider_scope)
             testModel()
             if (provider != null && !changed) {
                 SettingsGroup {

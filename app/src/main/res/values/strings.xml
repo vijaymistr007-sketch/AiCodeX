@@ -2819,7 +2819,7 @@
     <string name="codex_provider_edit_title">编辑供应商</string>
     <string name="codex_provider_empty">还没有自定义供应商</string>
     <string name="cxprovider_official_client">使用官方 Codex 客户端身份</string>
-    <string name="cxprovider_official_client_hint">发送 codex_cli_rs 的 originator 和 User-Agent，兼容仅接受官方客户端的中转服务；手动设置的同名请求头优先。</string>
+    <string name="cxprovider_official_client_hint">保存后，聊天请求标明实际使用的 Codex CLI 版本和 AiCodeX。手动设置的同名请求头优先。查询和测试模型不受影响。</string>
     <string name="codex_provider_name">名称</string>
     <string name="codex_provider_name_hint">供应商名称</string>
     <string name="codex_provider_url">API 地址</string>

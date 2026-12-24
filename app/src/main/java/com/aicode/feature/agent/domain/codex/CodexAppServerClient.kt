@@ -1,6 +1,7 @@
 package com.aicode.feature.agent.domain.codex
 
 import com.aicode.core.util.FileLogger
+import com.aicode.feature.agent.domain.container.BuiltinCodex
 import com.aicode.feature.agent.domain.container.ContainerProfile
 import com.aicode.feature.agent.domain.container.LinuxContainerEngine
 import kotlinx.coroutines.CompletableDeferred
@@ -34,6 +35,11 @@ import java.io.BufferedWriter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+
+internal fun codexLaunchEnvironment(env: Map<String, String>, program: String): Map<String, String> {
+    val name = env[CLI_USER_AGENT] ?: return env
+    return env + (CLI_USER_AGENT to "$name/${BuiltinCodex.versionForProgram(program)} (AiCodeX)")
+}
 
 /**
  * Codex app-server 的 stdio 客户端。
@@ -153,7 +159,7 @@ class CodexAppServerClient(
                     }
                 }
             } ?: (programArgs to extraEnv)
-            engine.startStdioProcess(program, args, projectPath, env, runtimeProfile)
+            engine.startStdioProcess(program, args, projectPath, codexLaunchEnvironment(env, program), runtimeProfile)
         } catch (e: Exception) {
             runCatching { responsesFilter?.close() }
             if (e is CancellationException) throw e
