@@ -231,7 +231,7 @@ class CodexBackend(
             val profile = runtimeProfile ?: engine.selectedProfile()
             val selection = if (providerOverride.first) providerOverride else false to null
             require(selection.second == null || providerStore != null) { "供应商不存在" }
-            val launch = providerStore?.launchConfig(selection, model)
+            val launch = providerStore?.launchConfig(selection, model, _detection.value?.version)
             val args = if (selection.first && launch == null) {
                 listOf("-c", "model_provider=\"openai\"")
             } else launch?.args.orEmpty()
@@ -436,7 +436,7 @@ class CodexBackend(
     suspend fun ensureClient(projectPath: String? = null): Boolean = clientMutex.withLock {
         val profile = runtimeProfile ?: engine.selectedProfile()
         val launch = try {
-            providerStore?.launchConfig()
+            providerStore?.launchConfig(codexVersion = _detection.value?.version)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -625,7 +625,7 @@ class CodexBackend(
         val profile = runtimeProfile ?: engine.selectedProfile()
         val selection = owner?.provider?.takeIf { it.first } ?: (false to null)
         require(selection.second == null || providerStore != null) { "供应商不存在" }
-        val launch = providerStore?.launchConfig(selection)
+        val launch = providerStore?.launchConfig(selection, codexVersion = _detection.value?.version)
         val args = launch?.args ?: if (selection.first) listOf("-c", "model_provider=\"openai\"") else emptyList()
         val provider = launch?.args?.single { it.startsWith("model_provider=") }
             ?.substringAfter('=')?.removeSurrounding("\"") ?: "openai"

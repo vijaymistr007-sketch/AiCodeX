@@ -63,6 +63,33 @@ class CodexProviderHeadersTest {
         assertEquals(fresh, store.requestCredentials(id, other, "", null))
     }
 
+    @Test fun officialClientIdentityIsPersistedAndMappedIntoLaunchHeaders() = runBlocking {
+        val store = store()
+        store.save(null, "Test", url, "model", "key", officialClient = true)
+        val launch = store.launchConfig(codexVersion = "codex-cli 1.2.3")!!
+        val mapping = launch.args.single { ".env_http_headers=" in it }
+        val headerValues = launch.env.filterKeys { it.startsWith("AICODE_CODEX_HEADER_") }.values
+        assertEquals(true, store.providers.value.single().officialClient)
+        assertTrue("originator" in mapping)
+        assertTrue("User-Agent" in mapping)
+        assertTrue("codex_cli_rs" in headerValues)
+        assertTrue("codex_cli_rs/1.2.3" in headerValues)
+
+        store.save(store.providers.value.single().id, "Test", url, "model", "", officialClient = false)
+        assertFalse(store.launchConfig()!!.args.any { "env_http_headers" in it })
+    }
+
+    @Test fun officialClientIdentityAddsHeadersAndPreservesManualOverrides() {
+        assertEquals(
+            mapOf("X-Token" to "fixture-secret", "originator" to "codex_cli_rs", "User-Agent" to "codex_cli_rs/1.2.3"),
+            codexClientHeaders(mapOf("X-Token" to "fixture-secret"), "codex-cli 1.2.3")
+        )
+        assertEquals(
+            mapOf("Originator" to "custom-origin", "user-agent" to "custom-agent"),
+            codexClientHeaders(mapOf("Originator" to "custom-origin", "user-agent" to "custom-agent"), null)
+        )
+    }
+
     @Test fun invalidHeadersAreRejectedWithoutEchoingValues() = runBlocking {
         val store = store()
         val secret = "fixture-secret"

@@ -33,6 +33,15 @@ internal fun needsCodexMetadataFilter(baseUrl: String): Boolean {
 
 data class CodexKeyInfo(val id: String, val label: String, val active: Boolean)
 
+internal fun codexClientHeaders(headers: Map<String, String>, version: String?): Map<String, String> {
+    val result = headers.toMutableMap()
+    val versionNumber = version?.removePrefix("codex-cli ").orEmpty().ifBlank { "0.0.0" }
+    mapOf("originator" to "codex_cli_rs", "User-Agent" to "codex_cli_rs/$versionNumber").forEach { (name, value) ->
+        if (result.keys.none { it.equals(name, ignoreCase = true) }) result[name] = value
+    }
+    return result
+}
+
 data class CodexProvider(
     @SerializedName("id") val id: String,
     @SerializedName("name") val name: String,
@@ -41,7 +50,8 @@ data class CodexProvider(
     @Transient val keys: List<CodexKeyInfo> = emptyList(),
     @SerializedName("streamIdleSeconds") val streamIdleSeconds: Int? = null,
     @SerializedName("profiles") val profiles: Map<String, CodexModelProfile>? = null,
-    @SerializedName("modelIds") val modelIds: List<String>? = null
+    @SerializedName("modelIds") val modelIds: List<String>? = null,
+    @SerializedName("officialClient") val officialClient: Boolean = false
 )
 
 internal fun CodexProvider.availableModelIds() = buildList {
@@ -147,7 +157,8 @@ class CodexProviderStore internal constructor(
         streamIdleSeconds: Int? = null,
         headers: Map<String, String>? = null,
         profiles: Map<String, CodexModelProfile>? = null,
-        modelIds: List<String>? = null
+        modelIds: List<String>? = null,
+        officialClient: Boolean = false
     ) = update { state ->
         val old = id?.let { target ->
             requireNotNull(state.entries.find { it.provider.id == target }) { "供应商不存在" }
@@ -178,7 +189,8 @@ class CodexProviderStore internal constructor(
         require(modelId in availableModels) { "默认模型必须属于已添加模型" }
         val provider = CodexProvider(
             id ?: "custom_${UUID.randomUUID()}", label, url, modelId,
-            streamIdleSeconds = streamIdleSeconds, profiles = modelProfiles, modelIds = availableModels
+            streamIdleSeconds = streamIdleSeconds, profiles = modelProfiles, modelIds = availableModels,
+            officialClient = officialClient
         )
         val stored = old?.takeIf { it.provider.baseUrl == url }
         val resolved = validateHeaders(headers ?: stored?.headers.orEmpty())
@@ -280,7 +292,8 @@ class CodexProviderStore internal constructor(
 
     suspend fun launchConfig(
         providerOverride: Pair<Boolean, String?> = false to null,
-        modelOverride: String? = null
+        modelOverride: String? = null,
+        codexVersion: String? = null
     ): CodexLaunchConfig? = withContext(Dispatchers.IO) {
         val (explicit, requested) = providerOverride
         if (explicit && requested == null) return@withContext null
@@ -296,7 +309,10 @@ class CodexProviderStore internal constructor(
             if (needsCodexMetadataFilter(provider.baseUrl)) {
                 env["AICODE_CODEX_FILTER_BASE"] = provider.baseUrl
             }
-            val mappings = validateHeaders(entry.headers.orEmpty()).entries.mapIndexed { index, (name, value) ->
+            val providerHeaders = if (provider.officialClient) {
+                codexClientHeaders(entry.headers.orEmpty(), codexVersion)
+            } else entry.headers.orEmpty()
+            val mappings = validateHeaders(providerHeaders).entries.mapIndexed { index, (name, value) ->
                 val variable = "AICODE_CODEX_HEADER_$index"
                 env[variable] = value
                 "\"$name\"=\"$variable\""

@@ -2821,6 +2821,8 @@
     <string name="codex_provider_add_title">Add provider</string>
     <string name="codex_provider_edit_title">Edit provider</string>
     <string name="codex_provider_empty">No custom providers yet</string>
+    <string name="cxprovider_official_client">Use official Codex client identity</string>
+    <string name="cxprovider_official_client_hint">Send the codex_cli_rs originator and User-Agent for relays that accept only the official client. Manually configured headers with the same names take precedence.</string>
     <string name="codex_provider_name">Name</string>
     <string name="codex_provider_name_hint">Provider name</string>
     <string name="codex_provider_url">API base URL</string>

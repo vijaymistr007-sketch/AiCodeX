@@ -75,6 +75,7 @@ import com.aicode.R
 import com.aicode.core.theme.Spacing
 import com.aicode.core.theme.semanticColors
 import com.aicode.core.ui.AdaptiveModalBottomSheet
+import com.aicode.core.ui.AppSwitch
 import com.aicode.core.ui.AppTextField
 import com.aicode.feature.agent.domain.codex.CodexModelProfile
 import com.aicode.feature.agent.domain.codex.CodexProvider
@@ -214,8 +215,8 @@ fun CodexProviderSection(
             onTest = viewModel::testModel,
             onQuery = viewModel::queryModels,
             clearQuery = viewModel::clearQuery,
-            onSave = { name, baseUrl, model, apiKey, seconds, headers, profiles, modelIds, onSaved ->
-                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, seconds, headers, profiles, modelIds, onSaved)
+            onSave = { name, baseUrl, model, apiKey, seconds, headers, profiles, modelIds, officialClient, onSaved ->
+                viewModel.save(currentEditing?.id, name, baseUrl, model, apiKey, seconds, headers, profiles, modelIds, officialClient, onSaved)
             },
             onImportKeys = { text ->
                 currentEditing?.let { viewModel.importKeys(it.id, text) }
@@ -276,7 +277,7 @@ private fun CodexProviderEditor(
     onTest: (String, String, String, Map<String, String>?, String, String?) -> Unit,
     onQuery: (String, String, String?, Map<String, String>?) -> Unit,
     clearQuery: () -> Unit,
-    onSave: (String, String, String, String, Int?, Map<String, String>?, Map<String, CodexModelProfile>, List<String>, () -> Unit) -> Unit,
+    onSave: (String, String, String, String, Int?, Map<String, String>?, Map<String, CodexModelProfile>, List<String>, Boolean, () -> Unit) -> Unit,
     onImportKeys: (String) -> Unit,
     onSelectKey: (String) -> Unit,
     onDeleteKey: (String) -> Unit,
@@ -302,6 +303,7 @@ private fun CodexProviderEditor(
     var importText by remember(provider?.id) { mutableStateOf("") }
 
     var timeout by remember(provider?.id) { mutableStateOf(provider?.streamIdleSeconds?.toString().orEmpty()) }
+    var officialClient by remember(provider?.id) { mutableStateOf(provider?.officialClient == true) }
     val seconds = timeout.trim().toIntOrNull()
     val badTimeout = timeout.isNotBlank() && (seconds == null || seconds <= 0)
     val entries = catalog?.forProvider(provider?.id, baseUrl).orEmpty()
@@ -392,7 +394,7 @@ private fun CodexProviderEditor(
                             badModel -> modelTab = true
                             modelIds.isEmpty() -> modelTab = true
                             model.trim() !in modelIds -> modelTab = true
-                            else -> onSave(name, baseUrl, model, apiKey, seconds, headers, profiles, modelIds.toList(), onDismiss)
+                            else -> onSave(name, baseUrl, model, apiKey, seconds, headers, profiles, modelIds.toList(), officialClient, onDismiss)
                         }
                     }) {
                         Text(stringResource(R.string.common_save),
@@ -718,6 +720,14 @@ private fun CodexProviderEditor(
                 isError = badTimeout
             )
             if (badTimeout) CodexFieldError(R.string.cxprovider_invalid)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Text(stringResource(R.string.cxprovider_official_client), style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.cxprovider_official_client_hint),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.semanticColors.subtleText)
+                }
+                AppSwitch(officialClient, { officialClient = it })
+            }
             EditorHint(R.string.cxprovider_scope)
             testModel()
             if (provider != null && !changed) {
