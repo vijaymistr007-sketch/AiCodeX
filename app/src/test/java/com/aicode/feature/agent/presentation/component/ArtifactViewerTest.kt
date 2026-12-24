@@ -75,6 +75,16 @@ class ArtifactViewerTest {
         assertEquals("M0 0L80 40", inner.select("svg #moving path").single().attr("d"))
     }
 
+    @Test fun htmlPreviewRemovesSvgFiltersForWebViewCompatibility() {
+        val source = """<svg><defs><filter id="shadow"><feGaussianBlur stdDeviation="2"/></filter></defs>
+            <g id="scene" filter="url(#shadow)"><path id="body" d="M0 0L10 10"/></g></svg>"""
+        val outer = org.jsoup.Jsoup.parse(htmlPreviewDocument(source))
+        val inner = org.jsoup.Jsoup.parse(outer.select("iframe").single().attr("srcdoc"))
+        assertTrue(inner.select("#scene").single().hasAttr("id"))
+        assertFalse(inner.select("#scene").single().hasAttr("filter"))
+        assertTrue(inner.select("#body").single().hasAttr("d"))
+    }
+
     @Test fun explicitlyOfferOnlyTheUpdatedHtmlAtTheOriginalPath() {
         val root = temp.newFolder("workspace").canonicalFile
         val file = File(root, "demo.html").apply { writeText("1") }

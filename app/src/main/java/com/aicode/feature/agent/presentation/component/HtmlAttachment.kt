@@ -108,6 +108,8 @@ internal fun htmlPreviewDocument(source: String): String {
     val doc = Jsoup.parse(source)
     doc.outputSettings().prettyPrint(false)
     doc.select("iframe,frame,object,embed,link,base,meta[http-equiv],portal,script[src]").remove()
+    // Android WebView can drop sibling SVG nodes when a parent uses a filter URL.
+    doc.select("svg[filter], svg [filter]").removeAttr("filter")
     val policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; " +
         "font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     doc.head().prependElement("script").appendChild(DataNode(PreviewFrameBootstrap))
