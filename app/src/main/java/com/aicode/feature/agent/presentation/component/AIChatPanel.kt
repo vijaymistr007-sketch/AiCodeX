@@ -90,7 +90,6 @@ import com.aicode.feature.agent.presentation.ChatDisplayViewModel
 import com.aicode.feature.agent.presentation.EnqueueAgentRequestResult
 import com.aicode.feature.agent.presentation.run.RewindContextUsage
 import com.aicode.feature.agent.presentation.MessageRole
-import com.aicode.feature.agent.presentation.isInterjection
 import com.aicode.feature.agent.presentation.QueuedRequest
 import com.aicode.feature.agent.presentation.StreamingAssistantMessage
 import com.aicode.feature.agent.presentation.hasVisibleContent
@@ -241,8 +240,8 @@ fun AIChatPanel(
 
     val currentSessionId by viewModel.currentSessionId.collectAsStateWithLifecycle()
     val browserPreview by viewModel.browserChatPreview.collectAsStateWithLifecycle()
-    // 显示投影只服务本机会话；单独 collect 一份避免与下方外部会话问答状态的作用域交叉。
-    val displayExternalSession by viewModel.activeExternalSession.collectAsStateWithLifecycle()
+    // 用量来源、消息显示与输入操作使用同一份会话状态。
+    val activeExternalSession by viewModel.activeExternalSession.collectAsStateWithLifecycle()
     // 插件聊天显示转化：只在当前本机会话的已完成助手消息上做纯文本投影，不写回消息本身。
     val chatDisplayViewModel: ChatDisplayViewModel = hiltViewModel()
     val chatDisplays by chatDisplayViewModel.displays.collectAsStateWithLifecycle()
@@ -255,7 +254,7 @@ fun AIChatPanel(
     val messageEntryDelays = remember(messages, entryScheduler) { entryScheduler.schedule(messages) }
     val currentSessionState by viewModel.currentSessionState.collectAsStateWithLifecycle()
     val currentSession = currentSessionState
-    val team = currentSession?.takeIf { it.id == currentSessionId && it.workflowId == TEAM_WORKFLOW && displayExternalSession == null }
+    val team = currentSession?.takeIf { it.id == currentSessionId && it.workflowId == TEAM_WORKFLOW && activeExternalSession == null }
     val teamDisplay = TeamDisplay.entries.firstOrNull { it.name == team?.workflowState } ?: TeamDisplay.Group
     val members: TeamMembers = if (team == null) emptyList() else androidx.compose.runtime.key(team.id) {
         val roster by remember(viewModel, team.id) { viewModel.codexAgents(team.id) }
@@ -263,9 +262,10 @@ fun AIChatPanel(
         roster
     }
     val sessionTitle = currentSession?.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.chat_new_session_btn)
-    val sessionInputTokens = currentSession?.totalInputTokens ?: 0
-    val sessionOutputTokens = currentSession?.totalOutputTokens ?: 0
-    val sessionLastInputTokens = currentSession?.lastInputTokens ?: 0
+    val usageSession = currentSession?.takeIf { it.id == currentSessionId && activeExternalSession == null }
+    val sessionInputTokens = usageSession?.totalInputTokens ?: 0
+    val sessionOutputTokens = usageSession?.totalOutputTokens ?: 0
+    val sessionLastInputTokens = usageSession?.lastInputTokens ?: 0
     val subAgentCards by viewModel.subAgentCards.collectAsStateWithLifecycle()
     val contextUsages by viewModel.contextUsages.collectAsStateWithLifecycle()
     val rewindContextUsages by viewModel.rewindContextUsages.collectAsStateWithLifecycle()
@@ -294,7 +294,6 @@ fun AIChatPanel(
         ?: preparingTool?.let { stringResource(toolRunningLabelRes(it)) }
         ?: stringResource(R.string.chat_status_thinking)
     val pendingCodexApproval by viewModel.pendingCodexApproval.collectAsStateWithLifecycle()
-    val activeExternalSession by viewModel.activeExternalSession.collectAsStateWithLifecycle()
     val currentTodoItems by viewModel.currentSessionTodoItems.collectAsStateWithLifecycle()
     val queuedRequests by viewModel.queuedRequests.collectAsStateWithLifecycle()
     val isCancelling by viewModel.isCancelling.collectAsStateWithLifecycle()
@@ -392,10 +391,11 @@ fun AIChatPanel(
     val canUploadFiles = projectRoot.isNotBlank()
     val canUploadImages = projectRoot.isNotBlank()
     val rewindUsage = (rewindContextUsage as? RewindContextUsage.Ready)?.takeIf {
-        it.workspaceRef == currentSession?.workspaceRef && it.workspacePath == currentSession?.workspacePath
+        usageSession != null && it.workspaceRef == usageSession.workspaceRef &&
+            it.workspacePath == usageSession.workspacePath
     }?.estimate?.usage
     val contextUsage = rewindUsage ?: contextUsages[currentSessionId]?.takeIf {
-        it.inputTokens > 0 || sessionLastInputTokens > 0 || isBusy
+        activeExternalSession == null && (it.inputTokens > 0 || sessionLastInputTokens > 0 || isBusy)
     }
     // 拆块 + 工具分组：超长助手消息展开成多条有界 item（单条滚动轴、外观连续），
     // 连续的工具调用折成一个「N 次工具调用」分组；chatItems 的顺序即 LazyColumn item 顺序。
@@ -485,38 +485,13 @@ fun AIChatPanel(
     val turnUsages = remember(messages, isBusy) {
         computeTurnUsage(messages, lastTurnFinished = !isBusy)
     }
-    val periods: TokenPeriodViewModel = hiltViewModel()
-    val usageRows = androidx.compose.runtime.key(currentSessionId) {
-        remember(periods, currentSessionId) { periods.sessionTotals(currentSessionId) }
-            .collectAsStateWithLifecycle(initialValue = null).value?.takeIf { it.calls > 0 }
-    }
-    val tokenUsageSummary = remember(
-        messages, usageRows, sessionInputTokens, sessionOutputTokens, contextUsage,
-        taskDurations, turnUsages, sessionLastInputTokens
-    ) {
-        val cached = messages.sumOf { it.cachedInputTokens }
-        val turns = messages.count {
-            it.role == MessageRole.USER && !it.isInterjection && !it.isCompactionMarker && !it.isContextSummary && !it.isBackgroundNotification
-        }
-        val steps = messages.count {
-            it.role == MessageRole.ASSISTANT && !it.isCompactionMarker && !it.isContextSummary
-        }
-        val ttfts = messages.mapNotNull { it.ttfbMillis }.filter { it > 0 }
-        val tpsList = turnUsages.values.mapNotNull { it.outputTokensPerSecond }.filter { it > 0 }
-        TokenUsageSummary(
-            totalInputTokens = usageRows?.input ?: sessionInputTokens.toLong(),
-            totalOutputTokens = usageRows?.output ?: sessionOutputTokens.toLong(),
-            cachedInputTokens = usageRows?.cached ?: cached.toLong(),
-            contextInputTokens = contextUsage?.inputTokens ?: sessionLastInputTokens,
-            contextBudget = contextUsage?.inputBudget ?: 0,
-            turnCount = turns,
-            stepCount = steps,
-            callCount = usageRows?.calls ?: steps,
-            modelDurationMs = taskDurations.values.sum(),
-            avgTtftMs = ttfts.takeIf { it.isNotEmpty() }?.average()?.toInt(),
-            avgTps = tpsList.takeIf { it.isNotEmpty() }?.average()?.toInt()
-        )
-    }
+    val tokenUsageSource = TokenUsageSource(
+        sessionInput = sessionInputTokens.toLong(),
+        sessionOutput = sessionOutputTokens.toLong(),
+        contextInput = contextUsage?.inputTokens ?: sessionLastInputTokens,
+        contextBudget = contextUsage?.inputBudget ?: 0,
+        externalMessages = if (activeExternalSession == null) null else if (messagesReady) messages else emptyList()
+    )
     val reasoningDurations = viewModel.reasoningDurations
     // 方案 A：每轮正常收尾的最终回复（包括历史所有轮次的回复）均挂操作行（复制/更多），
     // 彻底解决依赖内存集合导致重启 App 后历史消息丢失操作按钮的 Bug。
@@ -1094,7 +1069,7 @@ fun AIChatPanel(
                 } else null
                 val displayText = if (
                     chatDisplayActive &&
-                    displayExternalSession == null &&
+                    activeExternalSession == null &&
                     message.isChatDisplayCandidate(item.slice)
                 ) {
                     chatDisplays[message.id]
@@ -1107,7 +1082,7 @@ fun AIChatPanel(
                 }
                 LaunchedEffect(
                     currentSessionId,
-                    displayExternalSession,
+                    activeExternalSession,
                     chatDisplayActive,
                     chatDisplayRevision,
                     message.id,
@@ -1115,7 +1090,7 @@ fun AIChatPanel(
                     item.slice
                 ) {
                     if (chatDisplayActive &&
-                        displayExternalSession == null &&
+                        activeExternalSession == null &&
                         message.isChatDisplayCandidate(item.slice)
                     ) {
                         chatDisplayViewModel.request(currentSessionId, message.id, message.content)
@@ -1368,7 +1343,7 @@ fun AIChatPanel(
                         item(key = "__active__:$tailKind", contentType = "tail:$tailKind") {
                             Column {
                                 browserPreview?.takeIf {
-                                    isBusy && displayExternalSession == null && it.target.sessionId == currentSessionId
+                                    isBusy && activeExternalSession == null && it.target.sessionId == currentSessionId
                                 }?.let { BrowserPreviewCard(it) }
                                 when (tailKind) {
                                     TailKind.THINKING -> ThinkingBubble(label = thinkingLabel)
@@ -1463,20 +1438,15 @@ fun AIChatPanel(
                 onTodoExpandedChange = { todoExpanded = it },
                 forceCollapseDashboard = pendingCodexApproval != null || imeVisible,
                 blockToolsPanel = pendingCodexApproval != null,
-                tokenEstimatePending = rewindContextUsage is RewindContextUsage.Calculating,
+                tokenEstimatePending = activeExternalSession == null && rewindContextUsage is RewindContextUsage.Calculating,
                 tokenEstimated = contextUsage?.estimated ?: false,
-                tokenUsage = tokenUsageSummary,
+                tokenUsage = tokenUsageSource,
                 onCompact = compactAction,
                 autoApprove = autoApprove,
                 onAutoApproveChange = agentEngineViewModel::setAutoApprove,
                 onOpenModelSettings = onOpenModelSettings,
                 onOpenToolPermissions = onOpenToolPermissions,
-                tokenProgress = run {
-                    val contextLimit = contextUsage?.inputBudget?.takeIf { it > 0 } ?: 0
-                    if (contextLimit > 0) {
-                        (contextUsage?.inputTokens ?: sessionLastInputTokens).toFloat() / contextLimit
-                    } else 0f
-                },
+                tokenProgress = tokenUsageSource.contextProgress,
                 isScrolling = listState.isScrollInProgress,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1486,9 +1456,19 @@ fun AIChatPanel(
 
             // 悬浮授权弹窗：独立于底栏排版流，悬浮于输入框上方，避免撑大底栏高度导致消息列表被顶上去。
             // 用户上下滑动消息列表时跟随透明弱化，不遮挡阅读视线。
-            val codexApprovalForPanel = rememberLastNonNull(pendingCodexApproval)
+            // 选择题使用当前会话的实时请求，避免退场动画期间再次提交或显示旧会话的问题。
+            val activeApproval = pendingCodexApproval?.takeIf { it.sessionId == currentSessionId }
+            activeApproval?.takeIf { it.questions.isNotEmpty() }?.let { request ->
+                CodexQuestionDialog(
+                    request = request,
+                    member = members.firstOrNull { it.first == request.threadId }?.second?.name?.takeIf(String::isNotBlank),
+                    onDecision = { decision -> viewModel.resolveCodexApproval(request.id, decision) }
+                )
+            }
+            val inlineApproval = activeApproval?.takeIf { it.questions.isEmpty() }
+            val codexApprovalForPanel = rememberLastNonNull(inlineApproval)
             AnimatedVisibility(
-                visible = pendingCodexApproval != null,
+                visible = inlineApproval != null,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()

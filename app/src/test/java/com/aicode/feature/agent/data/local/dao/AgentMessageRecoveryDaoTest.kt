@@ -10,6 +10,7 @@ import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.INTERRUP
 import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.INTERRUPTED_TOOL_TEXT
 import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.LEGACY_PENDING_TOOL_MARKER
 import com.aicode.feature.agent.domain.session.SessionUseCase.Companion.PENDING_TOOL_MARKER
+import com.aicode.feature.agent.presentation.component.sessionActivity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -56,6 +57,69 @@ class AgentMessageRecoveryDaoTest {
         "local-run:*", INTERRUPTED_RUN_TEXT, PENDING_TOOL_MARKER,
         LEGACY_PENDING_TOOL_MARKER, INTERRUPTED_TOOL_TEXT
     )
+
+    @Test
+    fun pagingKeepsTheNewestRowsInActivityOrderWhenTimestampsTie() = runTest {
+        val answer = user.copy(id = "z", role = "ASSISTANT", content = "answer")
+        val tool = user.copy(id = "tool", role = "TOOL", toolName = "codex.exec")
+        seed(
+            user, answer, user.copy(id = "next"), tool,
+            tool.copy(id = "log", toolName = "codex.team.log"), answer.copy(id = "a")
+        )
+        val history = dao.observeSessionActivity("s").first()
+        assertEquals(listOf("request", "z", "next", "tool", "a"), history.map { it.id })
+        for (limit in 1..history.size) {
+            val page = dao.getMessagesBySessionPaged("s", limit).first()
+            assertEquals(history.takeLast(limit).map { it.id }, page.map { it.id })
+        }
+    }
+
+    @Test
+    fun activityPreviewSkipsLongInvisiblePrefixesWithoutLoadingEntireReplies() = runTest {
+        val padding = "\u3164\u200B\u3000".repeat(100)
+        val progress = user.copy(
+            id = "progress", role = "ASSISTANT", timestamp = 10L, content = padding + "x".repeat(5000)
+        )
+        seed(
+            user, progress,
+            progress.copy(id = "empty", timestamp = 11L, content = padding),
+            progress.copy(id = "final", timestamp = 12L, content = padding + "ok")
+        )
+        val rows = dao.observeSessionActivity("s").first()
+        assertEquals(listOf("x".repeat(64), "", "ok"), rows.drop(1).map { it.preview })
+        val activity = sessionActivity(rows.asSequence(), running = false)
+        assertEquals(1, activity.steps)
+        assertEquals(3L, activity.elapsedMillis)
+    }
+
+    @Test
+    fun sessionActivityIncludesEarlierPagesButNotInternalRowsOrOtherSessions() = runTest {
+        val tool = AgentMessageEntity("t1", "s", "TOOL", "x".repeat(10000), 12L, toolName = "codex.exec")
+        val answer = AgentMessageEntity("answer", "s", "ASSISTANT", "done", 13L, inputTokens = 20)
+        seed(
+            user.copy(isCompacted = true), tool, answer,
+            user.copy(id = "anchor", isCompactionMarker = true),
+            answer.copy(id = "summary", isContextSummary = true),
+            tool.copy(id = "log", toolName = "codex.team.log"),
+            user.copy(id = "u2", timestamp = 14L),
+            answer.copy(id = "a2", timestamp = 15L)
+        )
+        db.chatSessionDao().upsertAll(listOf(ChatSessionEntity("other", "other", 1L, 1L)))
+        dao.insert(user.copy(id = "outside", sessionId = "other"))
+        val page = dao.getMessagesBySessionPaged("s", 2).first()
+        assertEquals(listOf("u2", "a2"), page.map { it.id })
+        val rows = dao.observeSessionActivity("s").first()
+        assertEquals(listOf("request", "t1", "answer", "u2", "a2"), rows.map { it.id })
+        assertEquals("", rows[1].preview)
+        assertEquals(20, rows[2].inputTokens)
+        val activity = sessionActivity(rows.asSequence(), running = false)
+        assertEquals(2, activity.turns)
+        assertEquals(1, activity.steps)
+        dao.deleteMessagesFromTimestamp("s", 14L)
+        val afterRewind = sessionActivity(dao.observeSessionActivity("s").first().asSequence(), running = false)
+        assertEquals(1, afterRewind.turns)
+        assertEquals(1, afterRewind.steps)
+    }
 
     @Test
     fun toolCompletionKeepsItsPositionBeforeAnInterjection() = runTest {

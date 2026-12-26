@@ -1,6 +1,7 @@
 package com.aicode.feature.agent.presentation.component
 
 import androidx.lifecycle.ViewModel
+import com.aicode.feature.agent.data.local.dao.AgentMessageDao
 import com.aicode.feature.agent.data.local.dao.LlmCallRecordDao
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.DayOfWeek
@@ -8,20 +9,30 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 
 internal data class TokenPeriods(val today: Long, val week: Long, val month: Long)
 
 @HiltViewModel
 internal class TokenPeriodViewModel @Inject constructor(
-    private val records: LlmCallRecordDao
+    private val records: LlmCallRecordDao,
+    private val messages: AgentMessageDao
 ) : ViewModel() {
-    fun sessionTotals(id: String?) = records.sessionTotals(id)
+    fun sessionUsage(id: String, running: Boolean) = combine(
+        messages.observeSessionActivity(id)
+            .map { sessionActivity(it.asSequence(), running) }
+            .distinctUntilChanged(),
+        records.sessionTotals(id)
+    ) { activity, calls -> SessionUsage(activity, calls) }
+        .flowOn(Dispatchers.Default)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val totals = flow {

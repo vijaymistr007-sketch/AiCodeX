@@ -5,6 +5,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BoundedOutputTest {
+    @Test
+    fun stripsOnlyLeadingAndroidDiagnosticsFromCapturedOutput() {
+        val warning = "libc: Access denied finding property \"ro.debuggable\""
+        for (answer in listOf("/root", "true", "## main...origin/main")) {
+            val out = BoundedOutput.hardCapped(512)
+            repeat(3) { out.appendCapturedLine(warning) }
+            out.appendCapturedLine(answer)
+            out.appendCapturedLine(warning)
+            org.junit.Assert.assertEquals("$answer\n$warning\n", out.build())
+        }
+    }
 
     @Test
     fun defaultMode_keepsHeadAndTailWithOmittedMarker() {

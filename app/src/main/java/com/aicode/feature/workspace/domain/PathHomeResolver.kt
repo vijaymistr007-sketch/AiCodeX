@@ -25,6 +25,13 @@ class PathHomeResolver @Inject constructor(
     /** 本地容器内真实 home（容器就绪后查 $HOME 缓存），未就绪为 null。 */
     @Volatile
     var containerHome: String? = null
+        set(value) {
+            // 不能把启动诊断或多行输出当成路径，否则 ~/workspace 会落入 rootfs。
+            field = value?.takeIf { path ->
+                path.startsWith('/') && path.none { it.isISOControl() } &&
+                    path.split('/').none { it == "." || it == ".." }
+            }
+        }
 
     /** 当前环境的 home：远程 SSH 取远程用户 home（连接后缓存），插件远端后端不读取本地/SSH 路径，本地取容器 home；未知时回退 /root。 */
     fun home(): String = homeFor(BackendExecutionContext.binding()?.backend)

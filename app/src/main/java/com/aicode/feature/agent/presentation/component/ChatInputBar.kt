@@ -103,6 +103,7 @@ import compose.icons.feathericons.BarChart2
 import compose.icons.feathericons.Camera
 import compose.icons.feathericons.Check
 import compose.icons.feathericons.ChevronDown
+import compose.icons.feathericons.ChevronRight
 import compose.icons.feathericons.ChevronUp
 import compose.icons.feathericons.Copy
 import compose.icons.feathericons.FileText
@@ -152,7 +153,7 @@ internal fun ChatInputBar(
     tokenProgress: Float = 0f,
     tokenEstimated: Boolean = false,
     tokenEstimatePending: Boolean = false,
-    tokenUsage: TokenUsageSummary? = null,
+    tokenUsage: TokenUsageSource? = null,
     onCompact: (() -> Unit)? = null,
     autoApprove: Boolean,
     onAutoApproveChange: (Boolean) -> Unit,
@@ -289,7 +290,6 @@ internal fun ChatInputBar(
                         onOpenModelSettings = onOpenModelSettings,
                         tokenUsage = tokenUsage,
                         tokenEstimatePending = tokenEstimatePending,
-                        tokenProgress = tokenProgress,
                         tokenEstimated = tokenEstimated,
                         onShowTokenUsage = { showToolsPanel = false; showTokenUsage = true }
                     )
@@ -365,6 +365,7 @@ internal fun ChatInputBar(
                         hasContent = hasContent,
                         isBusy = isBusy,
                         tokenProgress = tokenProgress,
+                        tokenPercent = tokenUsage?.contextPercent,
                         tokenEstimated = tokenEstimated,
                         tokenEstimatePending = tokenEstimatePending,
                         onSend = { showToolsPanel = false; onSend() },
@@ -390,7 +391,9 @@ internal fun ChatInputBar(
 
     if (showTokenUsage && tokenUsage != null) {
         TokenUsageSheet(
-            summary = tokenUsage,
+            source = tokenUsage,
+            sessionId = sessionId,
+            running = isBusy,
             pending = tokenEstimatePending,
             estimated = tokenEstimated,
             onCompact = onCompact,
@@ -413,9 +416,8 @@ private fun ComposerToolsPanel(
     sessionId: String,
     modelSwitchEnabled: Boolean,
     onOpenModelSettings: () -> Unit,
-    tokenUsage: TokenUsageSummary?,
+    tokenUsage: TokenUsageSource?,
     tokenEstimatePending: Boolean,
-    tokenProgress: Float,
     tokenEstimated: Boolean,
     onShowTokenUsage: () -> Unit
 ) {
@@ -529,21 +531,30 @@ private fun ComposerToolsPanel(
             if (tokenUsage != null) {
                 Row(
                     Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(Radius.md))
+                        .clip(RoundedCornerShape(Radius.mdLarge))
+                        .background(MaterialTheme.semanticColors.mutedSurface)
                         .clickable(onClick = onShowTokenUsage)
-                        .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
+                        .padding(horizontal = Spacing.sm, vertical = Spacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(FeatherIcons.BarChart2, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.token_panel_open), Modifier.weight(1f).padding(start = Spacing.sm),
-                        style = MaterialTheme.typography.bodySmall)
-                    if (!tokenEstimatePending && tokenProgress > 0f) {
-                        val prefix = if (tokenEstimated) "≈" else ""
-                        Text("$prefix${(tokenProgress.coerceIn(0f, 1f) * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
+                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(Spacing.lg))
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.token_panel_open), style = MaterialTheme.typography.labelLarge)
+                        val caption = when {
+                            tokenEstimatePending -> stringResource(R.string.chat_context_usage_calculating)
+                            tokenUsage.contextBudget > 0 -> stringResource(
+                                if (tokenEstimated) R.string.chat_context_usage_estimated else R.string.chat_context_usage,
+                                tokenUsage.contextPercent ?: 0L
+                            )
+                            else -> null
+                        }
+                        if (caption != null) Text(caption, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Icon(FeatherIcons.ChevronRight, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(Spacing.lg))
                 }
             }
         }
@@ -630,7 +641,8 @@ internal fun SendButton(
     tokenEstimated: Boolean,
     tokenEstimatePending: Boolean,
     onSend: () -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    tokenPercent: Long? = null
 ) {
     // AI 工作中：输入框为空显示停止按钮；有内容显示橙色发送（消息排队发送）；空闲时按常规发送按钮
     val showStop = isBusy && !hasContent
@@ -666,7 +678,7 @@ internal fun SendButton(
         } else if (clampedProgress > 0f) {
             val usageLabel = stringResource(
                 if (tokenEstimated) R.string.chat_context_usage_estimated else R.string.chat_context_usage,
-                (clampedProgress * 100).toInt()
+                tokenPercent ?: (clampedProgress * 100).toLong()
             )
             Canvas(
                 modifier = Modifier

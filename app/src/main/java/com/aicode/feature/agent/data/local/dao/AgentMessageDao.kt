@@ -6,10 +6,14 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.aicode.feature.agent.data.local.entity.AgentMessageEntity
+import com.aicode.feature.agent.presentation.BLANK_GLYPH_CODE_POINTS
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+
+// 截取预览前去掉常见空白和模型输出的填充字符，避免长串不可见前缀遮住正文。
+private val activityTrimChars = " \t\r\n\u00a0\u3000" + BLANK_GLYPH_CODE_POINTS.joinToString("")
 
 @Dao
 interface AgentMessageDao {
@@ -37,10 +41,41 @@ interface AgentMessageDao {
      * 走只读事务执行：一页可能横跨多个 CursorWindow，框架游标在翻页时会重跑语句，
      * 若此时同会话的消息被并发删除，窗口里的行数与首次计数的行数不再一致，
      * getString 会抛 "Couldn't read row N, col 0 from CursorWindow"。
+     * 同毫秒内按 rowid 取最新的 N 条，再按与 observeSessionActivity 一致的顺序展示。
      */
     @Transaction
-    @Query("SELECT * FROM (SELECT * FROM agent_messages WHERE sessionId = :sessionId AND (toolName IS NULL OR toolName != 'codex.team.log') ORDER BY timestamp DESC LIMIT :limit) ORDER BY timestamp ASC")
+    @Query("""
+        SELECT * FROM agent_messages WHERE rowid IN (
+            SELECT rowid FROM agent_messages
+            WHERE sessionId = :sessionId AND (toolName IS NULL OR toolName != 'codex.team.log')
+            ORDER BY timestamp DESC, rowid DESC LIMIT :limit
+        )
+        ORDER BY timestamp, rowid
+    """)
     fun getMessagesBySessionPaged(sessionId: String, limit: Int): Flow<List<AgentMessageEntity>>
+
+    /**
+     * 统计整个会话，不依赖聊天列表的分页。保留被压缩的原始历史，跳过内部摘要、锚点和团队日志。
+     * 只需辨认通知前缀和助手正文是否可见，不把工具输出、附件与思考过程读进内存。
+     */
+    @Transaction
+    @Query("""
+        SELECT id, role, timestamp, toolName,
+               CASE role WHEN 'USER' THEN substr(content, 1, 64)
+                         WHEN 'ASSISTANT' THEN substr(ltrim(content, :trimChars), 1, 64)
+                         ELSE '' END AS preview,
+               CASE WHEN attachmentsJson IS NOT NULL AND attachmentsJson NOT IN ('', '[]')
+                    THEN 1 ELSE 0 END AS hasAttachments,
+               inputTokens, cachedInputTokens, outputTokens, ttfbMillis, generationWindowMillis
+        FROM agent_messages
+        WHERE sessionId = :sessionId AND isContextSummary = 0 AND isCompactionMarker = 0
+          AND (toolName IS NULL OR toolName != 'codex.team.log')
+        ORDER BY timestamp, rowid
+    """)
+    fun observeSessionActivity(
+        sessionId: String,
+        trimChars: String = activityTrimChars
+    ): Flow<List<SessionActivityRow>>
 
     @Transaction
     @Query("SELECT content FROM agent_messages WHERE sessionId = :sessionId AND role = 'TOOL' AND toolName = 'codex.agents' ORDER BY timestamp ASC, id ASC")
@@ -462,6 +497,20 @@ interface AgentMessageDao {
     )
     suspend fun sessionStorageUsage(limit: Int): List<SessionStorageUsage>
 }
+
+data class SessionActivityRow(
+    val id: String,
+    val role: String,
+    val timestamp: Long,
+    val toolName: String?,
+    val preview: String,
+    val hasAttachments: Boolean,
+    val inputTokens: Int,
+    val cachedInputTokens: Int,
+    val outputTokens: Int,
+    val ttfbMillis: Int?,
+    val generationWindowMillis: Int?
+)
 
 /** 跨会话聊天记录搜索的命中投影（[AgentMessageDao.searchInWorkspace] 的投影）。 */
 data class ChatSearchMatch(

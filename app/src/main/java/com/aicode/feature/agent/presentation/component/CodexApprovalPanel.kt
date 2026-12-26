@@ -23,6 +23,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.aicode.R
 import com.aicode.core.theme.Radius
 import com.aicode.core.theme.Spacing
@@ -30,6 +33,32 @@ import com.aicode.core.ui.AppTextField
 import com.aicode.feature.agent.domain.codex.CodexApprovalDecision
 import com.aicode.feature.agent.domain.codex.CodexInputQuestion
 import com.aicode.feature.agent.domain.codex.PendingCodexApproval
+
+@Composable
+internal fun CodexQuestionDialog(
+    request: PendingCodexApproval,
+    member: String?,
+    onDecision: (CodexApprovalDecision) -> Unit
+) {
+    key(request.id) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+                securePolicy = if (request.questions.any { it.isSecret }) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit
+            )
+        ) {
+            CodexApprovalPanel(
+                request = request,
+                onDecision = onDecision,
+                member = member,
+                modifier = Modifier.widthIn(max = 560.dp).imePadding()
+            )
+        }
+    }
+}
 
 @Composable
 internal fun CodexApprovalPanel(
@@ -72,7 +101,7 @@ internal fun CodexApprovalPanel(
                         Text(request.command, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                     }
                     request.questions.forEach { question ->
-                        QuestionField(question) { answers[question.id] = it }
+                        key(question.id) { QuestionField(question) { answers[question.id] = it } }
                     }
                 }
                 Row(
@@ -82,7 +111,7 @@ internal fun CodexApprovalPanel(
                     if (request.questions.isNotEmpty()) {
                         AgentActionButton(stringResource(R.string.cx_approval_skip), { onDecision(CodexApprovalDecision.DECLINE) })
                         AgentActionButton(stringResource(R.string.cx_approval_submit), { request.submitAnswers?.invoke(answers.toMap()) },
-                            enabled = request.questions.all { it.accepts(answers[it.id]) })
+                            enabled = request.questions.all { it.accepts(answers[it.id]) }, tone = AgentActionTone.Success)
                     } else {
                         fun allowed(decision: CodexApprovalDecision) = decision in request.decisions
                         if (allowed(CodexApprovalDecision.DECLINE)) {

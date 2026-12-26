@@ -51,8 +51,8 @@ class GitRepository @Inject constructor(
         const val MAX_DIFF_FILE_BYTES = 2L * 1024 * 1024
     }
     /**
-     * 执行一条 `git` 子命令，返回合并后的 stdout+stderr 文本。仅用于只读命令（status/branches/log/remote 等）：
-     * 这些靠输出解析、容错，git 非零退出码不会让 UI 误判（解析得空罢了）。凭据由 `credential.helper=store`
+     * 仅用于可以按输出容错的只读命令（如历史记录）。状态、远端与写操作使用 gitChecked 校验退出码。
+     * 凭据由 `credential.helper=store`
      * 经凭据文件自动注入（见 [com.aicode.feature.credentials.data.repository.FileCredentialRepository]），
      * 不在此按命令塞 `http.extraHeader`。
      * 每条参数经 [shellQuote] 单引号转义，含空格/特殊字符的值（提交消息、含空格路径等）安全传递。
@@ -83,7 +83,7 @@ class GitRepository @Inject constructor(
         val candidates = mutableListOf(root)
         if (!executionModeHolder.capabilities().isRemoteEnvironment) {
             runCatching {
-                java.io.File(root).listFiles { f -> f.isDirectory }
+                java.io.File(root).listFiles { f -> f.isDirectory && java.io.File(f, ".git").exists() }
                     ?.sortedBy { it.name }
                     ?.forEach { candidates.add(it.absolutePath) }
             }
@@ -94,7 +94,11 @@ class GitRepository @Inject constructor(
     /** 指定路径是否处于 git 工作树内（用于仓库发现与手动指定校验）。 */
     suspend fun isGitRepo(path: String): Boolean {
         return runCatching {
-            engine.runCommandSyncUnbounded("git rev-parse --is-inside-work-tree", path).output.trim() == "true"
+            // 子目录即使只有父级是仓库也会返回 true。--show-prefix 在仓库根只输出空行。
+            val probe = if (path.trimEnd('/') == workspaceRepository.currentPath().trimEnd('/')) "git rev-parse --is-inside-work-tree"
+                else "git rev-parse --is-inside-work-tree --show-prefix"
+            val result = engine.runCommandSyncUnbounded(probe, path)
+            result.exitCode == 0 && !result.outputTruncated && result.output.trim() == "true"
         }.getOrElse { false }
     }
 
@@ -152,10 +156,7 @@ class GitRepository @Inject constructor(
     }
 
     /** 当前工作区是否处于一个 git 工作树内。SSH 未连接等异常时返回 false 而非抛出，避免 UI 崩溃。 */
-    suspend fun isRepo(): Boolean {
-        return runCatching { git("rev-parse", "--is-inside-work-tree").trim() == "true" }
-            .getOrElse { false }
-    }
+    suspend fun isRepo(): Boolean = isGitRepo(repoCwd())
 
     /** 容器是否就绪可执行 git 命令；未就绪时返回引导文案（供 Git 页在刷新前提示用户去终端页初始化）。 */
     fun notReadyHint(): String? = engine.notReadyHint()
@@ -177,14 +178,14 @@ class GitRepository @Inject constructor(
 
     /** 克隆远程仓库到当前工作区根目录（`git clone <url> .`）。据退出码判成败，失败抛 [GitCommandFailureException]。 */
     suspend fun cloneRepo(url: String): String =
-        gitCheckedWithTimeout(600_000L, "clone", url.trim(), ".")
+        gitCheckedWithTimeout(600_000L, "clone", "--", url.trim(), ".")
 
     /** 是否已配置至少一个远程仓库（`git remote` 输出非空）。拉取/推送前据此门控。 */
-    suspend fun hasRemote(): Boolean = git("remote").trim().isNotEmpty()
+    suspend fun hasRemote(): Boolean = gitChecked("remote").isNotBlank()
 
     /** `git status` 聚合视图。 */
     suspend fun status(): GitStatus {
-        val raw = git("status", "--porcelain=v1", "-b")
+        val raw = gitChecked("status", "--porcelain=v1", "-b")
         val lines = raw.split('\n').map { it.removeSuffix("\r") }
 
         var branch = "(unknown)"
@@ -200,7 +201,7 @@ class GitRepository @Inject constructor(
         for (line in lines) {
             if (line.isBlank()) continue
             if (line.startsWith("## ")) {
-                val header = line.removePrefix("## ")
+                val header = line.removePrefix("## ").removePrefix("No commits yet on ").removePrefix("Initial commit on ")
                 isDetached = header.startsWith("HEAD (no branch)")
                 val tracking = header.substringBefore(" [")
                 if (isDetached) {
@@ -220,12 +221,12 @@ class GitRepository @Inject constructor(
                 }
                 continue
             }
-            if (line.length < 3) continue
+            if (line.length < 4 || line[2] != ' ' || line[0] !in " MADRCUT?" || line[1] !in " MADRCUT?") continue
             val x = line[0]
             val y = line[1]
             val rawPath = line.substring(3)
-            // 重命名形如 "old -> new"，展示新路径。
-            val path = unquoteGitPath(rawPath.substringAfter(" -> ").trim())
+            // 普通文件名也可能包含箭头，只有重命名和复制记录才有两个路径。
+            val path = unquoteGitPath(if (x in "RC" || y in "RC") renameDestination(rawPath) else rawPath)
 
             if (x == '?' && y == '?') {
                 untracked.add(path)
@@ -356,7 +357,7 @@ class GitRepository @Inject constructor(
         val raw = runCatching {
             git(
                 "for-each-ref",
-                "--format=%(refname:short)\u001f%(objectname)\u001f%(HEAD)\u001f%(refname)\u001f%(upstream:short)\u001f%(upstream:track)",
+                "--format=%(refname:short)\u001f%(objectname)\u001f%(HEAD)\u001f%(refname)\u001f%(upstream:short)\u001f%(upstream:track)\u001f%(symref)",
                 "refs/heads", "refs/remotes", "refs/tags"
             )
         }.getOrDefault("")
@@ -373,6 +374,8 @@ class GitRepository @Inject constructor(
             val hash = parts[1]
             val isHead = parts[2].trim() == "*"
             val refname = parts[3]
+            // origin/HEAD 指向默认分支，不能当作独立远程分支展示或操作。
+            if (refname.startsWith("refs/remotes/") && !parts.getOrNull(6).isNullOrBlank()) continue
             val upstream = parts.getOrNull(4)?.ifBlank { null }
             val track = parts.getOrNull(5).orEmpty()
             val ahead = Regex("ahead (\\d+)").find(track)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -402,16 +405,30 @@ class GitRepository @Inject constructor(
         val raw = git("diff-tree", "--no-commit-id", "-r", "--root", "--name-status", "--no-renames", hash)
         return withContext(Dispatchers.Default) {
             raw.lineSequence().mapNotNull { line ->
-                val l = line.removeSuffix("\r").trim()
+                val l = line.removeSuffix("\r")
                 val tab = l.indexOf('\t')
                 if (l.isBlank() || tab < 0) null
                 else {
                     val status = l.substring(0, tab).trim()
-                    val path = unquoteGitPath(l.substring(tab + 1).trim())
+                    val path = unquoteGitPath(l.substring(tab + 1))
                     GitFileChange(path, status, staged = false)
                 }
             }.toList()
         }
+    }
+
+    private fun renameDestination(raw: String): String {
+        var quoted = false
+        var escaped = false
+        for ((index, c) in raw.withIndex()) {
+            when {
+                escaped -> escaped = false
+                c == '\\' && quoted -> escaped = true
+                c == '"' -> quoted = !quoted
+                !quoted && raw.startsWith(" -> ", index) -> return raw.substring(index + 4)
+            }
+        }
+        return raw
     }
 
     suspend fun stage(path: String) = gitChecked("add", "--", path)
@@ -471,7 +488,7 @@ class GitRepository @Inject constructor(
     suspend fun untrackedFilesIn(dir: String): List<String> {
         val raw = git("ls-files", "--others", "--exclude-standard", "--", dir)
         if (raw.isBlank() || raw.startsWith("fatal:")) return emptyList()
-        return raw.split('\n').mapNotNull { it.removeSuffix("\r").trim().ifBlank { null } }
+        return raw.split('\n').mapNotNull { it.removeSuffix("\r").ifEmpty { null } }
             .map { unquoteGitPath(it) }
     }
 

@@ -61,6 +61,42 @@ class GitRepositoryTest {
     }
 
     @Test
+    fun onlySuccessfulRepositoryProbesCount() = runTest {
+        assertTrue(createRepo("true\n\n").isGitRepo("$workPath/AiCodeX"))
+        assertFalse(createRepo("true\napp/\n").isGitRepo("$workPath/app"))
+        assertFalse(createRepo("true", 128).isRepo())
+        assertFalse(createRepo("true", null).isRepo())
+    }
+
+    @Test
+    fun statusDoesNotTreatErrorsAsFilesOrSplitArrowsInsideFilenames() = runTest {
+        val failure = runCatching { createRepo("fatal: bad object HEAD", 128).status() }.exceptionOrNull()
+        assertTrue(failure is GitCommandFailureException)
+        val status = createRepo("warning: test\n## No commits yet on main\n?? \"a -> b.txt\"\n" +
+            "R  \"old -> name\" -> \"new -> name\"").status()
+        assertEquals("main", status.branch)
+        assertEquals(listOf("a -> b.txt"), status.untracked)
+        assertEquals("new -> name", status.staged.single().path)
+        assertTrue(status.unstaged.isEmpty())
+    }
+
+    @Test
+    fun pathsWithOuterSpacesArePreservedAcrossGitViews() = runTest {
+        val path = " 带空格 -> name "
+        assertEquals(path, createRepo("## main\n?? $path\n").status().untracked.single())
+        assertEquals(path, createRepo("A\t$path\n").commitFiles("abc").single().path)
+        assertEquals(path, createRepo("$path\n").untrackedFilesIn("dir/").single())
+    }
+
+    @Test
+    fun remoteHeadAliasIsNotAnActionableBranch() = runTest {
+        val refs = createRepo("origin\u001f123\u001f \u001frefs/remotes/origin/HEAD\u001f\u001f\u001frefs/remotes/origin/main\n" +
+            "origin/main\u001f123\u001f \u001frefs/remotes/origin/main\u001f\u001f\u001f").loadAllRefs()
+        assertEquals(listOf("origin/main"), refs.branches.map { it.name })
+        assertEquals(1, refs.refsByCommit.getValue("123").size)
+    }
+
+    @Test
     fun discoverRepos_remoteMode_doesNotScanLocalFileSystem() = runTest {
         val engine = mockk<CommandEngine>()
         val workspace = mockk<WorkspaceRepository>()

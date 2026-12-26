@@ -95,7 +95,7 @@ private fun List<ChatRenderItem>.executionReport(): TurnReport {
     for (item in this) {
         if (!item.isChunkHeader || item.contentType == REASONING_CONTENT_TYPE) continue
         for (message in item.toolGroup ?: listOf(item.message)) {
-            if (message.isInterjection) continue
+            if (message.isSystemCardInTurn() || message.isPersistentInTurn()) continue
             steps++
             if (message.isError) failures++
             when (message.toolName) {
@@ -241,7 +241,7 @@ internal fun buildChatItems(
         // 这一截通常结尾就是上一轮的最终回复（窗口从某一轮中间切开）：它照旧常显，
         // 只有它的思考与更早的过程步骤折进折叠头，与完整轮次的呈现一致。
         val running = headKey == activeTurnKey
-        val resultId = if (running) null else leading.last().takeIf { it.isResultCandidate() }?.id
+        val resultId = if (running) null else leading.lastTurnEvent()?.takeIf { it.isResultCandidate() }?.id
         val expanded = turnOverrides[headKey] ?: running
         val inline = expanded && leading.any { it.isInterjection }
         val process = buildTurnProcessItems(leading, resultId, groupOverrides, inline)
@@ -264,9 +264,7 @@ internal fun buildChatItems(
     }
     for (turn in turns) {
         items += messageRenderItems(turn.userMessage)
-        val endAssistant = turn.messages.lastOrNull {
-            it.role == MessageRole.ASSISTANT && !it.isSystemCardInTurn()
-        }
+        val endAssistant = turn.messages.lastTurnEvent()?.takeIf { it.isResultCandidate() }
         val stableTurnKey = turnKeys[turn.userMessage.id] ?: turn.key
         val running = stableTurnKey == activeTurnKey
         val resultId = if (running) null else turn.messages.lastOrNull {
@@ -296,8 +294,11 @@ internal fun buildChatItems(
     return items
 }
 
+internal fun List<AgentUIMessage>.lastTurnEvent(): AgentUIMessage? =
+    lastOrNull { !it.isSystemCardInTurn() && (it.isInterjection || it.role == MessageRole.TOOL || it.isResultCandidate()) }
+
 private fun List<AgentUIMessage>.isIncompleteTurn(): Boolean {
-    val end = lastOrNull { !it.isSystemCardInTurn() && (it.isInterjection || it.role == MessageRole.TOOL || it.isResultCandidate()) }
+    val end = lastTurnEvent()
     return if (end == null) any { !it.isSystemCardInTurn() } else end.isInterjection || end.role == MessageRole.TOOL || end.isError
 }
 
@@ -308,11 +309,13 @@ internal fun flattenChatProcesses(items: List<ChatRenderItem>): List<ChatRenderI
             continue
         }
         val report = item.turnProcess.executionReport()
-        if (report.steps > 0 || item.turnHeader.running) {
+        val showHeader = report.steps > 0 || item.turnHeader.running
+        if (showHeader) {
             add(item.copy(turnProcess = emptyList(), turnHeader = item.turnHeader.copy(report = report)))
         }
         for (child in item.turnProcess) {
-            if (!item.turnHeader.expanded && child.contentType != REASONING_CONTENT_TYPE) continue
+            // 只有系统提示时没有可展开的轮头，仍要显示提示本身。
+            if (showHeader && !item.turnHeader.expanded && child.contentType != REASONING_CONTENT_TYPE) continue
             val group = child.toolGroup
             if (group == null) {
                 add(child)
@@ -351,7 +354,7 @@ internal fun splitChatTurns(messages: List<AgentUIMessage>): Pair<List<AgentUIMe
     var user: AgentUIMessage? = null
     var body: MutableList<AgentUIMessage>? = null
     for (message in messages) {
-        if (message.role == MessageRole.USER && !message.isInterjection && !message.isBackgroundNotification && !message.isCompactionMarker) {
+        if (message.role == MessageRole.USER && !message.isInterjection && !message.isSystemCardInTurn()) {
             user?.let { turns += ChatTurn(turnKeyOf(it.id), it, body?.toList().orEmpty()) }
             user = message
             body = ArrayList()
@@ -369,15 +372,21 @@ internal fun splitChatTurns(messages: List<AgentUIMessage>): Pair<List<AgentUIMe
  * 文件可能先于最后一条回复生成，折叠过程时仍需保留附件。
  */
 private fun AgentUIMessage.isPersistentInTurn(): Boolean =
-    isInterjection || !isSystemCardInTurn() && ((role == MessageRole.TOOL || role == MessageRole.ASSISTANT) && attachments.isNotEmpty() ||
-        (role == MessageRole.TOOL && (toolName == "codex.team.exchange" ||
-            (toolName == "codex.agents" && id.endsWith("_turn")))))
+    isInterjection || !isSystemCardInTurn() && when (role) {
+        MessageRole.USER -> false
+        MessageRole.ASSISTANT -> attachments.isNotEmpty()
+        MessageRole.TOOL -> isPersistentTool(id, toolName, attachments.isNotEmpty())
+    }
+
+internal fun isPersistentTool(id: String, toolName: String?, hasAttachments: Boolean): Boolean =
+    hasAttachments || toolName == "codex.team.exchange" ||
+        (toolName == "codex.agents" && id.endsWith("_turn"))
 
 /**
  * 系统注入的卡片型消息（后台通知条 / 压缩标记·摘要·失败）：折进轮过程，且不得被选为
  * 轮「结果」或轮末耗时锚点——压缩摘要是 ASSISTANT 角色，不排除会顶掉真正的回复正文。
  */
-private fun AgentUIMessage.isSystemCardInTurn(): Boolean =
+internal fun AgentUIMessage.isSystemCardInTurn(): Boolean =
     isCompactionMarker || isContextSummary || isCompactionFailure || isBackgroundNotification
 
 /** 能否作为一轮的「结果」：最后一条有可见正文的普通助手消息（系统卡片不算，见 [isSystemCardInTurn]）。 */
@@ -456,7 +465,7 @@ private fun buildTurnProcessItems(
                         contentType = REASONING_CONTENT_TYPE,
                     )
                 }
-                if (message.content.hasVisibleContent() || message.reasoning.isNullOrEmpty()) {
+                if (message.content.hasVisibleContent()) {
                     out += messageRenderItems(message).map { it.copy(reasoningVisible = false) }
                 }
             }

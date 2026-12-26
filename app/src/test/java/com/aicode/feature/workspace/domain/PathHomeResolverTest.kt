@@ -35,6 +35,18 @@ class PathHomeResolverTest {
     // ---------- home()：取源与回退 ----------
 
     @Test
+    fun home_rejectsDiagnosticsAndRelativePathsBeforeExpandingWorkspace() {
+        val resolver = newResolver(ExecutionMode.LOCAL_PROOT)
+        for (value in listOf("libc: warning\n/root", "/root\nwarning", "root", "/home/../tmp", "")) {
+            resolver.containerHome = value
+            assertEquals("/root/workspace/.aicode/attachments/a.jpg",
+                resolver.expandHome("~/workspace/.aicode/attachments/a.jpg"))
+        }
+        resolver.containerHome = "/home/My User"
+        assertEquals("/home/My User/workspace", resolver.expandHome("~/workspace"))
+    }
+
+    @Test
     fun home_localMode_containerHomeUnknown_fallsBackToRoot() {
         val resolver = newResolver(ExecutionMode.LOCAL_PROOT)
         every { remoteSshConnection.remoteHome } returns null

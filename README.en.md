@@ -53,7 +53,7 @@ AiCodex is a modified version of the open-source [AiCode](https://github.com/jie
 - **Models & reasoning effort** — Model picker for quick switching across providers; reasoning effort adjustable (none / minimal / low / medium / high / xhigh / max), with Fast mode
 - **Parallel subagents** — Spawn subagents with their own isolated context to research, review or compare approaches in the background without blocking the current chat; custom roles, models and tool sets supported
 - **Auto-approve & tool permissions** — Auto-approve toggle and per-tool authorization rules; project/global rules participate in Codex command and file approvals, DENY first
-- **Root tools** — Optional Android Root switch runs commands via device su, approved individually each time, with command limits, timeouts and output caps
+- **Root tools** — Choose per-command confirmation, read-only workspace access, or full Android Root access. Full access runs Root commands without individual prompts. With auto-approve also enabled, browser results that pass safety checks go directly to Codex, including external page text, screenshots and console logs.
 
 ### Development Environment
 

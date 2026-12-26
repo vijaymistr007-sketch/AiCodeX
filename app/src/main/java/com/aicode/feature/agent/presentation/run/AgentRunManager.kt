@@ -2015,7 +2015,14 @@ class AgentRunManager @Inject constructor(
                             is CodexEvent.BrowserCall -> if (codex.ownsTurn(ev.threadId, ev.turnId)) {
                                 val operation = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                                     codexBrowser.get().handle(sessionId, browserToken, codex, ev,
-                                        autoApprove = agentEngineSettings.autoApprove())
+                                        autoApprove = agentEngineSettings.autoApprove(),
+                                        autoApproveStillEnabled = { agentEngineSettings.autoApprove() },
+                                        fullAccessForExport = {
+                                            // 本轮开始和回传时都必须已启用完整 Root 权限。
+                                            rootEnabled && rootExecutionMode == RootExecutionMode.FULL_ACCESS &&
+                                                rootAccessManager.isEnabled() &&
+                                                rootAccessManager.executionMode() == RootExecutionMode.FULL_ACCESS
+                                        })
                                     persistedToolMessage = true
                                 }
                                 dispatchTool(ev.requestId, operation)

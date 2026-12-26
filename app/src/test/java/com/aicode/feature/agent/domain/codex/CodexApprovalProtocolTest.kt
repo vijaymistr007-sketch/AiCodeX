@@ -120,6 +120,32 @@ class CodexApprovalProtocolTest {
         assertTrue(response["answers"].toString().contains("choice"))
     }
 
+    @Test fun unansweredChoicesAreNeverSubmittedEvenWhenRulesAllowTheRequest() = runBlocking {
+        val manager = CodexApprovalManager(1_000)
+        val request = CodexServerRequest(JsonPrimitive(9), CodexMethods.USER_INPUT_REQUEST, buildJsonObject {
+            putJsonArray("questions") {
+                add(buildJsonObject {
+                    put("id", "choice")
+                    put("question", "选择")
+                    putJsonArray("options") { add(buildJsonObject { put("label", "A") }) }
+                })
+                add(buildJsonObject { put("id", "detail"); put("question", "补充说明") })
+            }
+        })
+        val task = async(start = CoroutineStart.UNDISPATCHED) {
+            manager.reply("s", request, allowedByRule = true, label = label)
+        }
+        val pending = manager.pendingRequests.value.single()
+        val submit = requireNotNull(pending.submitAnswers)
+        submit(mapOf("choice" to "A"))
+        submit(mapOf("choice" to "B", "detail" to "x"))
+        submit(mapOf("choice" to "A", "detail" to "  "))
+        assertEquals(pending.id, manager.pendingRequest.value?.id)
+        manager.resolve(pending.id, CodexApprovalDecision.DECLINE)
+        assertEquals("{}", task.await()["answers"].toString())
+        assertTrue(manager.pendingRequests.value.isEmpty())
+    }
+
     @Test fun permissionsUseRequestedScopeAndPreserveStringIds() = runBlocking {
         val manager = CodexApprovalManager(1000)
         val request = CodexServerRequest(JsonPrimitive("a7"), CodexMethods.PERMISSIONS_APPROVAL, buildJsonObject {

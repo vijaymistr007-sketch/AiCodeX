@@ -113,9 +113,9 @@ fun GitScreen(
         }
     }
 
-    var showCommitDialog by remember { mutableStateOf(false) }
-    var showPullConfirm by remember { mutableStateOf(false) }
-    var showMasterRenameConfirm by remember { mutableStateOf(false) }
+    var showCommitDialog by remember(state.currentRepo) { mutableStateOf(false) }
+    var showPullConfirm by remember(state.currentRepo) { mutableStateOf(false) }
+    var showMasterRenameConfirm by remember(state.currentRepo) { mutableStateOf(false) }
 
     // 三个 tab 的滚动状态统一提升到页面层，聚合出「是否正在滚动」用于底部 tab 栏滚动弱化。
     val statusListState = rememberLazyListState()
@@ -153,7 +153,7 @@ fun GitScreen(
                         val currentRepo = state.currentRepo
                         if (currentRepo != null) {
                             Row(
-                                modifier = Modifier.clickable { viewModel.showRepoPicker() },
+                                modifier = Modifier.clickable(enabled = !state.operationInProgress) { viewModel.showRepoPicker() },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
@@ -191,7 +191,7 @@ fun GitScreen(
                     IconButton(onClick = onNavigateToCredentials) {
                         Icon(FeatherIcons.Key, contentDescription = stringResource(R.string.git_credentials_and_identity))
                     }
-                    IconButton(onClick = { viewModel.refresh() }, enabled = !state.busy) {
+                    IconButton(onClick = { viewModel.refresh() }, enabled = !state.operationInProgress) {
                         Icon(FeatherIcons.RefreshCw, contentDescription = stringResource(R.string.git_refresh))
                     }
                 }
@@ -218,7 +218,7 @@ fun GitScreen(
                     when (GitTab.entries[page]) {
                         GitTab.STATUS -> StatusTab(
                             status = state.status,
-                            busy = state.busy,
+                            busy = state.operationInProgress,
                             hasRemote = state.hasRemote,
                             hasIdentity = state.hasIdentity,
                             stashes = state.stashes,

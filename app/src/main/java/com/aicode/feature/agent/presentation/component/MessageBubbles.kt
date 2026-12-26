@@ -63,7 +63,6 @@ import com.aicode.core.ui.ExpandableChevronIcon
 import com.aicode.feature.agent.presentation.AgentUIMessage
 import com.aicode.feature.agent.presentation.hasVisibleContent
 import com.aicode.feature.agent.presentation.MessageRole
-import com.aicode.feature.agent.presentation.isInterjection
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.AlertCircle
 import compose.icons.feathericons.Check
@@ -104,43 +103,18 @@ internal data class TurnUsage(
 /**
  * 把消息按「用户消息 → 下一个用户消息之前」切成轮。
  *
- * 轮末判定：其后第一条消息是用户消息，或它就是列表末条且本轮已结束（[lastTurnFinished]，
- * 由 agent 是否空闲给出）。仍在生成中的末轮不计入——耗时与用量都要等本轮收工才成立。
- *
- * 上下文压缩插入的锚点/摘要落在轮内（压缩发生在请求前），若参与划分会把轮起点算到压缩
- * 时刻上，故先剔除。
+ * 与聊天折叠头共用轮次边界。插话不会开启新轮，但必须等插话后的回复才能结算。
+ * 纯思考和空正文仍可携带用量，不能把耗时和用量挂在这些没有操作行的消息上。
  */
 private fun splitTurns(messages: List<AgentUIMessage>, lastTurnFinished: Boolean): List<AgentTurn> {
-    val turnMessages = messages.filter {
-        !it.isInterjection && !it.isCompactionMarker && !it.isContextSummary && !it.isCompactionFailure
+    val turns = splitChatTurns(messages).second
+    return turns.mapIndexedNotNull { index, turn ->
+        if (index == turns.lastIndex && !lastTurnFinished) return@mapIndexedNotNull null
+        val end = turn.messages.lastTurnEvent()?.takeIf { it.isResultCandidate() }
+            ?: return@mapIndexedNotNull null
+        val assistants = turn.messages.filter { it.role == MessageRole.ASSISTANT && !it.isSystemCardInTurn() }
+        AgentTurn(turn.userMessage.timestamp, assistants, end)
     }
-    if (turnMessages.isEmpty()) return emptyList()
-    val turns = mutableListOf<AgentTurn>()
-    var turnStart: Long? = null
-    var assistants = mutableListOf<AgentUIMessage>()
-    turnMessages.forEachIndexed { index, message ->
-        when (message.role) {
-            MessageRole.USER -> {
-                turnStart = message.timestamp
-                assistants = mutableListOf()
-            }
-            MessageRole.ASSISTANT -> {
-                val start = turnStart ?: return@forEachIndexed
-                assistants += message
-                val isTurnEnd = if (index == turnMessages.lastIndex) {
-                    lastTurnFinished
-                } else {
-                    turnMessages[index + 1].role == MessageRole.USER
-                }
-                if (isTurnEnd) {
-                    turns += AgentTurn(start, assistants.toList(), message)
-                    assistants = mutableListOf()
-                }
-            }
-            MessageRole.TOOL -> Unit
-        }
-    }
-    return turns
 }
 
 /**

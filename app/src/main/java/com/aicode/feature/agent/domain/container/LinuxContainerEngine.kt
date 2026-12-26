@@ -35,6 +35,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
+// PRoot 启动时 Android 会把这条诊断写入合并输出。只忽略开头的完整匹配，
+// 保留命令正文、Git diff 中的同名文本和其他错误。
+internal fun BoundedOutput.appendCapturedLine(text: String) {
+    if (totalChars == 0L && text == "libc: Access denied finding property \"ro.debuggable\"") return
+    append(text)
+    append("\n")
+}
+
 /**
  * 本地 PRoot 容器命令执行后端，实现 [CommandEngine]。
  *
@@ -424,8 +432,7 @@ class LinuxContainerEngine @Inject constructor(
                     try {
                         while (true) {
                             val line = reader.readLine() ?: break
-                            output.append(if (line.truncated) "${line.text}\n$LINE_TRUNCATED_NOTE" else line.text)
-                            output.append("\n")
+                            output.appendCapturedLine(if (line.truncated) "${line.text}\n$LINE_TRUNCATED_NOTE" else line.text)
                         }
                         exitCode = runInterruptible { process.waitFor() }
                     } finally {
@@ -687,9 +694,9 @@ class LinuxContainerEngine @Inject constructor(
     /** 查容器内 $HOME 并缓存到 [com.aicode.feature.workspace.domain.PathHomeResolver]，供各工具展开 ~。 */
     private suspend fun refreshContainerHome() {
         runCatching {
-            val result = execCaptured("echo \$HOME", projectPath = null, timeoutMs = 3000)
-            val home = result.output.trim().ifEmpty { null }
-            if (home != null) pathHomeResolver.containerHome = home
+            val result = execCaptured("printf '%s\\n' \"\$HOME\"", projectPath = null, timeoutMs = 3000)
+            pathHomeResolver.containerHome = result.output.removeSuffix("\n")
+                .takeIf { result.exitCode == 0 && !result.truncated }
         }.onFailure { FileLogger.w(TAG, "查容器 \$HOME 失败", it) }
     }
 
@@ -1314,9 +1321,13 @@ class LinuxContainerEngine @Inject constructor(
             // Git 页因此一直显示「未初始化」。容器是单用户沙盒，不存在跨用户仓库，全量放行是安全的。
             // 用 GIT_CONFIG_COUNT 注入而非写进 .gitconfig：对已初始化的旧容器也立即生效，且不改用户配置文件。
             // Git 页 / 终端 / agent 都经此环境启动，一处覆盖全部本地 git 入口。
-            "GIT_CONFIG_COUNT" to "1",
+            // PRoot --link2symlink 把 Git 创建对象时的硬链接模拟为绝对路径。
+            // 临时克隆目录移走后链接就失效，改用 Git 自带的 rename 落盘。
+            "GIT_CONFIG_COUNT" to "2",
             "GIT_CONFIG_KEY_0" to "safe.directory",
             "GIT_CONFIG_VALUE_0" to "*",
+            "GIT_CONFIG_KEY_1" to "core.createObject",
+            "GIT_CONFIG_VALUE_1" to "rename",
             "TERM" to "xterm-256color",
             "LANG" to "C.UTF-8",
             // 时区跟随手机：容器镜像默认写死 UTC（/etc/localtime → Etc/UTC），注入 TZ 后

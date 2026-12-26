@@ -118,14 +118,26 @@ internal class BrowserRequest(args: JsonObject) {
 internal fun BrowserRequest.metadataOnly(url: String) =
     action == "listTabs" || (action == "status" && (url.isEmpty() || url == "about:blank"))
 
-internal fun BrowserRequest.requiresExportConfirmation(autoApprove: Boolean, localPage: Boolean, url: String = ""): Boolean {
+internal fun BrowserRequest.requiresExportConfirmation(
+    autoApprove: Boolean, localPage: Boolean, url: String = "", fullAccess: Boolean = false
+): Boolean {
     if (!exports || !autoApprove) return exports
-    if (localPage || action == "listTabs") return false
+    if (fullAccess || localPage || action == "listTabs") return false
     if (action !in setOf("getBackbone", "getText", "links", "find", "pageInfo", "wait")) return true
     val page = runCatching { webUri(url) }.getOrNull() ?: return true
     val search = URI(BrowserManager.SEARCH_ENGINE_URL)
     return page.scheme != search.scheme || !page.rawAuthority.equals(search.rawAuthority, ignoreCase = true) ||
         page.rawPath != search.rawPath || page.rawQuery.orEmpty().split('&').none { it.startsWith("q=") && it.length > 2 }
+}
+
+// 网页加载、截图期间可能关闭自动审批。新开启的授权也不能追溯到手动发起的操作。
+internal suspend fun BrowserRequest.confirmBeforeExport(
+    autoApprove: Boolean, localPage: Boolean, url: String,
+    autoApproveStillEnabled: suspend () -> Boolean, fullAccessForExport: suspend () -> Boolean
+): Boolean {
+    if (!exports || !autoApprove) return exports
+    if (!autoApproveStillEnabled()) return true
+    return requiresExportConfirmation(true, localPage, url, fullAccess = !localPage && fullAccessForExport())
 }
 
 internal fun isLoopbackBrowserUrl(url: String): Boolean {
@@ -160,7 +172,9 @@ class CodexBrowserExecutor @Inject constructor(
 
     suspend fun handle(
         sessionId: String, token: BrowserWorkspaceToken?, codex: CodexSession,
-        event: CodexEvent.BrowserCall, autoApprove: Boolean = false
+        event: CodexEvent.BrowserCall, autoApprove: Boolean = false,
+        autoApproveStillEnabled: suspend () -> Boolean = { autoApprove },
+        fullAccessForExport: suspend () -> Boolean = { false }
     ) {
         var action = "browser"
         var replied = false
@@ -230,7 +244,7 @@ class CodexBrowserExecutor @Inject constructor(
                 workspace.requireCurrent(token)
                 failure = R.string.codex_web_changed
                 check(codex.ownsTurn(event.threadId, event.turnId) && browser.state.value.tabs == state.tabs && browser.state.value.activeTabId == state.activeTabId)
-                val confirmExport = request.requiresExportConfirmation(autoApprove, metadata || local != null || isLoopbackBrowserUrl(url), url)
+                val localPage = metadata || local != null || isLoopbackBrowserUrl(url)
                 val result = if (manual) {
                     require(state.activeTabId.isNotBlank())
                     val handoff = workspace.beginHandoff(BrowserForeground(sessionId, token, state.activeTabId))
@@ -255,9 +269,9 @@ class CodexBrowserExecutor @Inject constructor(
                             failure = if (request.url != null) R.string.codex_web_navigation else R.string.codex_web_failed
                             if (metadata && action == "status") BrowserOutput(context.getString(R.string.codex_web_empty))
                             else execute(request, state.activeTabId.ifBlank { null }, token, state.url,
-                                compactBackbone = !confirmExport && local == null && !isLoopbackBrowserUrl(url)).also {
+                                compactBackbone = !localPage && !request.requiresExportConfirmation(autoApprove, localPage, url)).also {
                                 val page = browser.state.value
-                                val showPreview = action in previewActions || (action == "screenshot" && !confirmExport)
+                                val showPreview = action in previewActions || (action == "screenshot" && autoApprove && localPage)
                                 if (showPreview && page.workspaceToken === token && !page.loading &&
                                     page.error == null && page.activeTabId.isNotBlank() &&
                                     runCatching { webUri(page.url) }.isSuccess && codex.ownsTurn(event.threadId, event.turnId)) {
@@ -270,6 +284,10 @@ class CodexBrowserExecutor @Inject constructor(
                 }
                 workspace.requireCurrent(token)
                 failure = R.string.codex_web_failed
+                // 网页操作可能耗时，回传前再检查授权。页面、凭据、工作区和回合校验仍然适用。
+                val confirmExport = request.confirmBeforeExport(
+                    autoApprove, localPage, url, autoApproveStillEnabled, fullAccessForExport
+                )
                 if (confirmExport) {
                     val preview = context.getString(R.string.codex_web_preview, action, result.text)
                     record(preview, result.image)

@@ -1,6 +1,7 @@
 package com.aicode.feature.agent.presentation.run
 
 import com.aicode.feature.agent.domain.tool.browser.sameBrowserOrigin
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonObject
@@ -12,6 +13,33 @@ import org.junit.Test
 
 class BrowserExportConfirmationTest {
     private fun request(action: String) = BrowserRequest(JsonObject(mapOf("action" to JsonPrimitive(action))))
+
+    @Test fun disablingAutoApprovalWhileWaitingRequiresConfirmationEvenOnLocalPages() = runBlocking {
+        val page = request("getText")
+        val url = "https://example.org/docs"
+        for (local in listOf(true, false)) {
+            assertTrue(page.confirmBeforeExport(true, local, url, { false }, { error("no Root check") }))
+            assertTrue(page.confirmBeforeExport(false, local, url, { true }, { true }))
+        }
+        assertFalse(page.confirmBeforeExport(true, true, url, { true }, { error("no Root check") }))
+        assertTrue(page.confirmBeforeExport(true, false, url, { true }, { false }))
+        assertFalse(page.confirmBeforeExport(true, false, url, { true }, { true }))
+        assertFalse(request("reload").confirmBeforeExport(false, false, url, { false }, { false }))
+    }
+
+    @Test fun fullAccessAndAutoApprovalTogetherCoverAllBrowserResults() {
+        val url = "https://example.org/docs"
+        val requests = listOf("status", "getText", "getBackbone", "pageInfo", "links", "console", "screenshot")
+            .map(::request) + listOf("find", "wait").map {
+                BrowserRequest(JsonObject(mapOf("action" to JsonPrimitive(it), "value" to JsonPrimitive("ready"))))
+            }
+        for (item in requests) {
+            assertFalse(item.action, item.requiresExportConfirmation(true, false, url, fullAccess = true))
+            assertTrue(item.action, item.requiresExportConfirmation(false, false, url, fullAccess = true))
+            assertTrue(item.action, item.requiresExportConfirmation(true, false, url, fullAccess = false))
+        }
+        assertFalse(request("listTabs").requiresExportConfirmation(true, false, url, fullAccess = true))
+    }
 
     @Test fun pageExportsSkipConfirmationForAutoApprovedLocalAndLoopbackPages() {
         for (action in listOf("status", "getText", "getBackbone", "console", "screenshot")) {
