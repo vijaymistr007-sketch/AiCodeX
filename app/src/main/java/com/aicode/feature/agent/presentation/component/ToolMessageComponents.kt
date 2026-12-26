@@ -181,6 +181,18 @@ internal fun ToolMessageBody(
     onExpandedChange: ((Boolean) -> Unit)? = null,
     onToggle: (() -> Unit)? = null
 ) {
+    if (message.toolName == "codex.commentary") {
+        Column(Modifier.fillMaxWidth().padding(vertical = Spacing.xs)
+            .clip(RoundedCornerShape(ChatStyle.cardCorner))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.06f))
+            .padding(Spacing.md)) {
+            ReplyLabel(isProgress = true)
+            SelectionContainer {
+                Text(message.content, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        return
+    }
     if (message.toolName == "codex.agents") {
         val snapshot = androidx.compose.runtime.remember(message.content) { parseAgentSnapshot(message.content) }
         if (snapshot != null) {

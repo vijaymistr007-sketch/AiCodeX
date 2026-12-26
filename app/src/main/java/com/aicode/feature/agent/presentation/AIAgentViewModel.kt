@@ -267,6 +267,7 @@ class AIAgentViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val agentStates: StateFlow<Map<String, AgentUIState>> = agentRunManager.agentStates
+    internal val browserChatPreview get() = agentRunManager.browserChatPreview
 
     val completedSessions: StateFlow<Set<String>> = agentRunManager.completedSessions
 

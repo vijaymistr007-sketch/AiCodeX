@@ -86,9 +86,10 @@ internal fun StartupBrandSplash(onFinished: () -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         buildAnnotatedString {
-                            append("AiCode")
+                            val brand = stringResource(R.string.app_name)
+                            append(brand.dropLast(1))
                             withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)) {
-                                append("X")
+                                append(brand.takeLast(1))
                             }
                         },
                         fontSize = 30.sp,

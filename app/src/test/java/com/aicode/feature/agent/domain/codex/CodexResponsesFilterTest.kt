@@ -52,6 +52,14 @@ class CodexResponsesFilterTest {
             CodexModelProfile(canDisable = true, efforts = setOf("low", "high", "max")).cliEfforts())
     }
 
+    @Test fun deepSeekOnlyAcceptsApplyPatchAsCustomTool() {
+        val allowed = """{"type":"custom","name":"apply_patch"},{"type":"function","name":"exec_command"}"""
+        val other = """{"type":"custom","name":"exec"}"""
+        val group = """{"type":"namespace","name":"collaboration","tools":[$other]}"""
+        fun request(tools: String) = Json.parseToJsonElement("""{"model":"deepseek-flash","tools":[$tools]}""").jsonObject
+        assertEquals(request(allowed), providerRequest(request("$allowed,$other,$group")))
+    }
+
     @Test fun nativeChildTaskBecomesTextWithoutChangingReasoningOrToolResults() {
         val task = """{"type":"agent_message","author":"/root","recipient":"/root/git_inspection","content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/git_inspection\nSender: /root\nPayload:\n"},{"type":"encrypted_content","encrypted_content":"Inspect files. https://example.org"}]}"""
         val expected = """{"type":"message","role":"user","content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/git_inspection\nSender: /root\nPayload:\nInspect files. https://example.org"}]}"""

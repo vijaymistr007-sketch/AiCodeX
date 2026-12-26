@@ -29,6 +29,7 @@ data class CodexCliRelease(val version: String, val notes: String, val available
 
 private const val BUNDLED = "0.179.0" // scripts/prepare-codex.py
 private const val MAX_BINARY = 512L * 1024 * 1024
+private const val HOST = "codex-code-mode-host"
 private val shaPattern = Regex("[a-fA-F0-9]{64}")
 private val stable = Regex("""(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}""")
 private val mutex = Mutex()
@@ -45,7 +46,7 @@ internal data class CodexPackage(
     fun release(current: String) = CodexCliRelease(version, notes, newer(version, current))
 
     companion object {
-        fun parse(text: String, abi: String): CodexPackage {
+        fun parse(text: String, abi: String, host: Boolean = false): CodexPackage {
             val json = Json.parseToJsonElement(text).jsonObject
             require(json["draft"] == JsonPrimitive(false) && json["prerelease"] == JsonPrimitive(false))
             val tag = json.getValue("tag_name").jsonPrimitive.content
@@ -56,7 +57,8 @@ internal data class CodexPackage(
                 "x86_64" -> "x86_64"
                 else -> error("Unsupported Codex ABI")
             }
-            val member = "codex-$arch-unknown-linux-musl"
+            val program = if (host) HOST else "codex"
+            val member = "$program-$arch-unknown-linux-musl"
             val name = "$member.tar.gz"
             val asset = json.getValue("assets").jsonArray.map { it.jsonObject }.single {
                 it["name"] == JsonPrimitive(name)
@@ -82,7 +84,7 @@ internal data class CodexPackage(
         }
         val header = ByteArray(20)
         binary.inputStream().use { java.io.DataInputStream(it).readFully(header) }
-        val machine = if (member.startsWith("codex-aarch64-")) 183 else 62
+        val machine = if (member.endsWith("-aarch64-unknown-linux-musl")) 183 else 62
         require(header.take(6) == listOf<Byte>(127, 69, 76, 70, 2, 1) &&
             header[18] == machine.toByte() && header[19] == 0.toByte()) { "Invalid Codex ELF" }
     }
@@ -106,19 +108,20 @@ class CodexCliUpdater @Inject internal constructor(private val installer: Contai
         }
     }
 
-    private fun latest(): CodexPackage {
+    private fun latest(): Pair<CodexPackage, CodexPackage> {
         val data = java.io.ByteArrayOutputStream()
         fetch("https://api.github.com/repos/openai/codex/releases/latest") { it.transferBounded(data, 2L * 1024 * 1024) }
-        return CodexPackage.parse(data.toString("UTF-8"), deviceAbi)
+        val text = data.toString("UTF-8")
+        return CodexPackage.parse(text, deviceAbi) to CodexPackage.parse(text, deviceAbi, host = true)
     }
 
     suspend fun check(): CodexCliRelease = withContext(Dispatchers.IO) {
-        val pkg = latest()
+        val pkg = latest().first
         mutex.withLock { pkg.release(CodexStore(installer.aicodeDir, deviceAbi).currentVersion()) }
     }
 
     suspend fun install(release: CodexCliRelease): Unit = withContext(Dispatchers.IO) {
-        val pkg = latest()
+        val (pkg, host) = latest()
         require(release.available && pkg.version == release.version) { "Stale Codex release" }
         val store = CodexStore(installer.aicodeDir, deviceAbi)
         require(pkg.release(store.currentVersion()).available)
@@ -130,9 +133,18 @@ class CodexCliUpdater @Inject internal constructor(private val installer: Contai
             try {
                 pkg.unpack(archive, binary)
                 val hash = sha256(binary)
-                mutex.withLock {
-                    currentCoroutineContext().ensureActive()
-                    store.activate(pkg.version, binary, hash)
+                fetch(host.url) { it.save(archive, host.size) }
+                currentCoroutineContext().ensureActive()
+                val helper = store.temp()
+                try {
+                    host.unpack(archive, helper)
+                    val hostHash = sha256(helper)
+                    mutex.withLock {
+                        currentCoroutineContext().ensureActive()
+                        store.activate(pkg.version, binary, hash, helper, hostHash)
+                    }
+                } finally {
+                    helper.delete()
                 }
             } finally {
                 binary.delete()
@@ -154,10 +166,15 @@ internal object BuiltinCodex {
             mutex.withLock {
                 val abi = deviceAbi
                 val store = CodexStore(installer.aicodeDir, abi)
-                val asset = "codex/$abi/codex"
-                val target = store.updated()?.second ?: store.bundled(force,
-                    assets.open("$asset.sha256").bufferedReader().use { it.readText().trim() },
-                ) { assets.open(asset, AssetManager.ACCESS_STREAMING) }
+                fun install(name: String): File {
+                    val asset = "codex/$abi/$name"
+                    val hash = assets.open("$asset.sha256").bufferedReader().use { it.readText().trim() }
+                    return store.bundled(force, hash, name) { assets.open(asset, AssetManager.ACCESS_STREAMING) }
+                }
+                val target = store.updated()?.second ?: run {
+                    install(HOST)
+                    install("codex")
+                }
                 installer.containerPathFor(target)
             }
         }
@@ -178,38 +195,44 @@ internal class CodexStore(private val root: File, private val abi: String) {
     fun currentVersion() = updated()?.first ?: BUNDLED
 
     fun updated(): Pair<String, File>? = try {
-        if (!Files.isRegularFile(marker.toPath(), NOFOLLOW_LINKS) || marker.length() !in 1..128L) null
+        if (!Files.isRegularFile(marker.toPath(), NOFOLLOW_LINKS) || marker.length() !in 1..192L) null
         else {
-            val record = marker.readText()
-            val version = record.substringBefore(':')
-            val hash = record.substringAfter(':')
-            if (stable.matches(version) && newer(version, BUNDLED) && shaPattern.matches(hash)) {
-                val file = File(dir, "codex-$version")
-                if (valid(file, hash)) version to file else null
+            val record = marker.readText().split(':')
+            val version = record.first()
+            if (record.size == 3 && stable.matches(version) && newer(version, BUNDLED) &&
+                shaPattern.matches(record[1]) && shaPattern.matches(record[2])) {
+                val release = File(dir, version)
+                val file = File(release, "codex-$version")
+                if (Files.isDirectory(release.toPath(), NOFOLLOW_LINKS) && valid(file, record[1]) &&
+                    valid(File(release, HOST), record[2])) version to file else null
             } else null
         }
     } catch (_: IOException) {
         null
     }
 
-    fun activate(version: String, binary: File, hash: String) {
-        require(stable.matches(version) && newer(version, currentVersion()) && shaPattern.matches(hash))
+    fun activate(version: String, binary: File, hash: String, helper: File, hostHash: String) {
+        require(stable.matches(version) && newer(version, currentVersion()) &&
+            shaPattern.matches(hash) && shaPattern.matches(hostHash))
+        val release = File(dir, version)
+        check(release.mkdir() || Files.isDirectory(release.toPath(), NOFOLLOW_LINKS))
         val record = temp()
         try {
             record.outputStream().use {
-                it.write("$version:$hash".toByteArray())
+                it.write("$version:$hash:$hostHash".toByteArray())
                 it.fd.sync()
             }
-            publish(binary, File(dir, "codex-$version"))
+            publish(helper, File(release, HOST))
+            publish(binary, File(release, "codex-$version"))
             Files.move(record.toPath(), marker.toPath(), ATOMIC_MOVE)
         } finally {
             record.delete()
         }
     }
 
-    fun bundled(force: Boolean, expected: String, open: () -> InputStream): File {
-        require(shaPattern.matches(expected))
-        val target = File(dir, "codex")
+    fun bundled(force: Boolean, expected: String, name: String = "codex", open: () -> InputStream): File {
+        require(shaPattern.matches(expected) && (name == "codex" || name == HOST))
+        val target = File(dir, name)
         if (force || !valid(target, expected)) {
             val tmp = temp()
             try {

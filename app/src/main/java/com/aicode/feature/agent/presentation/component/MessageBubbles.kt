@@ -345,6 +345,7 @@ internal fun AgentMessageItem(
                 // 助手消息左对齐，用户消息右对齐
                 horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
             ) {
+                if (message.role == MessageRole.ASSISTANT && isChunkHeader) ReplyLabel()
                 if (hasContent || message.role == MessageRole.TOOL) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically
@@ -561,6 +562,7 @@ internal fun AgentMessageItem(
  */
 @Composable
 internal fun TurnCollapseHeader(
+    report: TurnReport,
     running: Boolean,
     incomplete: Boolean,
     durationMs: Long?,
@@ -568,48 +570,64 @@ internal fun TurnCollapseHeader(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val warning = incomplete || report.failures > 0
+    val accent = when {
+        warning -> MaterialTheme.colorScheme.error
+        running -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.semanticColors.success
+    }
+    val status = when {
+        running -> stringResource(R.string.chat_turn_running)
+        incomplete -> stringResource(R.string.chat_turn_incomplete)
+        durationMs != null -> stringResource(R.string.chat_turn_completed, formatTaskDuration(durationMs))
+        else -> stringResource(R.string.chat_turn_completed_plain)
+    }
+    val metrics = listOfNotNull(
+        if (report.steps > 0) stringResource(R.string.chat_report_steps, report.steps) else null,
+        if (report.commands > 0) stringResource(R.string.chat_report_commands, report.commands) else null,
+        if (report.edits > 0) stringResource(R.string.chat_report_edits, report.edits) else null,
+        if (report.failures > 0) stringResource(R.string.chat_report_failures, report.failures) else null
+    ).joinToString("  ·  ")
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = Spacing.xs)
             .chatCard()
-            .heightIn(min = 44.dp)
-            .padding(horizontal = Spacing.md)
+            .heightIn(min = 52.dp)
             .clickable(
+                enabled = report.steps > 0,
                 onClickLabel = stringResource(
                     if (expanded) R.string.common_collapse_action else R.string.common_expand
                 ),
                 onClick = onToggle
-            ),
+            )
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (incomplete) {
-            Icon(FeatherIcons.AlertCircle, null, Modifier.size(Spacing.lg), tint = MaterialTheme.colorScheme.error)
-        } else {
-            Box(Modifier.size(Spacing.lg).background(
-                if (running) MaterialTheme.semanticColors.success else MaterialTheme.colorScheme.secondary,
-                CircleShape
-            ), contentAlignment = Alignment.Center) {
-                if (!running) Icon(FeatherIcons.Check, null, Modifier.size(Spacing.md), tint = MaterialTheme.colorScheme.surface)
+        Box(Modifier.size(32.dp).background(accent.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
+            when {
+                warning -> Icon(FeatherIcons.AlertCircle, null, Modifier.size(18.dp), tint = accent)
+                running -> TypingDots(color = accent, dotSize = 4.dp, announce = false)
+                else -> Icon(FeatherIcons.Check, null, Modifier.size(18.dp), tint = accent)
             }
         }
-        Spacer(Modifier.width(Spacing.lg))
-        Text(
-            text = when {
-                running -> stringResource(R.string.chat_turn_running)
-                incomplete -> stringResource(R.string.chat_turn_incomplete)
-                durationMs != null -> stringResource(R.string.chat_turn_completed, formatTaskDuration(durationMs))
-                // 拿不到耗时（被窗口截断的半轮、消息缺时间戳）时只说「已完成」，不留空档
-                else -> stringResource(R.string.chat_turn_completed_plain)
-            },
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Spacer(Modifier.width(Spacing.sm))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = if (report.steps == 0) status else "${stringResource(R.string.chat_report_title)}  ·  $status",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (metrics.isNotEmpty()) Text(metrics, style = MaterialTheme.typography.bodySmall,
+                color = if (warning) accent else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!expanded && !report.preview.isNullOrBlank()) {
+                Text(report.preview, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Spacer(Modifier.width(Spacing.xs))
-        ExpandableChevronIcon(
+        if (report.steps > 0) ExpandableChevronIcon(
             expanded = expanded,
             style = ChevronRotationStyle.RIGHT_DOWN,
             contentDescription = if (expanded) stringResource(R.string.common_collapse_action) else stringResource(R.string.common_expand),

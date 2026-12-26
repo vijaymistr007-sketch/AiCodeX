@@ -20,6 +20,21 @@ import org.junit.Test
  * 构建时过程项归入 [ChatRenderItem.turnProcess]，随后展开为独立列表项，保持追加与分页前后的布局结构稳定。
  */
 class ToolGroupExpansionTest {
+    @Test fun reasoningStaysIndependentOfActivityExpansion() {
+        val answer = assistant("a").copy(reasoning = "摘要")
+        val plain = flattenChatProcesses(items(listOf(user("u"), answer)))
+        assertEquals(listOf("u", "a#reasoning", "a"), plain.map { it.key })
+        val messages = listOf(user("u"), tool("note").copy(toolName = "codex.commentary", content = "检查中"),
+            tool("t1").copy(toolName = "codex.exec"), tool("t2").copy(toolName = "codex.fileChange", isError = true), answer)
+        for (expanded in listOf(true, false)) {
+            val rendered = flattenChatProcesses(items(messages, turnOverrides = mapOf("turn:u" to expanded)))
+            assertEquals(TurnReport(3, 1, 1, 1, "检查中"), rendered.header().turnHeader!!.report)
+            assertEquals(1, rendered.count { it.key == "a#reasoning" })
+            assertEquals(expanded, rendered.any { it.key == "note" })
+            assertFalse(rendered.last().reasoningVisible)
+        }
+    }
+
 
     private fun user(id: String) =
         AgentUIMessage(id = id, role = MessageRole.USER, content = "hi")

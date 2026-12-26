@@ -78,10 +78,20 @@ internal object ChatStyle {
 }
 
 @Composable
-internal fun chatUserBubbleColor(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+internal fun chatUserBubbleColor(): Color = MaterialTheme.colorScheme.primaryContainer
 
 @Composable
-internal fun chatUserBubbleTextColor(): Color = MaterialTheme.colorScheme.onSurface
+internal fun chatUserBubbleTextColor(): Color = MaterialTheme.colorScheme.onPrimaryContainer
+
+@Composable
+internal fun ReplyLabel(isProgress: Boolean = false) {
+    Text(
+        text = stringResource(if (isProgress) R.string.chat_report_progress else R.string.chat_reply_title),
+        style = MaterialTheme.typography.labelMedium,
+        color = if (isProgress) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(bottom = Spacing.sm)
+    )
+}
 
 @Composable
 internal fun chatHairlineColor(): Color = MaterialTheme.semanticColors.subtleBorder

@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -186,6 +187,7 @@ internal fun ChatInputBar(
         }
     }
     val inputFocus = remember { FocusRequester() }
+    var composerFocused by remember { mutableStateOf(false) }
     val updateDraft: (TextFieldValue) -> Unit = { new ->
         val changed = new.text != inputFieldValue.text
         inputFieldValue = new
@@ -296,6 +298,8 @@ internal fun ChatInputBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .chatCard(Radius.xl)
+                        .border(1.dp, if (composerFocused) MaterialTheme.colorScheme.primary else chatHairlineColor(),
+                            RoundedCornerShape(Radius.xl))
                         .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
                 ) {
                 PendingAttachmentPreviewList(
@@ -331,7 +335,10 @@ internal fun ChatInputBar(
                             .weight(1f)
                             .heightIn(min = INPUT_FIELD_MIN_HEIGHT, max = INPUT_FIELD_MAX_HEIGHT)
                             .focusRequester(inputFocus)
-                            .onFocusChanged { if (it.isFocused) showToolsPanel = false },
+                            .onFocusChanged {
+                                composerFocused = it.isFocused
+                                if (it.isFocused) showToolsPanel = false
+                            },
                         placeholder = {
                             Text(
                                 stringResource(if (isBusy) R.string.chat_queue_hint else R.string.chat_edit_dialog_hint),

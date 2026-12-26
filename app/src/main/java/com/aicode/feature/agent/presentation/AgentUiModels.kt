@@ -170,7 +170,8 @@ data class StreamingAssistantMessage(
     val settled: Boolean = false,
     val reasoningStartMs: Long? = null,
     val reasoningEndMs: Long? = null,
-    val persisted: Boolean = false
+    val persisted: Boolean = false,
+    val isProgress: Boolean = false
 )
 
 @Immutable

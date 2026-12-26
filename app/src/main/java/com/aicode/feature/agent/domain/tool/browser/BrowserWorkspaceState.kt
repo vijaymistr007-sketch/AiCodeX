@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 class BrowserWorkspaceToken internal constructor(internal val workspaceRef: WorkspaceRef? = null)
 
 internal class BrowserForeground(val sessionId: String, val token: BrowserWorkspaceToken, val tabId: String)
+internal class BrowserChatPreview(val target: BrowserForeground, val url: String, val action: String)
 internal class BrowserHandoff(val target: BrowserForeground) {
     val id = UUID.randomUUID().toString()
     val completed = CompletableDeferred<Boolean>()
@@ -34,6 +35,16 @@ class BrowserWorkspaceState @Inject constructor() {
     internal val backendChanges = _backendChanges.asStateFlow()
     private val _handoff = MutableStateFlow<BrowserHandoff?>(null)
     internal val handoff = _handoff.asStateFlow()
+    private val _chatPreview = MutableStateFlow<BrowserChatPreview?>(null)
+    internal val chatPreview = _chatPreview.asStateFlow()
+
+    internal fun showChatPreview(preview: BrowserChatPreview) = synchronized(lock) {
+        if (isCurrent(preview.target.token) && _handoff.value == null) _chatPreview.value = preview
+    }
+
+    internal fun clearChatPreview(sessionId: String? = null) = synchronized(lock) {
+        if (sessionId == null || _chatPreview.value?.target?.sessionId == sessionId) _chatPreview.value = null
+    }
 
     internal suspend fun withManualPreview(token: BrowserWorkspaceToken, block: suspend () -> Unit) {
         modelCalls.withLock {
@@ -46,6 +57,7 @@ class BrowserWorkspaceState @Inject constructor() {
     internal fun beginHandoff(target: BrowserForeground): BrowserHandoff = synchronized(lock) {
         requireCurrent(target.token)
         check(_handoff.value == null)
+        clearChatPreview()
         BrowserHandoff(target).also { _handoff.value = it }
     }
 
@@ -74,6 +86,7 @@ class BrowserWorkspaceState @Inject constructor() {
     }
 
     internal fun invalidate() = synchronized(lock) {
+        clearChatPreview()
         if (_token.value != null) {
             cleanupPending = true
             _token.value = null

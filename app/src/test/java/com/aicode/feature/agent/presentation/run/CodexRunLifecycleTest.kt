@@ -21,6 +21,21 @@ import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
 
 class CodexRunLifecycleTest {
+    @Test fun progressIsConsumedOnceAndNeverTakesTheAnswer() {
+        val reply = CodexTurnReply()
+        reply.message("first", Json.parseToJsonElement("""{"phase":"commentary","text":"准备检查"}""").jsonObject)
+        assertEquals("准备检查", reply.takeProgress())
+        assertNull(reply.takeProgress(beforeTool = true))
+        reply.append("second", "正在检查")
+        assertNull(reply.takeProgress())
+        assertEquals("正在检查", reply.takeProgress(beforeTool = true))
+        reply.toolStarted()
+        assertNull(reply.result())
+        reply.message("end", Json.parseToJsonElement("""{"phase":"final_answer","text":"结果"}""").jsonObject)
+        assertNull(reply.takeProgress(beforeTool = true))
+        assertEquals("结果", reply.result())
+    }
+
     @Test fun completionReplacesPartialDeltasWithoutRepeatingProgress() {
         val reply = CodexTurnReply()
         reply.append("p", "正在写入")
@@ -72,7 +87,7 @@ class CodexRunLifecycleTest {
             reply.append("a", "abcdefghij")
             if (tick.ready(n.toLong(), reply.length)) count++
         }
-        assertTrue(count in 40..65)
+        assertTrue(count in 90..105)
         assertTrue(tick.ready(10_000L, reply.length, force = true))
         assertEquals("abcdefghij".repeat(10_000), reply.result())
     }

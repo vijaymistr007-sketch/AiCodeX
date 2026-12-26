@@ -75,7 +75,38 @@ internal data class TurnHeaderState(
     val incomplete: Boolean,
     /** 展开态（已含用户手动覆盖的结果）。 */
     val expanded: Boolean,
+    val report: TurnReport = TurnReport(),
 )
+
+internal data class TurnReport(
+    val steps: Int = 0,
+    val commands: Int = 0,
+    val edits: Int = 0,
+    val failures: Int = 0,
+    val preview: String? = null,
+)
+
+private fun List<ChatRenderItem>.executionReport(): TurnReport {
+    var steps = 0
+    var commands = 0
+    var edits = 0
+    var failures = 0
+    var preview: String? = null
+    for (item in this) {
+        if (!item.isChunkHeader || item.contentType == REASONING_CONTENT_TYPE) continue
+        for (message in item.toolGroup ?: listOf(item.message)) {
+            if (message.isInterjection) continue
+            steps++
+            if (message.isError) failures++
+            when (message.toolName) {
+                "codex.exec", "bash", "terminal" -> commands++
+                "codex.fileChange" -> edits++
+                "codex.commentary" -> preview = message.content.take(180).trim()
+            }
+        }
+    }
+    return TurnReport(steps, commands, edits, failures, preview)
+}
 
 /**
  * 该消息是否参与「连续工具调用」分组。
@@ -87,7 +118,7 @@ internal data class TurnHeaderState(
  * 折进「N 次工具调用」后随分组默认收起，等于把发来的文件藏起来；留作顶层 item 才常显。
  */
 private fun AgentUIMessage.isGroupableTool(): Boolean =
-    role == MessageRole.TOOL && !isCompactionFailure && !isContextSummary &&
+    role == MessageRole.TOOL && toolName != "codex.commentary" && !isCompactionFailure && !isContextSummary &&
         !isCompactionMarker && !isBackgroundNotification && !isPersistentInTurn()
 
 /** 分组标识：取组内首条消息 id，保证一批工具调用在追加过程中 item key 稳定（不会重建导致视口跳动）。 */
@@ -276,9 +307,12 @@ internal fun flattenChatProcesses(items: List<ChatRenderItem>): List<ChatRenderI
             add(item)
             continue
         }
-        add(item.copy(turnProcess = emptyList()))
-        if (!item.turnHeader.expanded) continue
+        val report = item.turnProcess.executionReport()
+        if (report.steps > 0 || item.turnHeader.running) {
+            add(item.copy(turnProcess = emptyList(), turnHeader = item.turnHeader.copy(report = report)))
+        }
         for (child in item.turnProcess) {
+            if (!item.turnHeader.expanded && child.contentType != REASONING_CONTENT_TYPE) continue
             val group = child.toolGroup
             if (group == null) {
                 add(child)

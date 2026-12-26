@@ -54,7 +54,7 @@ fun CodexPromptSection(
     var draft by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     var feedback by rememberSaveable { mutableStateOf<String?>(null) }
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     val original by produceState<String?>(null) {
         value = withContext(Dispatchers.IO) {
@@ -70,20 +70,34 @@ fun CodexPromptSection(
         verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = Spacing.xs) {
-            listOf("Codex 内置", "全局指令", "做事说明").forEachIndexed { index, title ->
+            listOf("CLI 原文", "全局指令", "应用附加说明").forEachIndexed { index, title ->
                 Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(title) })
             }
         }
         if (selectedTab == 0) SettingsGroup {
-            Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                Text("Codex 内置提示词", style = type.titleSmall, color = colors.primary)
-                Text(if (basePrompt == null) "0.179.0 · 官方默认" else "0.179.0 · 自定义",
+            Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) prompt@{
+                Text("Codex CLI 0.179.0 · 内置基础提示词", style = type.titleSmall, color = colors.primary)
+                Text(if (basePrompt == null) "当前未覆盖，由 CLI 按模型选择指令。" else "已启用自定义基础提示词。原文不受影响。",
                     style = type.labelMedium, color = subtle)
-                Text("保存或恢复默认后，仅对新会话生效。", style = type.bodySmall, color = subtle)
+                Text("来源：codex-rs/models-manager/prompt.md。此处展示随安装包提供的原文，不包含模型专属指令、项目规则或应用附加说明。在线升级 CLI 后版本可能不同。", style = type.bodySmall, color = subtle)
                 val source = original
                 if (source.isNullOrEmpty()) {
                     Text(if (source == null) "正在读取原文…" else "未找到内置提示词资源，请检查安装包。")
                 } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { editing = !editing }) {
+                            Text(if (editing) "返回只读原文" else "编辑自定义提示词")
+                        }
+                        TextButton(onClick = {
+                            context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(
+                                android.content.ClipData.newPlainText("Codex CLI 0.179.0", source))
+                        }) { Text("复制原文") }
+                    }
+                    if (!editing) {
+                        SelectionContainer { Text(source, style = type.bodyMedium) }
+                        return@prompt
+                    }
+                    Text("自定义基础提示词 · 保存或恢复默认仅对新会话生效。", style = type.bodySmall, color = subtle)
                     val saved = basePrompt ?: source
                     val text = draft ?: saved
                     val changed = text != saved
@@ -128,18 +142,11 @@ fun CodexPromptSection(
                             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("取消") } }
                         )
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起默认原文" else "预览默认原文") }
-                        TextButton(onClick = {
-                            context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(
-                                android.content.ClipData.newPlainText("Codex 0.179.0", if (expanded) source else text))
-                        }) { Text(if (expanded) "复制默认原文" else "复制全文") }
-                    }
-                    if (expanded) {
-                        SelectionContainer { Text(source, style = type.bodyMedium) }
-                    }
+                    TextButton(onClick = {
+                        context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("AiCodeX", text))
+                    }) { Text("复制自定义全文") }
                 }
-                Text("实际会话还会使用模型专属指令和项目规则。", style = type.bodySmall, color = subtle)
             }
         }
         if (selectedTab == 1) {
@@ -221,8 +228,8 @@ fun CodexPromptSection(
         if (selectedTab == 2) {
             SettingsGroup {
                 Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    Text("Codex 做事说明", style = type.titleSmall, color = colors.primary)
-                    Text("每次 Codex 会话都会带上这段说明，用来约束执行流程、工具使用和最终回复格式。", style = type.bodySmall, color = subtle)
+                    Text("AiCodeX 附加说明", style = type.titleSmall, color = colors.primary)
+                    Text("这段做事说明由 AiCodeX 作为 developerInstructions 附加，不属于 CLI 内置原文。", style = type.bodySmall, color = subtle)
                     SelectionContainer { Text(CODEX_DEVELOPER_INSTRUCTIONS, style = type.bodyMedium) }
                     TextButton(onClick = {
                         context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(

@@ -24,6 +24,27 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class BrowserPreviewTest {
+    @Test fun chatPreviewIsClearedOnHandoffAndWorkspaceChange() {
+        val state = BrowserWorkspaceState()
+        val target = BrowserForeground("one", requireNotNull(state.token.value), "tab")
+        val preview = BrowserChatPreview(target, "https://example.org", "navigate")
+        state.showChatPreview(preview)
+        state.clearChatPreview("other")
+        assertEquals(preview, state.chatPreview.value)
+        val handoff = state.beginHandoff(target)
+        assertNull(state.chatPreview.value)
+        state.showChatPreview(preview)
+        assertNull(state.chatPreview.value)
+        state.completeHandoff(handoff.id, true)
+        state.showChatPreview(preview)
+        state.clearChatPreview("one")
+        assertNull(state.chatPreview.value)
+        state.showChatPreview(preview)
+        state.invalidate()
+        state.showChatPreview(preview)
+        assertNull(state.chatPreview.value)
+    }
+
     @get:Rule val temp = TemporaryFolder()
 
     @Test fun normalizesOnlyWorkspaceHtml() {

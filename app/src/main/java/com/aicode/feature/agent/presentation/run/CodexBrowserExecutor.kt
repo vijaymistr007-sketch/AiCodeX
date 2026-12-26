@@ -14,6 +14,8 @@ import com.aicode.feature.agent.domain.session.MessagePersistenceUseCase
 import com.aicode.feature.agent.domain.tool.browser.BrowserHostUnavailableException
 import com.aicode.feature.agent.domain.tool.browser.BrowserManager
 import com.aicode.feature.agent.domain.tool.browser.BrowserForeground
+import com.aicode.feature.agent.domain.tool.browser.BrowserChatPreview
+import com.aicode.feature.agent.domain.tool.browser.SAFE_BROWSER_PAGE
 import com.aicode.feature.agent.domain.tool.browser.StaleBrowserWorkspaceException
 import com.aicode.feature.agent.domain.tool.browser.workspaceHtml
 import com.aicode.feature.agent.domain.tool.browser.BrowserWorkspaceState
@@ -247,10 +249,22 @@ class CodexBrowserExecutor @Inject constructor(
                             val current = browser.state.value
                             check(current.activeTabId == state.activeTabId && current.url == state.url)
                             check(current.tabs == state.tabs && workspace.handoff.value == null)
+                            if (workspace.chatPreview.value?.target?.sessionId != sessionId || !request.exports) {
+                                workspace.clearChatPreview()
+                            }
                             failure = if (request.url != null) R.string.codex_web_navigation else R.string.codex_web_failed
                             if (metadata && action == "status") BrowserOutput(context.getString(R.string.codex_web_empty))
                             else execute(request, state.activeTabId.ifBlank { null }, token, state.url,
-                                compactBackbone = !confirmExport && local == null && !isLoopbackBrowserUrl(url))
+                                compactBackbone = !confirmExport && local == null && !isLoopbackBrowserUrl(url)).also {
+                                val page = browser.state.value
+                                val showPreview = action in previewActions || (action == "screenshot" && !confirmExport)
+                                if (showPreview && page.workspaceToken === token && !page.loading &&
+                                    page.error == null && page.activeTabId.isNotBlank() &&
+                                    runCatching { webUri(page.url) }.isSuccess && codex.ownsTurn(event.threadId, event.turnId)) {
+                                    workspace.showChatPreview(BrowserChatPreview(
+                                        BrowserForeground(sessionId, token, page.activeTabId), page.url, action))
+                                }
+                            }
                         }
                     }
                 }
@@ -343,7 +357,7 @@ class CodexBrowserExecutor @Inject constructor(
         require(!tab.isNullOrBlank())
         suspend fun safePage() {
             browser.checkDocument(tab, url)
-            if (browser.evaluateJavaScript("if (location.href !== ${JsonPrimitive(url)}) return false; $SAFE_PAGE", tab) != "true") {
+            if (browser.evaluateJavaScript("if (location.href !== ${JsonPrimitive(url)}) return false; $SAFE_BROWSER_PAGE", tab) != "true") {
                 throw BrowserPageCheckException()
             }
             browser.checkDocument(tab, url)
@@ -451,8 +465,7 @@ class CodexBrowserExecutor @Inject constructor(
                 canvasCount: canvases.length, canvasSizes: Array.from(canvases).slice(0, 12).map(c => [c.width, c.height]),
                 viewport: [innerWidth, innerHeight], webgpuApi: !!navigator.gpu};
         }"""
-        const val SAFE_PAGE = """return /^https?:$/.test(location.protocol) && !Array.from(document.querySelectorAll('input,textarea,select,[contenteditable=true]')).some(el =>
-            /passw|secret|token|api.?key|credential|otp|one-time|cc-|pin\b|密码|验证码|密钥/i.test([el.type,el.id,el.name,el.autocomplete,el.placeholder,el.getAttribute('aria-label')].join(' ')));"""
+        val previewActions = setOf("navigate", "newTab", "search", "back", "forward", "click", "scroll", "wait", "pageInfo")
         const val INTERACT = """function(sel, value, select) {
             if (!/^https?:$/.test(location.protocol)) return false;
             const el = sel.startsWith('ref=') ? (window.__bicodeRefs || {})[sel.slice(4)] :

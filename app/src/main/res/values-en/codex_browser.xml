@@ -1,4 +1,5 @@
 <resources>
+    <string name="codex_web_chat_preview">Browser preview · Local only · %1$s</string>
     <string name="codex_web_handoff_prompt">Sign in or verify your identity in the browser</string>
     <string name="codex_web_handoff_open">Open browser</string>
     <string name="codex_web_run">Allow this browser action? Session approval covers only this thread, workspace, origin and read action. Reject requests involving credentials.</string>

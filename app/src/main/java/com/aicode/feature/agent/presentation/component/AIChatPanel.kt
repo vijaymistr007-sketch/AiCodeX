@@ -240,6 +240,7 @@ fun AIChatPanel(
     // 子代理卡片：状态与动作经 CompositionLocal 下发给 task 工具行，避免逐层透传。
 
     val currentSessionId by viewModel.currentSessionId.collectAsStateWithLifecycle()
+    val browserPreview by viewModel.browserChatPreview.collectAsStateWithLifecycle()
     // 显示投影只服务本机会话；单独 collect 一份避免与下方外部会话问答状态的作用域交叉。
     val displayExternalSession by viewModel.activeExternalSession.collectAsStateWithLifecycle()
     // 插件聊天显示转化：只在当前本机会话的已完成助手消息上做纯文本投影，不写回消息本身。
@@ -1039,6 +1040,7 @@ fun AIChatPanel(
         when {
             header != null -> {
                 TurnCollapseHeader(
+                    report = header.report,
                     running = header.running,
                     incomplete = header.incomplete,
                     durationMs = header.endMessageId?.let { taskDurations[it] },
@@ -1325,6 +1327,7 @@ fun AIChatPanel(
                                 item(key = assistant.messageId, contentType = MessageRole.ASSISTANT.name) {
                                     if (team != null) TeamLeadLabel()
                                     StreamingBubble(
+                                        isProgress = assistant.isProgress,
                                         text = if (assistant == lastStreamingAssistant) typewriter.value else assistant.content,
                                         cache = markdownCache,
                                         streamingCacheKey = "${assistant.messageId}:content",
@@ -1364,6 +1367,9 @@ fun AIChatPanel(
                         // 把 tailKind 编进 key/contentType，状态一变就重建该节点，避免错误复用。
                         item(key = "__active__:$tailKind", contentType = "tail:$tailKind") {
                             Column {
+                                browserPreview?.takeIf {
+                                    isBusy && displayExternalSession == null && it.target.sessionId == currentSessionId
+                                }?.let { BrowserPreviewCard(it) }
                                 when (tailKind) {
                                     TailKind.THINKING -> ThinkingBubble(label = thinkingLabel)
                                     TailKind.QUEUED -> Box(Modifier)

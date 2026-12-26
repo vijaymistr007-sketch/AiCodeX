@@ -1,4 +1,5 @@
 <resources>
+    <string name="codex_web_chat_preview">浏览器预览 · 仅本机 · %1$s</string>
     <string name="codex_web_handoff_prompt">请在浏览器中完成登录或验证</string>
     <string name="codex_web_handoff_open">去浏览器</string>
     <string name="codex_web_run">允许此浏览器操作？会话授权仅限当前线程、工作区、来源和同一只读操作。涉及凭据请拒绝。</string>

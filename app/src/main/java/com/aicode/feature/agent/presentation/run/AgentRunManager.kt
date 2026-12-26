@@ -512,6 +512,8 @@ class AgentRunManager @Inject constructor(
         return RunContext(backend, bound, browserTokenFor(bound))
     }
 
+    internal val browserChatPreview get() = executionBackendRegistry.browserWorkspaceState.chatPreview
+
     private fun browserTokenFor(workspace: Workspace): BrowserWorkspaceToken? =
         workspaceRepository.bindBrowserWorkspace(workspace.ref)
 
@@ -1369,7 +1371,9 @@ class AgentRunManager @Inject constructor(
                     val summary = reasoning.toString().removePrefix(savedSummary)
                     val content = draftText()
                     if (summary.isBlank() && content.isEmpty()) return
-                    updateStreamingAssistant(sessionId, streamId) { it.copy(content = content, reasoning = summary) }
+                    updateStreamingAssistant(sessionId, streamId) {
+                        it.copy(content = content, reasoning = summary, isProgress = reply.isProgress)
+                    }
                 }
 
                 suspend fun startToolItem(item: JsonObject, toolName: String, toolArgs: String, itemId: String = itemIdOf(item)) {
@@ -1413,7 +1417,13 @@ class AgentRunManager @Inject constructor(
                     val id = "${assistantId}_$key"
                     messagePersistenceUseCase.persist(sessionId, MessageRole.TOOL, body,
                         id = id, toolCallId = id, toolName = name, isContextExcluded = true)
-                    persistedToolMessage = true
+                    if (name != "codex.commentary") persistedToolMessage = true
+                }
+
+                suspend fun saveCommentary(itemId: String, beforeTool: Boolean = false) {
+                    val update = reply.takeProgress(beforeTool) ?: return
+                    progress("codex.commentary", update, "commentary_$itemId")
+                    updateStreamingAssistant(sessionId, streamId) { it.copy(content = "", isProgress = false) }
                 }
 
                 val pendingDiffs = mutableMapOf<String, String>()
@@ -1609,7 +1619,7 @@ class AgentRunManager @Inject constructor(
                             is CodexEvent.AgentMessageDelta -> {
                                 if (ev.threadId == codex.threadId) {
                                     reply.append(ev.itemId, ev.delta)
-                                    refreshAssistant()
+                                    refreshAssistant(force = reply.length == ev.delta.length)
                                 }
                             }
                             is CodexEvent.ReasoningDelta -> {
@@ -1633,7 +1643,10 @@ class AgentRunManager @Inject constructor(
                                     if (itemTypeOf(item) in setOf("fileChange", "commandExecution")) attemptedFileWork = true
                                     when (itemTypeOf(item)) {
                                         "agentMessage" -> reply.message(itemId, item)
-                                        "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch" -> reply.toolStarted()
+                                        "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch" -> {
+                                            saveCommentary(itemId, beforeTool = true)
+                                            reply.toolStarted()
+                                        }
                                     }
                                     perFile.observe(item, false, rewindFiles)
                                     snapshot.observe(item, false, rewindFiles)
@@ -1760,6 +1773,7 @@ class AgentRunManager @Inject constructor(
                                     }
                                     "agentMessage" -> {
                                         reply.message(itemId, item)
+                                        saveCommentary(itemId)
                                         refreshAssistant(force = true)
                                     }
                                     else -> if (itemTypeOf(item).contains("mcp", ignoreCase = true)) {
@@ -2225,7 +2239,7 @@ class AgentRunManager @Inject constructor(
                     val settledAt = System.currentTimeMillis()
                     updateStreamingAssistant(sessionId, streamId) {
                         it.copy(
-                            content = content, reasoning = reasoningText, settled = true, persisted = true,
+                            content = content, reasoning = reasoningText, settled = true, persisted = true, isProgress = false,
                             reasoningEndMs = if (it.reasoningStartMs != null && it.reasoningEndMs == null) settledAt else it.reasoningEndMs
                         )
                     }
@@ -2256,6 +2270,7 @@ class AgentRunManager @Inject constructor(
                             codex.retireTurn(expectedTurn.await())
                         }
                         collector.join()
+                        executionBackendRegistry.browserWorkspaceState.clearChatPreview(sessionId)
                         finishMembers()
                         if (expectedTurn.isCompleted && expectedTurn.await().isNotEmpty()) {
                             recordCodexUsage(sessionId, codex, expectedTurn.await(), usageStatus, startedAt)

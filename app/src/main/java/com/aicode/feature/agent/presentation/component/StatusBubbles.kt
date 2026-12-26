@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.TextSelectionColors
@@ -53,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -60,6 +63,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +75,8 @@ import com.aicode.R
 import com.aicode.core.theme.Spacing
 import com.aicode.feature.agent.domain.provider.RetryErrorInfo
 import com.aicode.feature.agent.domain.provider.RetryErrorKind
+import com.aicode.feature.agent.domain.tool.browser.BrowserChatPreview
+import com.aicode.feature.browser.presentation.BrowserViewModel
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.AlertCircle
 import com.aicode.core.ui.ExpandableChevronIcon
@@ -79,6 +85,39 @@ import compose.icons.feathericons.Key
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
+
+@Composable
+internal fun BrowserPreviewCard(preview: BrowserChatPreview) {
+    val model: BrowserViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    var frame by remember(preview) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var expanded by remember(preview.target.sessionId) { mutableStateOf(false) }
+    LaunchedEffect(preview) {
+        frame = try {
+            kotlinx.coroutines.withTimeoutOrNull(1200L) { model.browserManager.chatThumbnail(preview) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val bitmap = frame ?: return
+    val label = stringResource(R.string.codex_web_chat_preview, preview.action)
+    Column(Modifier.fillMaxWidth().padding(vertical = Spacing.xs).chatCard()
+        .clickable { expanded = !expanded }.padding(Spacing.md)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary)
+            ExpandableChevronIcon(expanded = expanded,
+                contentDescription = stringResource(if (expanded) R.string.common_collapse else R.string.common_expand),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 18.dp)
+        }
+        Spacer(Modifier.height(Spacing.sm))
+        Image(bitmap.asImageBitmap(), contentDescription = label,
+            modifier = Modifier.fillMaxWidth().height(if (expanded) 380.dp else 154.dp)
+                .clip(RoundedCornerShape(ChatStyle.panelCorner)).background(chatMutedSurfaceColor()),
+            alignment = Alignment.TopCenter, contentScale = if (expanded) ContentScale.Fit else ContentScale.Crop)
+    }
+}
 
 /** 涟漪高光一个来回的周期（ms）。 */
 private const val RIPPLE_PERIOD_MS = 1600
@@ -352,16 +391,15 @@ private fun rememberThrottledStreamingText(text: String): String {
 }
 
 /** 打字机最低显示速率（字符/秒）：上游停顿时仍匀速追赶，保证能看到结尾。 */
-private const val TYPEWRITER_MIN_RATE = 30f
+private const val TYPEWRITER_MIN_RATE = 96f
 
 /** 常规显示速率上限（字符/秒）：滞后在 [TYPEWRITER_LAG_TARGET] 以内时的天花板。 */
-private const val TYPEWRITER_MAX_RATE = 220f
+private const val TYPEWRITER_MAX_RATE = 480f
 
 /** 滞后超标后的应急速率上限（字符/秒）：允许突破常规上限，把积压迅速吃掉。 */
-private const val TYPEWRITER_BURST_RATE = 1600f
+private const val TYPEWRITER_BURST_RATE = 3200f
 
-/** 显示速率 = 上游速率 × 该系数：略小于 1，保留「始终慢半拍」的滞后感。 */
-private const val TYPEWRITER_FOLLOW_RATIO = 0.95f
+private const val TYPEWRITER_FOLLOW_RATIO = 1.1f
 
 /**
  * 允许的滞后（字符）：显示最多落在上游这么多字之后。
@@ -369,30 +407,29 @@ private const val TYPEWRITER_FOLLOW_RATIO = 0.95f
  * 超过它就不再受 [TYPEWRITER_MAX_RATE] 约束。这条上限是「结束瞬间别抽搐」的关键——
  * 上游结束时要补的永远是最后这一小段，而不是攒了几百字的整段。
  */
-private const val TYPEWRITER_LAG_TARGET = 12f
+private const val TYPEWRITER_LAG_TARGET = 6f
 
 /** 追赶时间常数（秒）：滞后按该节奏收敛，越小追得越紧。 */
-private const val TYPEWRITER_SETTLE_SECONDS = 0.06f
+private const val TYPEWRITER_SETTLE_SECONDS = 0.03f
 
 /**
  * 上游结束后把剩余文字打完的目标时长（秒）。
  *
  * 结束后不再一帧补全（那正是「突然跳到结尾」的来源），而是按「剩余 ÷ 该时长」匀速打完：
- * 既不会瞬移，也不会拖到用户以为卡住。常见剩余量（十几字）约 0.2 秒打完。
+ * 既不会瞬移，也不会拖到用户以为卡住。
  */
-private const val TYPEWRITER_DRAIN_SECONDS = 0.2f
+private const val TYPEWRITER_DRAIN_SECONDS = 0.08f
 
 /** 收尾阶段的显示速率上限（字符/秒）：剩余很多时也不至于一闪而过。 */
-private const val TYPEWRITER_DRAIN_MAX_RATE = 400f
+private const val TYPEWRITER_DRAIN_MAX_RATE = 1200f
 
 /** 收尾硬上限（ms）：极端情况（文本被整体替换、渲染跟不上）也必须在这之内追平。 */
-private const val TYPEWRITER_DRAIN_HARD_MS = 600L
+private const val TYPEWRITER_DRAIN_HARD_MS = 220L
 
 /** 上游吐字速率估算的滑动窗口时长（ms）。 */
 private const val TYPEWRITER_RATE_WINDOW_MS = 500L
 
-/** 打字机渲染节流间隔（ms）：~40fps 高频平滑快照，彻底消除低速模型的顿挫感。 */
-private const val TYPEWRITER_RENDER_INTERVAL_MS = 24L
+private const val TYPEWRITER_RENDER_INTERVAL_MS = 16L
 
 /** 按码点数量截断字符串，避免把 emoji 等代理对截成孤立的半个字符。 */
 internal fun typewriterPrefix(text: String, codePoints: Int, totalCodePoints: Int): String {
@@ -431,7 +468,7 @@ internal fun isStreamContinuation(text: String, seenChars: Int, seenHead: Int): 
  * 上游吐字速率，[drainRate] 非空表示上游已结束的收尾阶段（按该恒定速率匀速打完剩余）。
  *
  * 播出阶段取两者较大值：
- * - 跟随项 = 上游速率 × [TYPEWRITER_FOLLOW_RATIO]（略慢于上游，保留「慢半拍」的观感）；
+ * - 跟随项 = 上游速率 × [TYPEWRITER_FOLLOW_RATIO]；
  * - 追赶项 = 滞后 ÷ [TYPEWRITER_SETTLE_SECONDS]（滞后越大追得越快）。
  *
  * 常规上限 [TYPEWRITER_MAX_RATE] 只在滞后未超标时生效：滞后一旦超过 [TYPEWRITER_LAG_TARGET]
@@ -454,7 +491,7 @@ internal fun typewriterRate(lag: Float, arrivalRate: Float, drainRate: Float? = 
 /**
  * 收尾速率（码点/秒）：把 [lag] 个剩余码点在 [TYPEWRITER_DRAIN_SECONDS] 内匀速打完。
  *
- * 取「按剩余量摊到目标时长」而不是「固定倍数追赶」，保证收尾时间是常数级（约 0.2 秒）：
+ * 取「按剩余量摊到目标时长」而不是「固定倍数追赶」，保证收尾时间是常数级：
  * 剩余十几字看得清是打字，剩余几百字也不会一格一格磨到用户以为卡住。
  */
 internal fun typewriterDrainRate(lag: Float): Float =
@@ -472,7 +509,7 @@ internal fun typewriterDrainRate(lag: Float): Float =
  * 新一轮 / 重试）时补全为当前全文，之后继续跟着 delta 打字。
  *
  * 上游结束（[active] 变 false）**不再一帧补全**：剩余那一小段按 [typewriterDrainRate] 匀速
- * 打完（约 0.2 秒，硬上限 [TYPEWRITER_DRAIN_HARD_MS] 兜底）。仅在对应气泡内读取
+ * 打完（硬上限 [TYPEWRITER_DRAIN_HARD_MS] 兜底）。仅在对应气泡内读取
  * 返回的状态，避免每次快照都使整个聊天面板失效。
  *
  * 调用方应在 LazyColumn 之外持有本状态，避免尾巴 item 滚出视口被 dispose 后
@@ -505,6 +542,7 @@ internal fun rememberTypewriterStreamingText(
     // 上游到达事件窗口：(帧时间戳, 累计码点数)，用于估算吐字速率
     val arrivals = remember { ArrayDeque<Pair<Long, Int>>() }
     var lastArrivalNanos by remember { mutableStateOf(0L) }
+    var lastFrameNanos by remember(sessionKey) { mutableStateOf(0L) }
     var lastText by remember { mutableStateOf(restored) }
     var lastSessionKey by remember { mutableStateOf(sessionKey) }
     // 渲染文本与其 saveable 指纹必须同步更新，否则恢复时会拿指纹去校验另一段文本
@@ -522,16 +560,27 @@ internal fun rememberTypewriterStreamingText(
         // 新一轮开头也走这条路径，但那时 text 只有第一个 delta 的几个字，补全与重打视觉上无差别。
         val sessionChanged = sessionKey != lastSessionKey
         lastSessionKey = sessionKey
-        val codePoints = text.codePointCount(0, text.length)
         val longOutput = text.length >= 4_096
-        if (longOutput || sessionChanged || (lastText.isNotEmpty() && !text.startsWith(lastText))) {
+        if (longOutput) {
+            lastText = text
+            commitRender(text)
+            arrivals.clear()
+            lastArrivalNanos = 0L
+            return@LaunchedEffect
+        }
+        val codePoints = text.codePointCount(0, text.length)
+        if (sessionChanged || (lastText.isNotEmpty() && !text.startsWith(lastText))) {
             shownCodePoints = codePoints.toFloat()
             commitRender(text)
             arrivals.clear()
             lastArrivalNanos = 0L
         }
         lastText = text
-        if (longOutput) return@LaunchedEffect
+        if (codePoints - shownCodePoints <= TYPEWRITER_LAG_TARGET) {
+            shownCodePoints = codePoints.toFloat()
+            commitRender(text)
+            return@LaunchedEffect
+        }
 
         // 上游结束进入收尾阶段：不再一帧补全（那正是「结束瞬间抽搐一下」的来源），
         // 剩余那点字按恒定速率匀速打完。此时 text 不会再变，收尾期间本协程不会被打断。
@@ -558,11 +607,11 @@ internal fun rememberTypewriterStreamingText(
 
         // 帧驱动推进显示进度，追平本次文本即退出（text 再变化时本协程被取消重启）
         var lastRenderNanos = 0L
-        var lastFrameNanos = 0L
         while (shownCodePoints < codePoints) {
             withFrameNanos { frameNanos ->
-                if (lastFrameNanos != 0L) {
-                    val dtSec = (frameNanos - lastFrameNanos) / 1_000_000_000f
+                if (frameNanos > lastFrameNanos) {
+                    val dtSec = if (lastFrameNanos == 0L) 1f / 60f else
+                        ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceAtMost(0.05f)
                     // 播出阶段才需要估算上游速率：收尾阶段上游已经不动了
                     var arrivalRate = 0f
                     if (!draining) {
@@ -619,10 +668,12 @@ internal fun rememberTypewriterStreamingText(
 internal fun StreamingBubble(
     text: String,
     cache: MarkdownRenderCache? = null,
+    isProgress: Boolean = false,
     streamingCacheKey: String? = null
 ) {
     val renderText = text
     Column(modifier = Modifier.fillMaxWidth().assistantBubble()) {
+        ReplyLabel(isProgress)
         MarkdownContent(
             text = renderText,
             color = MaterialTheme.colorScheme.onSurface,
@@ -778,11 +829,15 @@ internal fun ReasoningBubble(
         formattedDuration != null -> stringResource(R.string.chat_thinking_done_time, formattedDuration)
         else -> stringResource(R.string.chat_thinking_done)
     }
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth()
+        .padding(vertical = Spacing.xs)
+        .clip(RoundedCornerShape(ChatStyle.cardCorner))
+        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f))
+        .padding(horizontal = Spacing.md, vertical = Spacing.xs)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 28.dp)
+                .heightIn(min = 44.dp)
                 .clickable { toggleExpanded(!expanded) },
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -794,8 +849,9 @@ internal fun ReasoningBubble(
             Spacer(Modifier.width(Spacing.sm))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -805,6 +861,17 @@ internal fun ReasoningBubble(
                 contentDescription = if (expanded) stringResource(R.string.common_collapse) else stringResource(R.string.common_expand),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 18.dp
+            )
+        }
+        if (!expanded) {
+            val preview = remember(renderText, live) { reasoningPreviewLine(renderText, live) }
+            if (preview.isNotBlank()) Text(
+                text = preview,
+                modifier = Modifier.fillMaxWidth().clickable { toggleExpanded(true) }.padding(bottom = Spacing.sm),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
             )
         }
         if (expanded) {

@@ -16,6 +16,14 @@ internal class CodexTurnReply {
     private var savedItemId: String? = null
     private var savedText = ""
     val length get() = body.length
+    val isProgress get() = phase == "commentary" || phase == "partial_answer"
+
+    fun takeProgress(beforeTool: Boolean = false): String? {
+        if (!isProgress && !(beforeTool && phase == null && !afterTool)) return null
+        val text = toString().trim().takeIf { it.hasVisibleContent() } ?: return null
+        body.clear()
+        return text
+    }
 
     fun markInterjection(text: String = body.toString()) {
         savedItemId = itemId
@@ -49,7 +57,7 @@ internal class CodexTurnReply {
     }
 
     fun result(stream: CodexTurnReply = this): String? {
-        if (afterTool || phase == "commentary" || phase == "partial_answer") return null
+        if (afterTool || isProgress) return null
         return stream.remaining(itemId, body.toString()).trim().takeIf { it.hasVisibleContent() }
     }
 
@@ -77,9 +85,9 @@ internal class CodexStreamRefresh {
     private var lastUpdate: Long? = null
     fun ready(nowMs: Long, chars: Int, force: Boolean = false): Boolean {
         val interval = when {
-            chars >= 16_384 -> 240L
-            chars >= 4_096 -> 140L
-            else -> 72L
+            chars >= 16_384 -> 120L
+            chars >= 4_096 -> 72L
+            else -> 32L
         }
         val previous = lastUpdate
         if (!force && previous != null && nowMs - previous < interval) return false

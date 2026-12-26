@@ -48,16 +48,15 @@ internal fun providerRequest(body: JsonObject): JsonObject {
         fields["tools"] = JsonArray(tools.flatMap { entry ->
             val tool = entry as? JsonObject ?: return@flatMap emptyList()
             when ((tool["type"] as? JsonPrimitive)?.content) {
-                "custom", "function" -> listOf(tool)
+                "function" -> listOf(tool)
+                "custom" -> if (tool["name"] == JsonPrimitive("apply_patch")) listOf(tool) else emptyList()
                 "namespace" -> {
                     if ((tool["name"] as? JsonPrimitive)?.content != COLLABORATION_NAMESPACE) return@flatMap emptyList()
                     (tool["tools"] as? JsonArray).orEmpty().mapNotNull { nested ->
                         val function = nested as? JsonObject ?: return@mapNotNull null
-                        val type = (function["type"] as? JsonPrimitive)?.content
-                            ?.takeIf { it == "custom" || it == "function" } ?: return@mapNotNull null
+                        if (function["type"] != JsonPrimitive("function")) return@mapNotNull null
                         val name = (function["name"] as? JsonPrimitive)?.content ?: return@mapNotNull null
                         JsonObject(function.toMutableMap().also {
-                            it["type"] = JsonPrimitive(type)
                             it["name"] = JsonPrimitive(COLLABORATION_PREFIX + name)
                         })
                     }

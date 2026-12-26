@@ -117,6 +117,9 @@ enum class BrowserUserAgentPreset(
     }
 }
 
+internal const val SAFE_BROWSER_PAGE = """return /^https?:$/.test(location.protocol) && !Array.from(document.querySelectorAll('input,textarea,select,[contenteditable=true]')).some(el =>
+    /passw|secret|token|api.?key|credential|otp|one-time|cc-|pin\b|密码|验证码|密钥/i.test([el.type,el.id,el.name,el.autocomplete,el.placeholder,el.getAttribute('aria-label')].join(' ')));"""
+
 data class BrowserTabState(
     val id: String,
     val url: String = "",
@@ -845,6 +848,10 @@ class BrowserManager @Inject constructor(
 
     private fun publishState() {
         val active = findTab(activeTabId)
+        workspace.chatPreview.value?.let { preview ->
+            if (active == null || active.id != preview.target.tabId || active.loading || active.error != null ||
+                active.url != preview.url || active.workspaceToken !== preview.target.token) workspace.clearChatPreview()
+        }
         workspace.handoff.value?.takeIf { it.target.tabId != activeTabId }?.let { completeHandoff(it.id, false) }
         // 只有面板可见且确实存在未处理的对话框时才交给界面展示；离屏时由 AI 的 dialog action 兜底
         val uiDialog = if (containerView != null && active?.pendingDialogResult != null) active.pendingDialog else null
@@ -2045,6 +2052,26 @@ class BrowserManager @Inject constructor(
 
             """{"from":$before,"to":$after}"""
         }
+
+    internal suspend fun chatThumbnail(preview: BrowserChatPreview): Bitmap? = withContext(Dispatchers.Main.immediate) {
+        val target = preview.target
+        val tab = findTab(target.tabId) ?: return@withContext null
+        val view = tab.webView
+        val generation = tab.pageGeneration
+        fun current() = workspace.chatPreview.value === preview && workspace.isCurrent(target.token) &&
+            tab.workspaceToken === target.token && activeTabId == tab.id && findTab(tab.id) === tab &&
+            generation == tab.pageGeneration && tab.webView === view && view.isAttachedToWindow &&
+            !tab.loading && !tab.devToolsOpen && tab.error == null && tab.url == preview.url && view.url == preview.url &&
+            view.width > 0 && view.height > 0
+        if (!current() || !waitForVisualState(view, 500L) || !current()) return@withContext null
+        val checkPage = "if (location.href !== ${JsonPrimitive(preview.url)} || document.querySelector('iframe')) return false; $SAFE_BROWSER_PAGE"
+        if (evaluateJavaScript(checkPage, tab.id) != "true" || !current()) return@withContext null
+        val ratio = minOf(1f, 640f / view.width, 640f / view.height)
+        val bitmap = Bitmap.createBitmap((view.width * ratio).toInt().coerceAtLeast(1),
+            (view.height * ratio).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap).apply { scale(ratio, ratio) })
+        bitmap.takeIf { current() }
+    }
 
     suspend fun screenshot(tabId: String? = null): AgentImage? = withContext(Dispatchers.Main) {
         val tab = resolveTab(tabId)

@@ -146,8 +146,9 @@ internal fun ChatHeader(
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("AiCode", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("x", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                        val brand = stringResource(R.string.app_name)
+                        Text(brand.dropLast(1), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(brand.takeLast(1), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                             color = MaterialTheme.semanticColors.success)
                     }
                     Text(sessionTitle, style = MaterialTheme.typography.labelSmall,
@@ -449,8 +450,9 @@ internal fun WelcomeState(
             }
             Spacer(Modifier.height(Spacing.md))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("AiCode", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text("x", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                val brand = stringResource(R.string.app_name)
+                Text(brand.dropLast(1), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(brand.takeLast(1), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
                     color = MaterialTheme.semanticColors.success)
             }
             if (workspacePicker != null) {

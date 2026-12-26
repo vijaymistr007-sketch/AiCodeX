@@ -12,12 +12,14 @@ internal suspend fun diagnoseCodex(engine: LinuxContainerEngine): String = withC
     val profile = engine.selectedProfile()
     if (!engine.isContainerInstalled()) return@withContext "容器未就绪"
     val program = engine.prepareCodex(profile)
+    val host = "${program.substringBeforeLast('/')}/codex-code-mode-host"
     check(engine.selectedProfile() == profile)
     // 在容器内过滤报告，避免配置和错误详情进入命令输出。
     val command = """
         for tool in ${tools.joinToString(" ")}; do
             command -v "${'$'}tool" >/dev/null 2>&1 && echo "ok:${'$'}tool"
         done
+        '$host' --help </dev/null >/dev/null 2>&1 && echo 'ok:host'
         '$program' doctor --json 2>/dev/null | {
             if command -v jq >/dev/null 2>&1; then
                 jq -rs 'select(length == 1) | .[0].overallStatus |
@@ -43,5 +45,6 @@ internal suspend fun diagnoseCodex(engine: LinuxContainerEngine): String = withC
     }
     val missing = tools.filterNot { "ok:$it" in lines }
     val detail = if (missing.isEmpty()) "基础工具齐全" else "缺少 ${missing.joinToString("、")}"
-    "CLI $status · $detail"
+    val hostStatus = if ("ok:host" in lines) "正常" else "无法启动"
+    "CLI $status · codex-code-mode-host $hostStatus · $detail"
 }

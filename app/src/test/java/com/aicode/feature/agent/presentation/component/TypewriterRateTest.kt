@@ -74,17 +74,16 @@ class TypewriterRateTest {
 
     @Test
     fun followsUpstreamRate_soLagCannotGrowUnbounded() {
-        // 滞后很小、上游很快时也必须几乎跟上：跟随项 = 上游速率 × 0.95
         val rate = typewriterRate(lag = 1f, arrivalRate = 200f)
-        assertTrue("rate=$rate 应不低于上游速率的 95%", rate >= 200f * 0.95f)
+        assertTrue("rate=$rate 应追上上游", rate >= 200f)
     }
 
     @Test
     fun lagBeyondTarget_breaksNormalCeiling() {
         // 滞后超标后允许突破常规上限，这是滞后有界的关键
         val rate = typewriterRate(lag = 40f, arrivalRate = 0f)
-        assertTrue("rate=$rate 应突破常规上限", rate > 220f)
-        assertTrue("rate=$rate 不应超过应急上限", rate <= 1600f)
+        assertTrue("rate=$rate 应突破常规上限", rate > 480f)
+        assertEquals(3200f, typewriterRate(500f, 0f), 0.001f)
     }
 
     @Test
@@ -113,19 +112,18 @@ class TypewriterRateTest {
 
     @Test
     fun drainFinishesShortLagWithinTargetWindow() {
-        // 常见剩余量（十几字到几十字）应在目标时长（0.2 秒）附近打完，不能拖成一眼可见的停顿
         listOf(1f, 5f, 12f, 30f, 60f).forEach { lag ->
             val seconds = drainFrames(lag) * FRAME_SEC
-            assertTrue("剩余 $lag 字收了 $seconds 秒，超出目标窗口", seconds <= 0.2f + FRAME_SEC)
+            assertTrue("剩余 $lag 字收了 $seconds 秒，超出目标窗口", seconds <= 0.08f + FRAME_SEC)
         }
     }
 
     @Test
     fun drainNeverStalls_andHonoursMinRate() {
         // 剩余极少时也不能低于最低速率（否则会卡在半截等下一帧的取整）
-        assertEquals(30f, typewriterDrainRate(0.01f), 0.001f)
+        assertEquals(96f, typewriterDrainRate(0.01f), 0.001f)
         // 剩余很多时也不会一闪而过
-        assertEquals(400f, typewriterDrainRate(10_000f), 0.001f)
+        assertEquals(1200f, typewriterDrainRate(10_000f), 0.001f)
         assertTrue(drainFrames(1f) in 1..3)
     }
 
@@ -133,6 +131,6 @@ class TypewriterRateTest {
     fun drainRateDegradesGracefully_withHugeBacklog() {
         // 极端情况（切页回来发现积压了几百字）也要能打完，且不慢于最低速率
         val seconds = drainFrames(240f) * FRAME_SEC
-        assertTrue("剩余 240 字收了 $seconds 秒", seconds <= 0.62f)
+        assertTrue("剩余 240 字收了 $seconds 秒", seconds <= 0.22f)
     }
 }

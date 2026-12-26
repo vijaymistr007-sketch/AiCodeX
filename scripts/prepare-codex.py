@@ -16,6 +16,12 @@ PACKAGES = {
 }
 
 
+HOST_HASHES = {
+    'arm64-v8a': '7dd644f82480a0b45ea7e0591b2a5153d3052d8493d952ef2dbd4d8562b20d35',
+    'x86_64': '38d6eed0a9bd7c7aad9d038c9a9c3bad36edf669b9523aec4723abef11b3763a',
+}
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with path.open('rb') as src:
@@ -24,9 +30,14 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def prepare(abi, assets, archive=None):
+def prepare(abi, assets, archive=None, host_archive=None):
     arch, expected = PACKAGES[abi]
-    name = f'codex-{arch}-unknown-linux-musl'
+    stage(abi, assets, arch, 'codex', expected, archive)
+    stage(abi, assets, arch, 'codex-code-mode-host', HOST_HASHES[abi], host_archive)
+
+
+def stage(abi, assets, arch, program, expected, archive):
+    name = f'{program}-{arch}-unknown-linux-musl'
     assets.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=assets.parent) as tmp:
         if archive is None:
@@ -36,14 +47,14 @@ def prepare(abi, assets, archive=None):
                             '-o', str(archive), f'{RELEASE}/{name}.tar.gz'], check=True)
         if sha256(archive) != expected:
             raise ValueError(f'{name}.tar.gz SHA-256 mismatch')
-        binary = Path(tmp) / 'codex'
+        binary = Path(tmp) / program
         with tarfile.open(archive, 'r:gz') as tar:
             member = tar.getmember(name)
             if not member.isfile():
                 raise ValueError(f'Expected regular file: {name}')
             with tar.extractfile(member) as src, binary.open('wb') as dst:
                 shutil.copyfileobj(src, dst)
-        digest = Path(tmp) / 'codex.sha256'
+        digest = Path(tmp) / f'{program}.sha256'
         digest.write_bytes(sha256(binary).encode('ascii'))
         target = assets / 'codex' / abi
         target.mkdir(parents=True, exist_ok=True)
@@ -56,5 +67,6 @@ if __name__ == '__main__':
     parser.add_argument('abi', choices=PACKAGES)
     parser.add_argument('assets', type=Path)
     parser.add_argument('--archive', type=Path)
+    parser.add_argument('--host-archive', type=Path)
     args = parser.parse_args()
-    prepare(args.abi, args.assets, args.archive)
+    prepare(args.abi, args.assets, args.archive, args.host_archive)

@@ -29,6 +29,12 @@ class CodexCliUpdaterTest {
         assertEquals("codex-x86_64-unknown-linux-musl", CodexPackage.parse(json.replace("aarch64", "x86_64"), "x86_64").member)
     }
 
+    @Test fun hostMustMatchReleaseAndArchitecture() {
+        val host = "codex-code-mode-host-aarch64-unknown-linux-musl"
+        assertEquals(host, CodexPackage.parse(json.replace(name, host), "arm64-v8a", host = true).member)
+        assertThrows(NoSuchElementException::class.java) { CodexPackage.parse(json, "arm64-v8a", host = true) }
+    }
+
     @Test fun rejectsUntrustedMetadata() {
         for (bad in listOf(json.replace("false", "true"), json.replace("0.140.10", "0.140.10-alpha"),
             json.replace("github.com", "github.com.invalid"), json.replace("sha256:", "md5:"))) {
@@ -79,14 +85,19 @@ class CodexCliUpdaterTest {
         val store = CodexStore(folder.newFolder(), "arm64-v8a")
         fun install(version: String) {
             val tmp = store.temp().apply { writeText(version) }
-            store.activate(version, tmp, digest(tmp.readBytes()))
+            val helper = store.temp().apply { writeText("host-$version") }
+            store.activate(version, tmp, digest(tmp.readBytes()), helper, digest(helper.readBytes()))
         }
         install("0.179.1")
         val old = requireNotNull(store.updated()).second
         install("0.180.0")
         assertEquals("0.179.1", old.readText())
+        assertEquals("host-0.179.1", old.resolveSibling("codex-code-mode-host").readText())
         assertThrows(IllegalArgumentException::class.java) { install("0.179.1") }
         assertEquals("0.180.0", store.currentVersion())
+        requireNotNull(store.updated()).second.resolveSibling("codex-code-mode-host").writeText("corrupt")
+        assertNull(store.updated())
+        install("0.180.0")
         requireNotNull(store.updated()).second.writeText("corrupt")
         assertNull(store.updated())
         val hash = digest("offline".toByteArray())
